@@ -1,0 +1,42 @@
+[extend]
+useDefault = true
+
+[[rules]]
+id = "personal-email"
+description = "Email address"
+regex = '''(?i)\b[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}\b'''
+
+[[rules]]
+id = "personal-home"
+description = "Local user directory"
+regex = '''(?i)(?:/(?:users|home)/|[a-z]:\\+users\\+)[a-z0-9_.-]+[/\\]'''
+
+[[rules]]
+id = "personal-phone"
+description = "Japanese telephone number"
+regex = '''(?:^|[^0-9])(?:0|\+81[- ]?)(?:[789]0[- ]?[0-9]{4}[- ]?[0-9]{4}|[1-9][0-9]{0,3}-[0-9]{1,4}-[0-9]{4})\b'''
+
+[[rules]]
+id = "personal-field"
+description = "Personal data in a named field"
+regex = '''(?i)(?:full[_-]?name|street[_-]?address|home[_-]?address|phone[_-]?(?:number)?|my[_-]?number|ssn|氏名|住所|電話番号|個人番号|マイナンバー)["']?\s*[:=：]\s*["']?([^\s"'{}$<>,;]{3,})'''
+secretGroup = 1
+
+[[rules]]
+id = "literal-credential"
+description = "Literal credential or exchange key"
+regex = '''(?i)\b(?:[a-z0-9]+[_-])*(?:api[_-]?(?:key|secret)|secret[_-]?key|private[_-]?key|access[_-]?token|password|passwd|token|secret)(?:[_-](?:test|prod))?["']?\s*[:=]\s*["']([^"'\s`$<>{}]{4,})["']'''
+secretGroup = 1
+
+[[rules]]
+id = "private-key-header"
+description = "Private key including truncated keys"
+regex = '''-----BEGIN (?:[A-Z0-9 ]+ )?PRIVATE KEY-----'''
+
+[[rules]]
+id = "unquoted-credential"
+description = "Unquoted credential in an environment or configuration file"
+regex = '''(?im)^\s*(?:export\s+)?(?:[a-z0-9]+[_-])*(?:api[_-]?(?:key|secret)|private[_-]?key|access[_-]?token|password|passwd|token|secret)(?:[_-](?:test|prod))?\s*[:=]\s*([a-z0-9+/_.=-]{6,})\s*(?:$|#)'''
+secretGroup = 1
+[[rules.allowlists]]
+regexes = ['''(?i)^(?:[a-z0-9_]*\.)?(?:api_key|api_secret|password|secret|token|private_key|access_token)$''']

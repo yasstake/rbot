@@ -1,7 +1,7 @@
 # Dependency security
 
-The Dependency audits workflow runs on pull requests to main, pushes to main,
-daily at 07:17 JST and by manual dispatch. Check each failing job in Actions.
+The Dependency audits workflow runs on Mondays at 07:17 JST and by manual
+dispatch. Pushes and pull requests run the separate sensitive data scan. Check each failing job in Actions.
 Review the advisory, update the affected dependency or its parent, then run
 the checks below and the relevant tests before merging.
 
@@ -34,3 +34,30 @@ without installing the tool.
 Dependabot checks Cargo, pip, npm and GitHub Actions weekly. Enable Dependabot
 alerts and security updates in the repository security settings for automatic
 security pull requests. Review and test updates before merging.
+
+
+## Sensitive data
+
+The Sensitive data scan workflow checks the committed snapshot on every push
+except ref deletions, on pull requests targeting main and on manual dispatch.
+Pushes and PRs also scan incoming commit diffs. New branches use the merge
+base with origin/main. Manual dispatch scans the selected snapshot only.
+
+The scan uses Gitleaks defaults and .gitleaks.toml rules for credentials,
+private key headers, email addresses, Japanese phone numbers, user home
+paths and selected fields such as postal addresses and personal identifiers.
+Findings show the rule, file path and line number. Avoid sensitive filenames.
+Matches require review. Arbitrary names, unlabelled data, images, binary
+files and encoded data can escape detection. Git author metadata is outside
+the scope of this code scan.
+
+Actions runs after GitHub receives the push. To check before sending, install
+Gitleaks 8.30.1 and Python 3.9+ and run
+`bash scripts/check-sensitive.sh HEAD origin/main`. To check ongoing changes
+to an existing branch, use its remote-tracking ref as the second argument.
+Run `bash scripts/test-sensitive.sh` to test detection and redaction using
+synthetic fixtures in a temporary repository.
+
+If a real credential reaches the remote, revoke or rotate it promptly and
+coordinate history cleanup. Deleting it from the latest commit alone leaves
+earlier copies accessible.
