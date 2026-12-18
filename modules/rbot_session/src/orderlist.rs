@@ -162,21 +162,10 @@ impl OrderList {
     /// For Sell Trade, it consumes the Buy order list which above the trade price only.
 
     pub fn consume_trade(&mut self, trade: &Trade) -> Vec<Order> {
-        // first check if the order is in the list. If not return emply list.
-        let order_len = self.len();
+        let mut filled_orders = Vec::new();
+        let mut remaining = trade.size;
 
-        if order_len == 0 {
-            return Vec::new();
-        }
-
-        let mut filled_orders: Vec<Order> = Vec::new();
-        let mut remain_size: Decimal = trade.size;
-
-        loop {
-            if self.len()== 0 {
-                break;
-            }
-
+        while remaining > Decimal::ZERO && !self.list.is_empty() {
             if trade.order_side == self.list[0].order_side {
                 log::error!("OrderList.consume_trade: trade and order side is same. trade={:?}, order={:?}", trade, self.list[0]);
                 break;
@@ -195,33 +184,24 @@ impl OrderList {
                 break;
             }
 
-            if remain_size < self.list[0].remain_size {
-                // consume all remain_size, order is not filled.
-                self.list[0].status = OrderStatus::PartiallyFilled;
-                self.list[0].execute_size = remain_size;
-                self.list[0].remain_size -= remain_size;
-                self.list[0].execute_price = self.list[0].order_price;
-                self.list[0].quote_vol = self.list[0].execute_price * self.list[0].execute_size;
-
-                filled_orders.push(self.list[0].clone());
-
-                // TODO: calc fills and profit
-
+            let order = &mut self.list[0];
+            let size = remaining.min(order.remain_size);
+            if size <= Decimal::ZERO {
+                log::warn!("Invalid remaining quantity for order {}", order.order_id);
                 break;
+            }
+            remaining -= size;
+            order.remain_size -= size;
+            order.execute_size = size;
+            order.execute_price = order.order_price;
+            order.quote_vol = order.execute_price * size;
+
+            if order.remain_size.is_zero() {
+                order.status = OrderStatus::Filled;
+                filled_orders.push(self.list.remove(0));
             } else {
-                // Order is filled.
-                self.list[0].status = OrderStatus::Filled;
-                self.list[0].execute_size = self.list[0].remain_size;
-                self.list[0].remain_size = 0.into();                
-                self.list[0].execute_price = self.list[0].order_price;
-                self.list[0].quote_vol = self.list[0].execute_price * self.list[0].execute_size;                
-
-                remain_size -= self.list[0].remain_size;
-
-                filled_orders.push(self.list[0].clone());
-                // TODO: calc fills and profit
-
-                self.list.remove(0);                
+                order.status = OrderStatus::PartiallyFilled;
+                filled_orders.push(order.clone());
             }
         }
 

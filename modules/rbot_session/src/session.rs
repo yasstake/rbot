@@ -430,56 +430,54 @@ impl Session {
         }
     }
 
+    /// Returns true if at least one expired order received a cancellation acknowledgement.
+    /// Open orders are removed only when the corresponding order update arrives.
     pub fn expire_order(&mut self, ttl_sec: i64) -> bool {
-        let mut has_expire = false;
-
         let expire_time = self.current_timestamp - SEC(ttl_sec);
+        let mut expired = self.buy_orders.get_old_orders(expire_time);
+        expired.extend(self.sell_orders.get_old_orders(expire_time));
 
-        for order in self.buy_orders.get_old_orders(expire_time) {
-            if self.cancel_order(&order.order_id).is_ok() {
-                has_expire = true;
-                log::debug!("expire_orders: cancel order: {:?}", order);
-            } else {
-                log::warn!("expire_orders: cancel order error: {:?}", order);
-            }
+        let mut accepted = false;
+        for order in expired {
+            let id = &order.order_id;
+            Python::attach(|py| {
+                let result = if self.execute_mode == ExecuteMode::Real {
+                    self.request_real_cancel(py, id)
+                } else {
+                    self.dummy_cancel_order(id)
+                };
+                let result = result.and_then(|reply| Ok(reply.extract::<Order>(py)?));
+                match result {
+                    Ok(reply) if reply.order_id == *id && reply.status == OrderStatus::Canceled => {
+                        accepted = true;
+                        log::debug!("Cancellation acknowledged for {id}");
+                    }
+                    Ok(reply) => log::warn!(
+                        "Cancellation unconfirmed for {id}: received {} with status {:?}",
+                        reply.order_id, reply.status
+                    ),
+                    Err(err) if err.is_instance_of::<pyo3::exceptions::PyTimeoutError>(py) => {
+                        log::warn!("Cancellation outcome unknown for {id}: timeout");
+                    }
+                    Err(err) => log::warn!("Cancellation failed for {id}: {err}"),
+                }
+            });
         }
-
-        for order in self.sell_orders.get_old_orders(expire_time) {
-            if self.cancel_order(&order.order_id).is_ok() {
-                has_expire = true;
-                log::debug!("expire_orders: cancel order: {:?}", order);
-            } else {
-                log::warn!("expire_orders: cancel order error: {:?}", order);
-            }
-        }
-
-        has_expire
+        accepted
     }
 
     pub fn cancel_order(&mut self, order_id: &str) -> PyResult<Py<PyAny>> {
-        if self.execute_mode == ExecuteMode::BackTest || self.execute_mode == ExecuteMode::Dry {
-            self.dummy_cancel_order(order_id)
-        } else {
+        if self.execute_mode == ExecuteMode::Real {
             self.real_cancel_order(order_id)
+        } else {
+            self.dummy_cancel_order(order_id)
         }
     }
 
-    /// cancel order
-    /// if success return order id
-    /// if fail return None
+    /// Preserve the Python API's None result on exchange errors.
     pub fn real_cancel_order(&mut self, order_id: &str) -> PyResult<Py<PyAny>> {
         Python::attach(|py| {
-            let r = self.exchange.call_method1(
-                py,
-                "cancel_order",
-                (self.market_config.clone(), order_id),
-            );
-
-            if r.is_err() {
-                let none = Python::None(py);
-                return Ok(none);
-            }
-            r.into()
+            self.request_real_cancel(py, order_id).or_else(|_| Ok(py.None()))
         })
     }
 
@@ -861,6 +859,11 @@ impl Session {
 }
 
 impl Session {
+    fn request_real_cancel(&self, py: Python<'_>, order_id: &str) -> PyResult<Py<PyAny>> {
+        self.exchange.call_method1(py, "cancel_order", (self.market_config.clone(), order_id))
+    }
+
+
     pub fn get_db(
         &self,
         market_config: Option<&MarketConfig>,
@@ -1509,3 +1512,6 @@ TODO    #[test]
     */
     */
 }
+
+#[cfg(test)]
+mod order_regression;
