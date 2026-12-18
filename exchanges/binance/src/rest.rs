@@ -1,3 +1,4 @@
+use rbot_lib::net::RestDispatch;
 // Copyright(c) 2022-2024. yasstake. All rights reserved.
 
 use crate::{
@@ -49,7 +50,7 @@ impl RestApi for BinanceRestApi {
         self.server_config.clone()
     }
 
-    async fn get_board_snapshot(&self, config: &MarketConfig) -> anyhow::Result<BoardTransfer> {
+    async fn send_get_board_snapshot(&self, _: RestDispatch, config: &MarketConfig) -> anyhow::Result<BoardTransfer> {
         let path = "/api/v3/depth";
         let params = format!("symbol={}&limit=1000", &config.trade_symbol);
 
@@ -64,7 +65,7 @@ impl RestApi for BinanceRestApi {
     }
 
     /// https://binance-docs.github.io/apidocs/spot/en/#recent-trades-list
-    async fn get_recent_trades(&self, config: &MarketConfig) -> anyhow::Result<Vec<Trade>> {
+    async fn send_get_recent_trades(&self, _: RestDispatch, config: &MarketConfig) -> anyhow::Result<Vec<Trade>> {
         log::debug!("get_recent_trades: {:?}", &config.trade_symbol);
 
         let path = "/api/v3/trades";
@@ -93,8 +94,8 @@ impl RestApi for BinanceRestApi {
     }
 
     // 25 widghts => 6000 weights/min = 240 req per sec => 120 for safty. 8ms/Reqa
-    async fn get_trades(
-        &self,
+    async fn send_get_trades(
+        &self, _: RestDispatch,
         config: &MarketConfig,
         start_time: MicroSec,
         _end_time: MicroSec,
@@ -170,22 +171,14 @@ impl RestApi for BinanceRestApi {
         }
     }
 
-    async fn get_klines(
-        &self,
-        _config: &MarketConfig,
-        _start_time: MicroSec,
-        _end_time: MicroSec,
-        _page: &RestPage,
-    ) -> anyhow::Result<(Vec<Kline>, RestPage)> {
-        Err(anyhow!("Binance Kline download is unsupported. Use historical trades."))
-    }
+
 
     fn klines_width(&self) -> i64 {
         0 // No Kline-based gap filling for Binance.
     }
 
-    async fn new_order(
-        &self,
+    async fn send_new_order(
+        &self, _: RestDispatch,
         config: &MarketConfig,
         side: OrderSide,
         price: Decimal, // when order_type is Market, this value is ignored.
@@ -231,7 +224,7 @@ impl RestApi for BinanceRestApi {
     }
 
     /// https://binance-docs.github.io/apidocs/spot/en/#cancel-all-open-orders-on-a-symbol-trade
-    async fn cancel_order(&self, config: &MarketConfig, order_id: &str) -> anyhow::Result<Order> {
+    async fn send_cancel_order(&self, _: RestDispatch, config: &MarketConfig, order_id: &str) -> anyhow::Result<Order> {
         let path = "/api/v3/order";
         let body = format!("symbol={}&orderId={}", config.trade_symbol, order_id);
 
@@ -246,7 +239,7 @@ impl RestApi for BinanceRestApi {
     }
 
     /// https://binance-docs.github.io/apidocs/spot/en/#current-open-orders-user_data
-    async fn open_orders(&self, config: &MarketConfig) -> anyhow::Result<Vec<Order>> {
+    async fn send_open_orders(&self, _: RestDispatch, config: &MarketConfig) -> anyhow::Result<Vec<Order>> {
         let path = "/api/v3/openOrders";
         let query = format!("symbol={}", config.trade_symbol);
 
@@ -262,7 +255,7 @@ impl RestApi for BinanceRestApi {
         Ok(orders)
     }
 
-    async fn get_account(&self) -> anyhow::Result<AccountCoins> {
+    async fn send_get_account(&self, _: RestDispatch) -> anyhow::Result<AccountCoins> {
         let path = "/api/v3/account";
 
         let message = self

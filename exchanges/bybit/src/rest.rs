@@ -1,6 +1,7 @@
 #![allow(unused)]
 // Copyright(c) 2022-2024. yasstake. All rights reserved.
 
+use rbot_lib::net::RestDispatch;
 use std::convert;
 use std::fmt::format;
 
@@ -126,7 +127,7 @@ impl RestApi for BybitRestApi {
         self.server_config.clone()
     }
 
-    async fn get_board_snapshot(&self, config: &MarketConfig) -> anyhow::Result<BoardTransfer> {
+    async fn send_get_board_snapshot(&self, _: RestDispatch, config: &MarketConfig) -> anyhow::Result<BoardTransfer> {
         let server = &self.server_config;
 
         let path = "/v5/market/orderbook";
@@ -153,7 +154,7 @@ impl RestApi for BybitRestApi {
         Ok(result.into())
     }
 
-    async fn get_recent_trades(&self, config: &MarketConfig) -> anyhow::Result<Vec<Trade>> {
+    async fn send_get_recent_trades(&self, _: RestDispatch, config: &MarketConfig) -> anyhow::Result<Vec<Trade>> {
         let server = &self.server_config;
 
         let path = "/v5/market/recent-trade";
@@ -180,18 +181,8 @@ impl RestApi for BybitRestApi {
         Ok(trades)
     }
 
-    async fn get_trades(
-        &self,
-        config: &MarketConfig,
-        start_time: MicroSec,
-        end_time: MicroSec,
-        _page: &RestPage,
-    ) -> anyhow::Result<(Vec<Trade>, RestPage)> {
-        Err(anyhow!("Bybit does not have get trade by range"))
-    }
-
-    async fn get_klines(
-        &self,
+    async fn send_get_klines(
+        &self, _: RestDispatch,
         config: &MarketConfig,
         start_time: MicroSec,
         end_time: MicroSec,
@@ -271,8 +262,8 @@ impl RestApi for BybitRestApi {
         60
     }
 
-    async fn new_order(
-        &self,
+    async fn send_new_order(
+        &self, _: RestDispatch,
         config: &MarketConfig,
         side: OrderSide,
         price: Decimal, // when order_type is Market, this value is ignored.
@@ -345,7 +336,7 @@ impl RestApi for BybitRestApi {
         return Ok(vec![order]);
     }
 
-    async fn cancel_order(&self, config: &MarketConfig, order_id: &str) -> anyhow::Result<Order> {
+    async fn send_cancel_order(&self, _: RestDispatch, config: &MarketConfig, order_id: &str) -> anyhow::Result<Order> {
         let server = &self.server_config;
 
         let category = config.trade_category.clone();
@@ -386,7 +377,7 @@ impl RestApi for BybitRestApi {
         return Ok(order);
     }
 
-    async fn open_orders(&self, config: &MarketConfig) -> anyhow::Result<Vec<Order>> {
+    async fn send_open_orders(&self, _: RestDispatch, config: &MarketConfig) -> anyhow::Result<Vec<Order>> {
         let server = &self.server_config;
 
         let query_string = format!(
@@ -422,7 +413,7 @@ impl RestApi for BybitRestApi {
         Ok(orders)
     }
 
-    async fn get_account(&self) -> anyhow::Result<AccountCoins> {
+    async fn send_get_account(&self, _: RestDispatch) -> anyhow::Result<AccountCoins> {
         let server = &self.server_config;
 
         let path = "/v5/account/wallet-balance";

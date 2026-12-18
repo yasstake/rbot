@@ -70,7 +70,7 @@ pub struct Capabilities {
 impl Capabilities {
     pub fn new(exchange: &str, config: Option<&MarketConfig>) -> Self {
         let market = match config {
-            Some(c) => format!("{exchange}/{}/{}", c.trade_category, c.trade_symbol),
+            Some(c) => format!("{exchange}/{}/{}", c.trade_category, c.unified_symbol),
             None => exchange.to_owned(),
         };
         Self {
@@ -102,7 +102,7 @@ impl Capabilities {
         let caps = Self::new(exchange, config);
         if let Some(c) = config {
             if !exchange.eq_ignore_ascii_case(&c.exchange_name)
-                || c.trade_symbol.trim().is_empty()
+                || !crate::common::matches_ccxt_market(c)
                 || !categories.contains(&c.trade_category.as_str())
             {
                 return None;
@@ -124,6 +124,15 @@ impl Capabilities {
             ])
             .reject(SwapQuote, "adapter does not implement swap quotes"),
         )
+    }
+
+    pub fn backfill(&self) -> Result<Capability, UnsupportedOperation> {
+        use Capability::*;
+        if self.support(TradesRange) == Support::Supported {
+            return Ok(TradesRange);
+        }
+        self.require(Klines)?;
+        Ok(Klines)
     }
 
     pub fn support(&self, op: Capability) -> Support {

@@ -261,3 +261,59 @@ def on_clock(session, clock):
         }
     });
 }
+
+#[test]
+fn capabilities_session_matches_only_acknowledged_orders() {
+    Python::initialize();
+    Python::attach(|py| {
+        let exchange = PyModule::from_code(
+            py,
+            c"
+production = False
+enable_order_with_my_own_risk = True
+def get_open_orders(config): return []
+def capabilities(config): return {'client_order_id': {'supported': False}}
+def limit_order(config, side, price, size, client_id):
+    assert client_id is None
+    return [reply]
+def market_order(config, side, size, client_id):
+    assert client_id is None
+    return []
+",
+            c"orders.py",
+            c"orders",
+        )
+        .unwrap();
+        let config = rbot_lib::common::get_market_config("bitbank", "BTC/JPY").unwrap();
+        exchange.add("config", config.clone()).unwrap();
+        let mut reply = limit("42", OrderSide::Buy, 100);
+        reply.symbol = config.trade_symbol;
+        reply.client_order_id.clear();
+        exchange.add("reply", reply.clone()).unwrap();
+        let mut session = Session::new(
+            &exchange,
+            &exchange,
+            ExecuteMode::Real,
+            false,
+            Some("agent"),
+            true,
+        )
+        .unwrap();
+        session.real_market_order("Buy".into(), dec!(1)).unwrap();
+        let ack = session
+            .real_limit_order("Buy".into(), dec!(100), dec!(1))
+            .unwrap();
+        assert!(ack[0].client_order_id.starts_with("agent-"));
+        assert_eq!(ack[0].symbol, "BTC/JPY");
+        let mut other = reply.clone();
+        other.symbol = "eth_jpy".into();
+        other.status = OrderStatus::Canceled;
+        session.on_order_update(&mut other);
+        assert_eq!(session.get_buy_orders().len(), 1);
+        reply.status = OrderStatus::Canceled;
+        session.on_order_update(&mut reply);
+        assert_eq!(reply.client_order_id, ack[0].client_order_id);
+        assert!(session.get_buy_orders().is_empty());
+        assert!(session.local_order_ids.is_empty());
+    });
+}

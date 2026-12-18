@@ -167,7 +167,7 @@ impl OrderInterfaceImpl<BinanceRestApi> for Binance {
         self.enable_order
     }
 
-    async fn async_start_user_stream(&mut self) -> anyhow::Result<()> {
+    async fn connect_user_stream(&mut self, _: rbot_market::StreamDispatch) -> anyhow::Result<()> {
         let exchange_name = BINANCE.to_string();
         let server_config = self.server_config.clone();
 
@@ -471,7 +471,7 @@ impl MarketImpl<BinanceRestApi> for BinanceMarket {
         self.server_config.get_historical_web_base()
     }
 
-    async fn async_start_market_stream(&mut self) -> anyhow::Result<()> 
+    async fn connect_market_stream(&mut self, _: rbot_market::StreamDispatch) -> anyhow::Result<()>
     {
         if self.public_handler.is_some() {
             log::info!("market stream is already running.");
@@ -565,20 +565,12 @@ impl MarketImpl<BinanceRestApi> for BinanceMarket {
         self.board.clone()
     }
 
-    async fn async_download_range(
-        &mut self,
-        time_from: MicroSec,
-        time_to: MicroSec,
-        verbose: bool,
-    ) -> anyhow::Result<i64> {
-        let time_from = if time_from == 0 || time_from < NOW() - DAYS(2) {
+    fn backfill_start(&self, time_from: MicroSec) -> MicroSec {
+        if time_from == 0 || time_from < NOW() - DAYS(2) {
             FLOOR_DAY(NOW() - DAYS(1))
-        }
-        else {
+        } else {
             time_from
-        };
-
-        self._async_download_range(time_from, time_to, verbose).await
+        }
     }
 }
 

@@ -3,7 +3,7 @@
 import unittest
 from types import SimpleNamespace
 
-from rbot import Binance, Bitbank, Bybit, ExecuteMode, FeeType, MarketConfig, Session
+from rbot import Binance, Bitbank, Bybit, ExecuteMode, ExchangeConfig, FeeType, MarketConfig, Runner, Session
 
 
 class OfflineSessionTest(unittest.TestCase):
@@ -29,8 +29,9 @@ class OfflineSessionTest(unittest.TestCase):
             for production in (False, True):
                 with self.subTest(exchange=adapter.__name__, production=production):
                     exchange = adapter(production)
-                    self.config.exchange_name = adapter.__name__.lower()
-                    self.config.trade_category = "spot"
+                    symbol = "BTC/JPY" if adapter is Bitbank else "BTC/USDT"
+                    self.config = ExchangeConfig.open_exchange_market(adapter.__name__, symbol)
+                    self.assertEqual(self.config.unified_symbol, symbol)
                     caps = exchange.capabilities(self.config)
                     self.assertEqual(set(caps), common | optional)
                     for key, entry in caps.items():
@@ -38,12 +39,21 @@ class OfflineSessionTest(unittest.TestCase):
                         self.assertIs(entry["supported"], expected, key)
                         self.assertEqual(entry["code"], "supported" if expected else "unsupported")
                         self.assertEqual(bool(entry["reason"]), not expected)
-                    self.config.trade_category = "linear"
+                    self.config = ExchangeConfig.open_exchange_market("bybit", "BTC/USDT:USDT")
                     self.assertIs(exchange.capabilities(self.config)["limit_order"]["supported"],
                                   adapter is Bybit)
                     self.config.trade_category = "unknown"
                     self.assertTrue(all(item["code"] == "unverified"
                                         for item in exchange.capabilities(self.config).values()))
+
+    def test_requirements_before_io(self):
+        config = ExchangeConfig.open_exchange_market("bitbank", "BTC/JPY")
+        market = SimpleNamespace(config=config)
+        agent = SimpleNamespace(on_tick=lambda *args: None,
+                                required_capabilities=["client_order_id", "unknown"])
+        for run in (Runner().back_test, Runner().dry_run, Runner().real_run):
+            with self.assertRaisesRegex(RuntimeError, r"BTC/JPY.*client_order_id.*unsupported.*unknown"):
+                run(exchange=Bitbank(), market=market, agent=agent)
 
     def test_order_permission_defaults(self):
         for adapter in (Bybit, Binance, Bitbank):
@@ -76,6 +86,7 @@ class OfflineSessionTest(unittest.TestCase):
                 sell, = session.limit_order("Sell", 110, 1)
                 self.assertEqual((buy.order_price, buy.order_size), (100, 2))
                 self.assertEqual((sell.order_price, sell.order_size), (110, 1))
+                self.assertEqual(buy.symbol, "BTC/JPY")
                 self.assertNotEqual(buy.order_id, sell.order_id)
                 self.assertEqual(session.position, 0)
                 self.assertFalse(session.expire_order(5))
