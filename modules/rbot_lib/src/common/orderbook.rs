@@ -218,7 +218,7 @@ impl BoardTransfer {
         let sizes = Series::new("size".into(), sizes);
         let sum = Series::new("sum".into(), cusum_col);
 
-        let df = DataFrame::new(vec![prices.into(), sizes.into(), sum.into()]).unwrap();
+        let df = DataFrame::new_infer_height(vec![prices.into(), sizes.into(), sum.into()]).unwrap();
 
         df
     }
@@ -341,7 +341,7 @@ impl Board {
         let sizes = Series::new("size".into(), sizes);
         let sum = Series::new("sum".into(), cusum_col);
 
-        let df = DataFrame::new(vec![prices.into(), sizes.into(), sum.into()])?;
+        let df = DataFrame::new_infer_height(vec![prices.into(), sizes.into(), sum.into()])?;
 
         Ok(df)
     }

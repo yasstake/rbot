@@ -6,7 +6,6 @@ use std::path::PathBuf;
 use anyhow::anyhow;
 use anyhow::Context;
 use parquet::column::page::Page;
-use parquet::format::PageType;
 use polars::lazy::frame::LazyFrame;
 use pyo3::Py;
 use pyo3::PyAny;
@@ -61,7 +60,7 @@ pub trait RestApi {
     async fn get_board_snapshot(&self, config: &MarketConfig) -> anyhow::Result<BoardTransfer> {
         let ccxt = self.get_ccxt_handle();
 
-        let board = Python::with_gil(|py| {
+        let board = Python::attach(|py| {
             let params = (config.unified_symbol.clone(), );
             let board = ccxt.call_method1(py, "get_board_snapshot", params)?;
 
@@ -82,7 +81,7 @@ pub trait RestApi {
     {
         let ccxt = self.get_ccxt_handle();
 
-        let trades = Python::with_gil(|py| {
+        let trades = Python::attach(|py| {
             let params = (config.unified_symbol.clone(), );
             let trades = ccxt.call_method1(py, "get_recent_trades", params)?;
 
@@ -116,7 +115,7 @@ pub trait RestApi {
     ) -> anyhow::Result<(Vec<Trade>, RestPage)>{
         let ccxt = self.get_ccxt_handle();
 
-        let trades = Python::with_gil(|py| {
+        let trades = Python::attach(|py| {
             let params = (config.unified_symbol.clone(), );
             let trades = ccxt.call_method1(py, "get_trades", params)?;
 

@@ -303,9 +303,9 @@ where
         let mut lock = db.lock().unwrap();
 
         let trade = lock.db_start_up_rec();
-        Python::with_gil(|py| {
+        Python::attach(|py| {
             if let Some(trade) = trade {
-                Ok(trade.into_py(py))
+                Ok(Py::new(py, trade)?.into_any())
             } else {
                 Ok(Python::None(py))
             }

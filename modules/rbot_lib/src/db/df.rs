@@ -15,7 +15,6 @@ use polars::prelude::NamedFrom;
 use polars::prelude::Series;
 use polars::prelude::SortMultipleOptions;
 
-use polars::lazy::frame::pivot::pivot;
 use polars::lazy::prelude::IntoLazy;
 use polars::lazy::prelude::{col, LazyFrame};
 use polars::time::ClosedWindow;
@@ -571,64 +570,34 @@ pub fn ohlcvv_from_ohlcvv_df(
 /// Calc Value At Price
 /// group by unit price and order_side
 pub fn vap_df(df: &DataFrame, start_time: MicroSec, end_time: MicroSec, size: i64) -> DataFrame {
-    let df = select_df_lazy(df, start_time, end_time);
-
     let floor_price = col(KEY::price);
 
     let floor_price = (floor_price.floor_div(size.into()) * size.into()).floor();
-    let vap_gb = df.group_by([col(KEY::order_side), floor_price]);
+    let side = col(KEY::order_side);
+    let (buy, sell) = match df.column(KEY::order_side).map(Column::dtype) {
+        Ok(DataType::Boolean) => (lit(true), lit(false)),
+        _ => (
+            lit(OrderSide::Buy.to_string()),
+            lit(OrderSide::Sell.to_string()),
+        ),
+    };
 
-    let vap = vap_gb
-        .agg([col(KEY::size).sum().alias(KEY::volume)])
+    select_df_lazy(df, start_time, end_time)
+        .group_by([floor_price])
+        .agg([
+            col(KEY::size)
+                .filter(side.clone().eq(buy))
+                .sum()
+                .alias(KEY::buy_volume),
+            col(KEY::size)
+                .filter(side.eq(sell))
+                .sum()
+                .alias(KEY::sell_volume),
+        ])
+        .with_column((col(KEY::buy_volume) + col(KEY::sell_volume)).alias(KEY::volume))
+        .sort([KEY::price], SortMultipleOptions::default())
         .collect()
-        .unwrap();
-
-    let vap = pivot(
-        &vap,
-        vec![KEY::volume],
-        Some([KEY::price]),
-        Some([KEY::order_side]),
-        false,
-        None,
-        None,
-    )
-    .unwrap();
-
-    let vap = vap
-        .sort(
-            vec![KEY::price.to_string()],
-            SortMultipleOptions {
-                descending: vec![false],
-                nulls_last: vec![false],
-                multithreaded: true,
-                maintain_order: true,
-                limit: None,
-            },
-        )
-        .unwrap();
-
-    let price = vap.column(KEY::price).unwrap().clone();
-    let mut buy_vol = vap
-        .column("true")
         .unwrap()
-        .fill_null(FillNullStrategy::Zero)
-        .unwrap();
-
-    buy_vol.rename(KEY::buy_volume.into());
-
-    let mut sell_vol = vap
-        .column("false")
-        .unwrap()
-        .fill_null(FillNullStrategy::Zero)
-        .unwrap();
-
-    sell_vol.rename(KEY::sell_volume.into());
-
-    let total_vol = buy_vol.clone() + sell_vol.clone();
-
-    let df = DataFrame::new(vec![price.into(), buy_vol.into(), sell_vol.into(), total_vol.unwrap().into()]).unwrap();
-
-    df
 }
 
 pub struct TradeBuffer {
@@ -696,7 +665,7 @@ impl TradeBuffer {
         let price = Series::new(KEY::price.into(), self.price.to_vec());
         let size = Series::new(KEY::size.into(), self.size.to_vec());
 
-        let df = DataFrame::new(vec![time_stamp.into(), order_side.into(), price.into(), size.into(), id.into() ]).unwrap();
+        let df = DataFrame::new_infer_height(vec![time_stamp.into(), order_side.into(), price.into(), size.into(), id.into() ]).unwrap();
 
         return df;
     }
@@ -714,7 +683,7 @@ pub fn make_empty_ohlcvv() -> DataFrame {
     let start_time = Series::new(KEY::start_time.into(), Vec::<MicroSec>::new());
     let end_time = Series::new(KEY::end_time.into(), Vec::<MicroSec>::new());
 
-    let df = DataFrame::new(vec![
+    let df = DataFrame::new_infer_height(vec![
         time.into(), order_side.into(), open.into(), high.into(), low.into(), close.into(), vol.into(), count.into(), start_time.into(), end_time.into(),
     ])
     .unwrap();
@@ -731,7 +700,7 @@ pub fn make_empty_ohlcv() -> DataFrame {
     let vol = Series::new(KEY::volume.into(), Vec::<f64>::new());
     let count = Series::new(KEY::count.into(), Vec::<i64>::new());
 
-    let df = DataFrame::new(vec![time.into(), open.into(), high.into(), low.into(), close.into(), vol.into(), count.into()]).unwrap();
+    let df = DataFrame::new_infer_height(vec![time.into(), open.into(), high.into(), low.into(), close.into(), vol.into(), count.into()]).unwrap();
 
     return df;
 }
@@ -749,7 +718,7 @@ impl AsDynamicGroupOptions for DynamicGroupOptions {
 pub fn convert_timems_to_datetime(df: &mut DataFrame) -> anyhow::Result<()> {
     let time = df.column(KEY::timestamp)?.i64()?.clone();
     let date_time = time.into_datetime(TimeUnit::Microseconds, None);
-    df.with_column(date_time)?;
+    df.with_column(date_time.into_column())?;
 
     Ok(())
 }
@@ -764,21 +733,52 @@ mod test_df {
     use crate::common::{init_debug_log, DAYS};
 
     #[test]
+    fn test_vap_by_side() -> anyhow::Result<()> {
+        for sides in [
+            Series::new(KEY::order_side.into(), ["Sell", "Buy", "Buy"]),
+            Series::new(KEY::order_side.into(), [false, true, true]),
+        ] {
+            let mut trades = df![
+                KEY::price => [21.0, 12.0, 23.0],
+                KEY::size => [3.0, 4.0, 5.0]
+            ]?;
+            trades.with_column(sides.into_column())?;
+            let result = vap_df(&trades, 0, 0, 10);
+            for (key, expected) in [
+                (KEY::price, [10.0, 20.0]),
+                (KEY::buy_volume, [4.0, 5.0]),
+                (KEY::sell_volume, [0.0, 3.0]),
+                (KEY::volume, [4.0, 8.0]),
+            ] {
+                assert_eq!(
+                    result
+                        .column(key)?
+                        .f64()?
+                        .into_no_null_iter()
+                        .collect::<Vec<_>>(),
+                    expected
+                );
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
     fn test_merge_and_append_df() -> anyhow::Result<()> {
         init_debug_log();
 
         let df1 = df![
-            KEY::timestamp => [1, 2, 3, 4, 5],
+            KEY::timestamp => [1_i64, 2, 3, 4, 5],
             "value" => [11, 12, 13, 14, 15]
         ]?;
 
         let df2 = df![
-            KEY::timestamp => [5, 6],
+            KEY::timestamp => [5_i64, 6],
             "value" => [25, 26]
         ]?;
 
         let merged_df = df![
-            KEY::timestamp => [1, 2, 3, 4, 5, 6],
+            KEY::timestamp => [1_i64, 2, 3, 4, 5, 6],
             "value" => [11, 12, 13, 14, 25, 26]
         ]?;
 
@@ -798,16 +798,16 @@ mod test_df {
         assert_eq!(
             merge_df(
                 &df![
-                    KEY::timestamp => [1, 2],
+                    KEY::timestamp => [1_i64, 2],
                     "value" => [11, 12]
                 ]?,
                 &df![
-                    KEY::timestamp => [5, 6],
+                    KEY::timestamp => [5_i64, 6],
                     "value" => [25, 26]
                 ]?,
             )?,
             df![
-                KEY::timestamp => [1,2,5,6],
+                KEY::timestamp => [1_i64,2,5,6],
                 "value" => [11, 12, 25,26]
             ]?
         );
@@ -815,16 +815,16 @@ mod test_df {
         assert_eq!(
             append_df(
                 &df![
-                    KEY::timestamp => [1, 2],
+                    KEY::timestamp => [1_i64, 2],
                     "value" => [11, 12]
                 ]?,
                 &df![
-                    KEY::timestamp => [2, 3],
+                    KEY::timestamp => [2_i64, 3],
                     "value" => [25, 26]
                 ]?,
             )?,
             df![
-                KEY::timestamp => [1,2,2,3],
+                KEY::timestamp => [1_i64,2,2,3],
                 "value" => [11, 12, 25,26]
             ]?
         );
@@ -1017,7 +1017,7 @@ mod test_df {
         let vol = Series::new(KEY::volume.into(), Vec::<f64>::new());
         let count = Series::new(KEY::count.into(), Vec::<f64>::new());
 
-        let df = DataFrame::new(vec![t.into(), open.into(), high.into(), low.into(), close.into(), vol.into(), count.into()]).unwrap();
+        let df = DataFrame::new_infer_height(vec![t.into(), open.into(), high.into(), low.into(), close.into(), vol.into(), count.into()]).unwrap();
 
         println!("{:?}", df);
     }

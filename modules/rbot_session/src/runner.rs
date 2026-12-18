@@ -313,7 +313,7 @@ impl Runner {
         // prepare market data
         // 1. start market & user stream
         // 2. download market data
-        Python::with_gil(|py| {
+        Python::attach(|py| {
             if self.execute_mode == ExecuteMode::Real || self.execute_mode == ExecuteMode::Dry {
                 market.call_method0("open_market_stream")?;
 
@@ -435,7 +435,7 @@ impl Runner {
         log_memory: bool,
         log_file: Option<String>,
     ) -> Py<Session> {
-        Python::with_gil(|py| {
+        Python::attach(|py| {
             let session_name = self.agent_id.clone();
 
             let mut session = Session::new(
@@ -470,7 +470,7 @@ impl Runner {
         py_session: &Py<Session>,
         message: &MarketMessage,
     ) -> anyhow::Result<()> {
-        Python::with_gil(|py| {
+        Python::attach(|py| {
             let mut session = py_session.borrow_mut(py);
             session.on_message(&message);
             self.last_timestamp = session.get_timestamp();
@@ -486,7 +486,7 @@ impl Runner {
         message: &MarketMessage,
         interval_sec: i64,
     ) -> anyhow::Result<()> {
-        Python::with_gil(|py| {
+        Python::attach(|py| {
             let result = self.on_message(&py, agent, &py_session, &message, interval_sec);
             if result.is_err() {
                 return Err(result.unwrap_err());
@@ -688,7 +688,7 @@ impl Runner {
     }
 
     fn get_profit(&self, py_session: &Py<Session>) -> Decimal {
-        let profit = Python::with_gil(|py| {
+        let profit = Python::attach(|py| {
             let profit = py_session.getattr(py, "total_profit").unwrap();
             let profit: Decimal = profit.extract(py).unwrap();
             profit
@@ -698,7 +698,7 @@ impl Runner {
     }
 
     fn get_session_info(&self, py_session: &Py<Session>) -> (i64, i64, i64, i64) {
-        let result = Python::with_gil(|py| {
+        let result = Python::attach(|py| {
             let count = py_session.getattr(py, "limit_buy_count").unwrap();
             let limit_buy_count: i64 = count.extract(py).unwrap();
 
@@ -898,7 +898,7 @@ impl Runner {
     }
 
     fn get_clock_interval(self: &mut Self, py_session: &Py<Session>) -> Result<i64, PyErr> {
-        Python::with_gil(|py| {
+        Python::attach(|py| {
             let session = py_session.borrow_mut(py);
             let interval_sec = session.get_clock_interval_sec();
 
@@ -907,7 +907,7 @@ impl Runner {
     }
 
     fn is_session_initialized(&self, py_session: &Py<Session>) -> bool {
-        Python::with_gil(|py| {
+        Python::attach(|py| {
             let session = py_session.borrow_mut(py);
             session.is_initialized()
         })
@@ -923,7 +923,7 @@ impl Runner {
         }
 
         let result = 
-        Python::with_gil(|py| -> PyResult<()> {
+        Python::attach(|py| -> PyResult<()> {
             let session = py_session.borrow_mut(py);
             agent.call_method1("on_init", (session,))?;
             Ok(())

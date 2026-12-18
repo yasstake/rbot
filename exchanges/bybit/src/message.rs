@@ -262,7 +262,7 @@ impl BybitKlines {
         let start_time = Series::new(KEY::start_time, &start_time);
         let end_time = Series::new(KEY::end_time, &end_time);
 
-        let df = DataFrame::new(vec![
+        let df = DataFrame::new_infer_height(vec![
             time, order_side, open, high, low, close, vol, count, start_time, end_time,
         ]);
 

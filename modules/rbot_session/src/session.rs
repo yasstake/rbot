@@ -468,7 +468,7 @@ impl Session {
     /// if success return order id
     /// if fail return None
     pub fn real_cancel_order(&mut self, order_id: &str) -> PyResult<Py<PyAny>> {
-        Python::with_gil(|py| {
+        Python::attach(|py| {
             let r = self.exchange.call_method1(
                 py,
                 "cancel_order",
@@ -484,7 +484,7 @@ impl Session {
     }
 
     pub fn dummy_cancel_order(&mut self, order_id: &str) -> PyResult<Py<PyAny>> {
-        Python::with_gil(|py| {
+        Python::attach(|py| {
             let mut order_to_cancel: Order =
                 if let Some(order) = self.buy_orders.get_item_by_id(order_id) {
                     order
@@ -500,7 +500,7 @@ impl Session {
 
             self.push_dummy_q(&vec![order_to_cancel.clone()]);
 
-            return Ok(order_to_cancel.into_py(py));
+            return Ok(Py::new(py, order_to_cancel)?.into_any());
         })
     }
     
@@ -533,7 +533,7 @@ impl Session {
 
         let local_id = self.new_order_id();
 
-        let r = Python::with_gil(|py| {
+        let r = Python::attach(|py| {
             let result = self.exchange.call_method1(
                 py,
                 "market_order",
@@ -690,7 +690,7 @@ impl Session {
         );
 
         // then call market.limit_order
-        let r = Python::with_gil(|py| {
+        let r = Python::attach(|py| {
             let result = self.exchange.call_method1(
                 py,
                 "limit_order",
@@ -1049,7 +1049,7 @@ impl Session {
 
         let config = self.market_config.clone();
 
-        let r = Python::with_gil(|py| {
+        let r = Python::attach(|py| {
             let result = self
                 .exchange
                 .call_method1(py, "get_open_orders", (config.clone(),));
@@ -1364,13 +1364,13 @@ mod session_tests {
 
     /*
     fn new_session() -> Session {
-        pyo3::prepare_freethreaded_python();
+        Python::initialize();
 
         let config = BinanceConfig::BTCUSDT();
         let binance = BinanceMarket::new(&config);
 
-        Python::with_gil(|py| {
-            let session = Session::new(binance.into_py(py), ExecuteMode::BackTest, None, true);
+        Python::attach(|py| {
+            let session = Session::new(Py::new(py, binance).unwrap().into_any(), ExecuteMode::BackTest, None, true);
 
             session
         })

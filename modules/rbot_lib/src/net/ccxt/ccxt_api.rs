@@ -1,11 +1,11 @@
-use pyo3::{types::{PyAnyMethods as _, PyBool, PyModule}, Py, PyAny, Python};
+use pyo3::{types::{PyAnyMethods as _, PyModule}, Py, PyAny, Python};
 
 
 const PY_CCXT: &str = include_str!("./ccxt_api.py");
 
 
 pub fn create_ccxt_none() -> Py<PyAny> {
-    let none = Python::with_gil(|py|{
+    let none = Python::attach(|py|{
         Python::None(py)
     });
 
@@ -13,9 +13,9 @@ pub fn create_ccxt_none() -> Py<PyAny> {
 }
 
 pub fn create_ccxt_handle(exchange: &str, key: &str, secret:&str, production: bool) -> Py<PyAny> {
-    Python::with_gil(|py| {
+    Python::attach(|py| {
         let py_module =
-            PyModule::from_code_bound(py, PY_CCXT, "ccxt_api.py", "ccxt_api");
+            PyModule::from_code(py, &std::ffi::CString::new(PY_CCXT).unwrap(), c"ccxt_api.py", c"ccxt_api");
 
         if py_module.is_err() {
             log::error!("ccxt_api class create error")
@@ -25,7 +25,6 @@ pub fn create_ccxt_handle(exchange: &str, key: &str, secret:&str, production: bo
 
         let ccxt_api = py_module.getattr("CCXTApi").unwrap();
 
-        let production = PyBool::new_bound(py, production);
 
         let params = (exchange, key, secret, production);
         

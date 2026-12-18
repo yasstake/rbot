@@ -32,7 +32,7 @@ pub struct PyRestBar {
 
 impl PyRestBar {
     pub fn new() -> Self {
-        let none = Python::with_gil(|py|{
+        let none = Python::attach(|py|{
             Python::None(py)
         });
 
@@ -52,7 +52,7 @@ impl PyRestBar {
 
         let py_script = CString::new(py_script.as_str()).unwrap();
 
-        Python::with_gil(|py| {
+        Python::attach(|py| {
             let py_module =
                 PyModule::from_code(py, py_script.as_c_str(), c_str!("py_file_bar.py"), c_str!("py_file_bar"));
 
@@ -77,7 +77,7 @@ impl PyRestBar {
         }
         let bar = self.bar.borrow_mut();
 
-        Python::with_gil(|py| {
+        Python::attach(|py| {
             // ignore err.
             let _r = bar.call_method1(py, "diff_update", (diff,));
         })
@@ -89,7 +89,7 @@ impl PyRestBar {
         }
         let bar = self.bar.borrow_mut();
 
-        Python::with_gil(|py| {
+        Python::attach(|py| {
             // ignore err.
             let _r = bar.call_method1(py, "set_status", (message,));
         })
@@ -103,7 +103,7 @@ impl PyRestBar {
         let bar = self.bar.borrow_mut();
 
 
-        Python::with_gil(|py| {
+        Python::attach(|py| {
             if self.enable {
                 let _r = bar.call_method1(py, "print", (m,));
             }
@@ -126,7 +126,7 @@ pub struct PyFileBar {
 
 impl PyFileBar {
     pub fn new() -> Self {
-        let none = Python::with_gil(|py|{
+        let none = Python::attach(|py|{
             Python::None(py)
         });
 
@@ -144,7 +144,7 @@ impl PyFileBar {
             format!("{}{}", PY_TQDM_PYTHON, PY_BAR)
         };
 
-        Python::with_gil(|py| {
+        Python::attach(|py| {
             let py_script = CString::new(py_script.as_str()).unwrap();
 
             let py_module =
@@ -171,7 +171,7 @@ impl PyFileBar {
         }
         let bar = self.bar.borrow_mut();
 
-        Python::with_gil(|py| {
+        Python::attach(|py| {
             // ignore err.
             let _r = bar.call_method1(py, "set_file_progress", (n,));
         })
@@ -183,7 +183,7 @@ impl PyFileBar {
         }
         let bar = self.bar.borrow_mut();
 
-        Python::with_gil(|py| {
+        Python::attach(|py| {
             let _r = bar.call_method1(py, "set_total_files", (total_files,));
         })
     }
@@ -195,7 +195,7 @@ impl PyFileBar {
         }
         let bar = self.bar.borrow_mut();
 
-        Python::with_gil(|py| {
+        Python::attach(|py| {
             let _r = bar.call_method1(py, "next_file", (file_name, size,));
         })
     }
@@ -206,7 +206,7 @@ impl PyFileBar {
         }
         let bar = self.bar.borrow_mut();
 
-        Python::with_gil(|py| {
+        Python::attach(|py| {
             let _r = bar.call_method1(py, "set_file_size", (size,));
         })
     }
@@ -219,7 +219,7 @@ impl PyFileBar {
         let bar = self.bar.borrow_mut();
 
 
-        Python::with_gil(|py| {
+        Python::attach(|py| {
             if self.enable {
                 let _r = bar.call_method1(py, "print", (m,));
             }
@@ -239,7 +239,7 @@ pub struct PyRunningBar {
 
 impl PyRunningBar {
     pub fn new() -> Self {
-        let none = Python::with_gil(|py|{
+        let none = Python::attach(|py|{
             Python::None(py)
         });
 
@@ -257,7 +257,7 @@ impl PyRunningBar {
             format!("{}{}", PY_TQDM_PYTHON, PY_BAR)
         };
 
-        Python::with_gil(|py| {
+        Python::attach(|py| {
             let py_script = CString::new(py_script.as_str()).unwrap();
 
             let py_module =
@@ -285,7 +285,7 @@ impl PyRunningBar {
 
         let bar = self.bar.borrow_mut();
 
-        Python::with_gil(|py| {
+        Python::attach(|py| {
             let _r = bar.call_method1(py, "set_progress", (n,));
         })
     }
@@ -296,7 +296,7 @@ impl PyRunningBar {
         }
         let bar = self.bar.borrow_mut();
 
-        Python::with_gil(|py| {
+        Python::attach(|py| {
             let _r = bar.call_method1(py, "print_message", (m,));
         })
     }
@@ -307,7 +307,7 @@ impl PyRunningBar {
         }
         let bar = self.bar.borrow_mut();
 
-        Python::with_gil(|py| {
+        Python::attach(|py| {
             let _r = bar.call_method1(py, "print_order", (m,));
         })
     }
@@ -318,7 +318,7 @@ impl PyRunningBar {
         }
         let bar = self.bar.borrow_mut();
 
-        Python::with_gil(|py| {
+        Python::attach(|py| {
             let _r = bar.call_method1(py, "print_profit", (m,));
         })
     }
@@ -331,7 +331,7 @@ impl PyRunningBar {
         let bar = self.bar.borrow_mut();
 
         if self.verbose_print {
-            Python::with_gil(|py| {
+            Python::attach(|py| {
                 let _r = bar.call_method1(py, "print", (m,));
             })
         }

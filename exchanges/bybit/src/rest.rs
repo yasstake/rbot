@@ -482,7 +482,7 @@ impl RestApi for BybitRestApi {
         let mut size = df.column("size")?.clone();
         size.rename(KEY::size.into());
 
-        let df = DataFrame::new(vec![timestamp.into(), side.into(), price.into(), size.into(), id.into()])?;
+        let df = DataFrame::new_infer_height(vec![timestamp.into(), side.into(), price.into(), size.into(), id.into()])?;
 
 
         Ok(df)

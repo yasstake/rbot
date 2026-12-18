@@ -1,3 +1,4 @@
+use polars::prelude::IntoColumn;
 // Copyright(c) 2022-4. yasstake. All rights reserved.
 // ABSOLUTELY NO WARRANTY.
 
@@ -1088,7 +1089,7 @@ pub fn ordervec_to_dataframe(orders: Vec<Order>) -> DataFrame {
     let fee = Series::new("fee".into(), fee);
     let total_profit = Series::new("total_profit".into(), total_profit);
 
-    let mut df = DataFrame::new(vec![
+    let mut df = DataFrame::new_infer_height(vec![
         log_id.into(),
         symbol.into(),
         update_time.into(),
@@ -1128,11 +1129,11 @@ pub fn ordervec_to_dataframe(orders: Vec<Order>) -> DataFrame {
 
     let time = df.column("create_time").unwrap().i64().unwrap().clone();
     let date_time = time.into_datetime(TimeUnit::Microseconds, None);
-    let df = df.with_column(date_time).unwrap();
+    let df = df.with_column(date_time.into_column()).unwrap();
 
     let time = df.column("update_time").unwrap().i64().unwrap().clone();
     let date_time = time.into_datetime(TimeUnit::Microseconds, None);
-    let df = df.with_column(date_time).unwrap();
+    let df = df.with_column(date_time.into_column()).unwrap();
 
     return df.clone();
 }

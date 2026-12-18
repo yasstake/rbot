@@ -257,7 +257,7 @@ impl RestApi for BitbankRestApi {
         let mut size = df.column("size")?.clone();
         size.rename(KEY::size);
 
-        let df = DataFrame::new(vec![timestamp, side, price, size, id])?;
+        let df = DataFrame::new_infer_height(vec![timestamp, side, price, size, id])?;
 
 
         Ok(df)

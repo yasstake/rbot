@@ -1,3 +1,4 @@
+use polars::prelude::IntoColumn;
 use std::{
     collections::HashMap,
     fs::{File, OpenOptions},
@@ -188,7 +189,7 @@ pub fn account_logrec_to_df(accounts: Vec<SingleLogRecord>) -> DataFrame {
     let foreign_free = Series::new("foreign_free".into(), foreign_free);
     let foreign_locked = Series::new("foreign_locked".into(), foreign_locked);
 
-    let mut df = DataFrame::new(vec![
+    let mut df = DataFrame::new_infer_height(vec![
         timestamp.into(),
         home.into(),
         home_free.into(),
@@ -200,7 +201,7 @@ pub fn account_logrec_to_df(accounts: Vec<SingleLogRecord>) -> DataFrame {
 
     let time = df.column("timestamp").unwrap().i64().unwrap().clone();
     let date_time = time.into_datetime(TimeUnit::Microseconds, None);
-    let df = df.with_column(date_time).unwrap();
+    let df = df.with_column(date_time.into_column()).unwrap();
 
     return df.clone();
 }
@@ -466,7 +467,7 @@ impl Logger {
         let sum_profit_series = Series::new("sum_profit".into(), sum_profit);
 
 
-        let df = DataFrame::new(vec![
+        let df = DataFrame::new_infer_height(vec![
             log_id.into(),
         //    timestamp_series,
             open_position_series.into(),
@@ -480,7 +481,7 @@ impl Logger {
 
         //let time = df.column("timestamp").unwrap().i64().unwrap().clone();
         //let date_time = time.into_datetime(TimeUnit::Microseconds, None);
-        //let df = df.with_column(date_time).unwrap();
+        //let df = df.with_column(date_time.into_column()).unwrap();
 
         df.clone()
     }
@@ -549,11 +550,11 @@ impl Logger {
             column.push(log_id_series.into());
         }
 
-        let mut df = DataFrame::new(column).unwrap();
+        let mut df = DataFrame::new_infer_height(column).unwrap();
 
         let time = df.column("timestamp").unwrap().i64().unwrap().clone();
         let date_time = time.into_datetime(TimeUnit::Microseconds, None);
-        let df = df.with_column(date_time).unwrap();
+        let df = df.with_column(date_time.into_column()).unwrap();
 
         df.clone()
     }

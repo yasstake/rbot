@@ -330,7 +330,7 @@ impl RestApi for BinanceRestApi {
         
         let side = df.select_at_idx(5).unwrap().clone();
 
-        let side_vec: Vec<String> = side.bool()?.into_iter().map(|order_side| {
+        let side_vec: Vec<String> = side.bool()?.iter().map(|order_side| {
             match order_side {
                 Some(true) => {
                     "Buy".to_string()
@@ -352,7 +352,7 @@ impl RestApi for BinanceRestApi {
         let mut size = df.select_at_idx(2).unwrap().clone();
         size.rename(KEY::size.into());
 
-        let df = DataFrame::new(vec![timestamp.into(), side.into(), price.into(), size.into(), id.into()])?;
+        let df = DataFrame::new_infer_height(vec![timestamp.into(), side.into(), price.into(), size.into(), id.into()])?;
 
         Ok(df)
 

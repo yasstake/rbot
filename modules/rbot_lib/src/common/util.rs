@@ -4,7 +4,7 @@
 #![allow(dead_code)]
 
 
-use hmac::{Hmac, Mac};
+use hmac::{Hmac, KeyInit, Mac};
 use pyo3::{pyclass, pymethods};
 use rust_decimal::Decimal;
 use rust_decimal::prelude::FromPrimitive;

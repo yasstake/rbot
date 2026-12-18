@@ -5,7 +5,6 @@ use directories::UserDirs;
 use env_file_reader::{self, read_file};
 use std::env::{self, VarError};
 
-use hmac::digest::{consts::False, typenum::NotEq};
 use pyo3::{
     ffi::c_str, types::{PyAnyMethods, PyModule}, Python
 };
@@ -152,7 +151,7 @@ pub fn env_rbot_multicast_port() -> i64 {
 }
 
 pub fn is_notebook() -> bool {
-    Python::with_gil(|py| {
+    Python::attach(|py| {
         let notebook = PyModule::from_code(
             py,
             c_str!(r#"
