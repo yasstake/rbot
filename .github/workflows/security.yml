@@ -1,12 +1,8 @@
 name: Dependency audits
 
 on:
-  push:
-    branches: [main]
-  pull_request:
-    branches: [main]
   schedule:
-    - cron: '17 22 * * *'
+    - cron: '17 22 * * 0'
   workflow_dispatch:
 
 permissions:
