@@ -32,7 +32,7 @@ The feature is;
 
 | 取引所 | 履歴取得と欠損補完 | 指値・成行 | 取消 | 口座取得・更新 |
 |---|---|---|---|---|
-| Bybit | アーカイブ、ローソク足から補完。期間指定の約定取得は未対応 | 実装あり | 実装あり | UNIFIEDの残高取得、ストリーム処理あり |
+| Bybit | linearのアーカイブ、現物とlinearのローソク足補完。期間指定の約定取得は未対応 | 実装あり | 実装あり | UNIFIEDの残高取得、ストリーム処理あり |
 | Binance | アーカイブ、過去の約定から補完。ローソク足による補完は未対応 | 実装あり | 実装あり | 現物口座取得、ストリーム処理あり |
 | Bitbank | 日別JSON、ローソク足から補完。期間指定の約定取得は未対応 | 実装あり。顧客指定注文IDは未対応 | 実装あり | 資産取得、ストリーム処理あり |
 
@@ -40,6 +40,24 @@ The feature is;
 - Session経由の実注文と取消にはRealモードと取引所の `enable_order_with_my_own_risk=True` が必要。独自の取引所アダプターもこの真偽値を公開すること。Agentが取引所オブジェクトを直接呼ぶとSessionのモード判定は適用されない。
 - `no_download=True` はDryとRealの起動時の履歴ダウンロードを省略する。市場ストリームへの接続は行う。完全にオフラインでの検証手順は [Offline trading tests](.github/workflows/offline-tests.yml) を参照。
 - Rustから直接呼ぶ場合、`Session::new` は初期同期の失敗を伝えるため `PyResult<Session>` を返す。Pythonでは例外として受け取れる。
+
+### 通信前に対応機能を調べる
+
+```python
+from rbot import Bybit, Bitbank
+
+spot = Bybit().capabilities("BTC/USDT")
+perpetual = Bybit().capabilities("BTC/USDT:USDT")
+print(spot["archive"], perpetual["archive"])
+print(Bitbank().capabilities("BTC/JPY")["client_order_id"])
+```
+
+銘柄指定にはCCXTの統一シンボルを使う。既存の `MarketConfig` も渡せる。
+機能照会はローカルの定義を参照する。対応表示だけでは発注は許可されない。
+Bybitの現物は無期限とアーカイブのURLを区別できないため、履歴ファイルの取得を拒否する。
+現物のDry・Realで配信だけを使う場合は `no_download=True` を指定する。
+
+[機能一覧、Agentの事前検査、新しい取引所の登録手順](doc/adapter-capabilities.md)
 
 ### the execution sample
 

@@ -34,7 +34,15 @@ jobs:
         run: |
           cargo test --frozen -p rbot_session --lib
           cargo test --frozen -p rbot_lib --lib common::order::order_tests::test_order_fill_update_balance
-          cargo test --frozen -p binance -p bitbank --lib -- binance_api_test::test_klines bitbank_test::unsupported_history_returns_errors
+      - name: Check adapter contracts and recorded responses
+        run: |
+          cargo test --frozen -p rbot_market --test capabilities
+          cargo run --frozen -p rbot_market --example read_only
+          cargo test --frozen -p rbot_lib -p binance -p bitbank -p bybit --lib -- \
+            capabilities binance_api_test::test_klines bitbank_test::unsupported_history_returns_errors \
+            test_parse_board_snapshot test_parse_klines test_binance_board_message \
+            test_binance_order_response test_binance_rest_board_update_message \
+            test_bybit_order_and_execution test_parse_assets
       - name: Test installed wheel
         run: |
           maturin build --frozen --interpreter python --out dist

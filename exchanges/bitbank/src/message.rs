@@ -221,6 +221,10 @@ pub struct BitbankDepth {
 impl Into<BoardTransfer> for BitbankDepth {
     fn into(self) -> BoardTransfer {
         let mut board = BoardTransfer::new();
+        board.snapshot = true;
+        board.last_update_time = bitbank_timestamp_to_microsec(self.timestamp);
+        board.last_update_id = self.sequence_id.parse().unwrap_or_default();
+        board.first_update_id = board.last_update_id;
         board.asks = self
             .asks
             .into_iter()
@@ -342,15 +346,13 @@ impl BitbankPublicWsMessage {
     pub fn from_str(message: &str) -> anyhow::Result<Self> {
         let message: Vec<Value> = json5::from_str(message)?;
 
-        if let Some(event_type) = message.get(0).and_then(|v| v.as_str()) {
-            println!("Event type: {}", event_type);
-        }
-
-        let message = message.get(1).unwrap().clone();
-        let room_name = message.get("room_name").unwrap().as_str().unwrap();
+        let message = message.get(1).ok_or_else(|| anyhow::anyhow!("missing event"))?;
+        let room_name = message["room_name"].as_str()
+            .ok_or_else(|| anyhow::anyhow!("missing room name"))?;
+        let data = &message["message"]["data"];
 
         if room_name.starts_with("depth_diff_") {
-            let depth_diff = serde_json::from_value::<BitbankSnapshot>(message.get("message").unwrap().get("data").unwrap().clone())?;
+            let depth_diff = serde_json::from_value::<BitbankSnapshot>(data.clone())?;
             return Ok(
                 BitbankPublicWsMessage {
                     room_name: room_name.to_string(),
@@ -359,7 +361,7 @@ impl BitbankPublicWsMessage {
             );
         }
         else if room_name.starts_with("depth_whole_") {
-            let depth_whole = serde_json::from_value::<BitbankDepth>(message.get("message").unwrap().get("data").unwrap().clone())?;
+            let depth_whole = serde_json::from_value::<BitbankDepth>(data.clone())?;
             return Ok(
                 BitbankPublicWsMessage {
                     room_name: room_name.to_string(),
@@ -368,7 +370,7 @@ impl BitbankPublicWsMessage {
             );
         }
         else if room_name.starts_with("transactions_") {
-            let transactions = serde_json::from_value::<BitbankTransactions>(message.get("message").unwrap().get("data").unwrap().clone())?;
+            let transactions = serde_json::from_value::<BitbankTransactions>(data.clone())?;
             return Ok(
                 BitbankPublicWsMessage {
                     room_name: room_name.to_string(),
@@ -521,7 +523,7 @@ impl Into<MultiMarketMessage> for BitbankPublicWsMessage {
                 transfer.last_update_time = bitbank_timestamp_to_microsec(board.timestamp);
                 transfer.first_update_id = board.sequence_id.parse::<u64>().unwrap();
                 transfer.last_update_id = board.sequence_id.parse::<u64>().unwrap();
-                transfer.snapshot = false;
+                transfer.snapshot = true;
 
                 transfer.asks = board.asks.into_iter()
                     .map(|a| BoardItem {
@@ -542,7 +544,7 @@ impl Into<MultiMarketMessage> for BitbankPublicWsMessage {
                 transfer.last_update_time = bitbank_timestamp_to_microsec(snapshot.timestamp);
                 transfer.first_update_id = snapshot.sequence_id.parse::<u64>().unwrap();
                 transfer.last_update_id = snapshot.sequence_id.parse::<u64>().unwrap();
-                transfer.snapshot = true;
+                transfer.snapshot = false;
 
                 transfer.asks = snapshot.asks.into_iter()
                     .map(|a| BoardItem {

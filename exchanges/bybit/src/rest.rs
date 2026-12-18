@@ -119,6 +119,13 @@ impl RestApi for BybitRestApi {
         let Some(caps) = Capabilities::trading(&exchange, config, &["spot", "linear"]) else {
             return Capabilities::new(&exchange, config);
         };
+        // The current archive URL uses the native ID alone. BTC/USDT and
+        // BTC/USDT:USDT share that ID but must never share a history file.
+        let caps = if config.is_some_and(|c| c.trade_category == "spot") {
+            caps.reject(Archive, "no separate Bybit spot archive decoder")
+        } else {
+            caps
+        };
         caps.enable(&[Klines, ClientOrderId])
             .reject(TradesRange, "only candle-based range backfill is available")
     }

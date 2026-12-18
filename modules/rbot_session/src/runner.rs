@@ -134,7 +134,7 @@ impl Runner {
 
         self.update_market_info(market)?;
         self.update_agent_info(agent)?;
-        self.check_requirements(exchange, agent)?;
+        self.check_requirements(exchange, agent, false, true)?;
 
         let (start_time, end_time, receiver) =
             Self::open_backtest_receiver(market, start_time, end_time)?;
@@ -180,7 +180,7 @@ impl Runner {
 
         self.update_market_info(&market)?;
         self.update_agent_info(agent)?;
-        self.check_requirements(exchange, agent)?;
+        self.check_requirements(exchange, agent, client, no_download)?;
 
         let exchange_name = self.exchange_name.clone();
         let category = self.category.clone();
@@ -234,11 +234,11 @@ impl Runner {
     ) -> anyhow::Result<Py<Session>> {
         self.update_market_info(&market)?;
         self.update_agent_info(agent)?;
-        self.check_requirements(exchange, agent)?;
 
         self.execute_time = execute_time;
         self.verbose = verbose;
         self.execute_mode = ExecuteMode::Real;
+        self.check_requirements(exchange, agent, client, no_download)?;
 
         let exchange_name = self.exchange_name.clone();
         let category = self.category.clone();
@@ -360,14 +360,44 @@ impl Runner {
         Ok(())
     }
 
-    fn check_requirements(&self, exchange: &Bound<PyAny>, agent: &Bound<PyAny>) -> anyhow::Result<()> {
-        if !agent.hasattr("required_capabilities")? {
+    fn check_requirements(
+        &self,
+        exchange: &Bound<PyAny>,
+        agent: &Bound<PyAny>,
+        client: bool,
+        no_download: bool,
+    ) -> anyhow::Result<()> {
+        let mut required = if agent.hasattr("required_capabilities")? {
+            agent.getattr("required_capabilities")?.extract::<Vec<String>>()?
+        } else {
+            Vec::new()
+        };
+        if !exchange.hasattr("capabilities")? {
+            anyhow::ensure!(required.is_empty(), "exchange has no capability declaration");
             return Ok(());
         }
-        let required = agent.getattr("required_capabilities")?.extract::<Vec<String>>()?;
-        if required.is_empty() { return Ok(()); }
-        anyhow::ensure!(exchange.hasattr("capabilities")?, "exchange has no capability declaration");
+        if self.execute_mode == ExecuteMode::Real {
+            required.push("open_orders".into());
+            if !client {
+                required.push("user_stream".into());
+            }
+        }
+        let live = !client && self.execute_mode != ExecuteMode::BackTest;
+        if live {
+            required.extend(["trade_stream".into(), "board_stream".into()]);
+            if !no_download {
+                required.extend(["archive".into(), "recent_trades".into()]);
+            }
+        }
+        if required.is_empty() {
+            return Ok(());
+        }
         let caps = exchange.call_method1("capabilities", (self.config.clone(),))?;
+        if live && !no_download && (!caps.contains("trades_range")?
+            || !caps.get_item("trades_range")?.get_item("supported")?.extract::<bool>()?)
+        {
+            required.push("klines".into());
+        }
         let mut failures = Vec::new();
         for name in required {
             if !caps.contains(&name)? {

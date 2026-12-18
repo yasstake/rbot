@@ -18,15 +18,15 @@ class OfflineSessionTest(unittest.TestCase):
 
     def test_capabilities(self):
         common = {
-            "archive", "board_snapshot", "board_stream", "recent_trades",
+            "board_snapshot", "board_stream", "recent_trades",
             "trade_stream", "limit_order", "market_order", "cancel_order",
             "open_orders", "account", "user_stream",
         }
-        optional = {"client_order_id", "trades_range", "klines", "swap_quote"}
+        optional = {"archive", "client_order_id", "trades_range", "klines", "swap_quote"}
         for adapter, extra in [
             (Bybit, {"client_order_id", "klines"}),
-            (Binance, {"client_order_id", "trades_range"}),
-            (Bitbank, {"klines"}),
+            (Binance, {"archive", "client_order_id", "trades_range"}),
+            (Bitbank, {"archive", "klines"}),
         ]:
             for production in (False, True):
                 with self.subTest(exchange=adapter.__name__, production=production):
@@ -45,9 +45,23 @@ class OfflineSessionTest(unittest.TestCase):
                     self.config = ExchangeConfig.open_exchange_market("bybit", "BTC/USDT:USDT")
                     self.assertIs(exchange.capabilities(self.config)["limit_order"]["supported"],
                                   adapter is Bybit)
+                    if adapter is Bybit:
+                        self.assertTrue(exchange.capabilities("BTC/USDT:USDT")["archive"]["supported"])
                     self.config.trade_category = "unknown"
                     self.assertTrue(all(item["code"] == "unverified"
                                         for item in exchange.capabilities(self.config).values()))
+
+    def test_ccxt_identity(self):
+        exchange = Bybit()
+        config = ExchangeConfig.open_exchange_market("bybit", "BTC/USDT")
+        config.trade_symbol = "ETHUSDT"
+        self.assertFalse(exchange.capabilities(config)["limit_order"]["supported"])
+        with self.assertRaisesRegex(RuntimeError, "not found market"):
+            exchange.capabilities("BTCUSDT")
+        market = SimpleNamespace(config=ExchangeConfig.open_exchange_market("bybit", "BTC/USDT"))
+        agent = SimpleNamespace(on_tick=lambda *args: None)
+        with self.assertRaisesRegex(RuntimeError, "archive.*spot archive"):
+            Runner().dry_run(exchange=exchange, market=market, agent=agent)
 
     def test_shared_bindings(self):
         with tempfile.TemporaryDirectory() as directory:

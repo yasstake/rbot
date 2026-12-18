@@ -19,43 +19,48 @@ const SYNC_WAIT_RECORDS_FOR_PRIVATE: i64 = 100;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct BitbankWsOpMessage {
+    rooms: Vec<String>,
+}
+
+fn public_rooms(config: &MarketConfig) -> Vec<String> {
+    ["depth_diff", "transactions"]
+        .map(|topic| format!("{topic}_{}", config.trade_symbol))
+        .to_vec()
 }
 
 impl WsOpMessage for BitbankWsOpMessage {
     fn new() -> Self {
-        BitbankWsOpMessage {}
+        Self { rooms: Vec::new() }
     }
 
-    fn add_params(&mut self, _params: &Vec<String>) {
+    fn add_params(&mut self, rooms: &Vec<String>) {
+        self.rooms.extend_from_slice(rooms);
     }
 
     fn make_message(&self) -> Vec<String> {
-        vec![        
-            r#"42["join-room","depth_diff_xrp_jpy"]"#.to_string(),
-        ]
+        self.rooms.iter()
+            .map(|room| format!("42{}", serde_json::json!(["join-room", room])))
+            .collect()
     }
 
     fn to_string(&self) -> String {
-        return "".to_string();
+        self.make_message().join("\n")
     }
 }
 
-
 pub struct BitbankPublicWsClient {
     ws: AutoConnectClient<BitbankWsOpMessage>,
-    server: ExchangeConfig,
     config: MarketConfig,
     _handler: Option<JoinHandle<()>>,
 }
 
 impl BitbankPublicWsClient {
     pub async fn new(server: &ExchangeConfig, config: &MarketConfig) -> Self {
-        let api = BitbankRestApi::new(server);
         let url = server.get_public_ws_server();
 
         log::debug!("url: {}", url);
 
-        let public_ws = AutoConnectClient::new(
+        let mut public_ws = AutoConnectClient::new(
             server,
             config,
             &url,
@@ -67,9 +72,9 @@ impl BitbankPublicWsClient {
             true,
         );
 
+        public_ws.subscribe(&public_rooms(config)).await;
         Self {
             ws: public_ws,
-            server: server.clone(),
             config: config.clone(),
             _handler: None,
         }
@@ -78,66 +83,26 @@ impl BitbankPublicWsClient {
     pub async fn open_stream<'a>(
         &'a mut self,
     ) -> impl Stream<Item = Result<MultiMarketMessage, String>> + 'a + Send {
-        let mut s = Box::pin(self.ws.open_stream().await);
-
+        let rooms = public_rooms(&self.config);
+        let mut incoming = Box::pin(self.ws.open_stream().await);
         stream! {
-            let mut try_count = 0;
-            while let Some(message) = s.next().await {
-                try_count += 1;
-                if try_count > 10 {
-                    yield Err("try_count > 10".to_string());
-                }
-
+            while let Some(message) = incoming.next().await {
                 match message {
-                    Ok(m) => {
-                        if let ReceiveMessage::Text(m) = m {
-                            println!("message: {:?}", m);
-
-                            match Self::parse_message(m) {
-                                Err(e) => {
-                                    println!("Parse Error: {:?}", e);
-                                    continue;
-                                }
-                                Ok(m) => {
-                                    let market_message = Self::convert_ws_message(m);
-
-                                    match market_message
-                                    {
-                                        Err(e) => {
-                                            println!("Convert Error: {:?}", e);
-                                            continue;
-                                        }
-                                        Ok(m) => {
-                                            try_count = 0;
-                                            yield Ok(m);
-                                        }
-                                    }
-                                }
-                            }
-                        }
+                    Ok(ReceiveMessage::Text(text)) => {
+                        yield parse_public_event(&rooms, &text).map_err(|err| err.to_string());
                     }
-                    Err(e) => {
-                        println!("Receive Error: {:?}", e);
-                    }
+                    Ok(_) => {}
+                    Err(err) => yield Err(err),
                 }
             }
         }
     }
 }
 
-impl BitbankPublicWsClient{
-    fn parse_message(message: String) -> anyhow::Result<BitbankPublicWsMessage> {
-        log::debug!("message: {:?}", message);
-
-        let message = BitbankPublicWsMessage::from_str(&message)?;
-
-        Ok(message)
-    }
-
-    // TODO: implement
-    fn convert_ws_message(message: BitbankPublicWsMessage) -> anyhow::Result<MultiMarketMessage> {
-        Ok(message.into())  
-    }
+fn parse_public_event(rooms: &[String], text: &str) -> anyhow::Result<MultiMarketMessage> {
+    let message = BitbankPublicWsMessage::from_str(text)?;
+    anyhow::ensure!(rooms.contains(&message.room_name), "unexpected Bitbank room {}", message.room_name);
+    Ok(message.into())
 }
 
 impl WebSocketClient for BitbankPublicWsClient {
@@ -281,4 +246,28 @@ mod tests {
         }
         Ok(())
     }
+}
+#[test]
+fn capabilities_bitbank_rooms() -> anyhow::Result<()> {
+    let config = ExchangeConfig::open_exchange_market("bitbank", "BTC/JPY")?;
+    let rooms = public_rooms(&config);
+    let mut op = BitbankWsOpMessage::new();
+    op.add_params(&rooms);
+    assert_eq!(op.make_message(), [
+        r#"42["join-room","depth_diff_btc_jpy"]"#,
+        r#"42["join-room","transactions_btc_jpy"]"#,
+    ]);
+    let event = r#"["message",{"room_name":"depth_diff_btc_jpy","message":{"data":{"a":[],"b":[["100","1"]],"t":1570080270100,"s":"123"}}}]"#;
+    let MultiMarketMessage::Orderbook(board) = parse_public_event(&rooms, event)? else {
+        panic!("expected order book")
+    };
+    assert!(!board.snapshot);
+    assert_eq!(board.last_update_id, 123);
+    assert!(parse_public_event(&rooms, &event.replace("btc_jpy", "xrp_jpy")).is_err());
+    let event = r#"["message",{"room_name":"transactions_btc_jpy","message":{"data":{"transactions":[{"transaction_id":42,"side":"sell","price":"100","amount":"1","executed_at":1570080162855}]}}}]"#;
+    let MultiMarketMessage::Trade(trades) = parse_public_event(&rooms, event)? else {
+        panic!("expected trade")
+    };
+    assert_eq!(trades[0].id, "42");
+    Ok(())
 }

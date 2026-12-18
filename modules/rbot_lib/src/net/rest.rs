@@ -189,7 +189,7 @@ pub trait RestApi {
         anyhow::bail!("adapter missing get_klines implementation")
     }
 
-    fn klines_width(&self) -> i64;
+    fn klines_width(&self) -> i64 { 0 }
 
     async fn new_order(
         &self,
@@ -259,12 +259,17 @@ pub trait RestApi {
         anyhow::bail!("adapter missing get_account implementation")
     }
 
-    fn history_web_url(&self, config: &MarketConfig, date: MicroSec) -> String;
-    fn logdf_to_archivedf(&self, df: &DataFrame) -> anyhow::Result<DataFrame>;
+    fn history_web_url(&self, _config: &MarketConfig, _date: MicroSec) -> String {
+        String::new()
+    }
+    fn logdf_to_archivedf(&self, _df: &DataFrame) -> anyhow::Result<DataFrame> {
+        anyhow::bail!("adapter missing archive conversion")
+    }
 
     async fn has_web_archive(&self, config: &MarketConfig, date: MicroSec) -> anyhow::Result<bool> {
         self.capabilities(Some(config)).require(Capability::Archive)?;
         let url = self.history_web_url(config, date);
+        anyhow::ensure!(!url.is_empty(), "adapter missing archive URL");
         let result = check_exist(url.as_str()).await;
     
         if result.is_err() {
@@ -287,6 +292,7 @@ pub trait RestApi {
     {
         self.capabilities(Some(config)).require(Capability::Archive)?;
         let url = self.history_web_url(config, date);
+        anyhow::ensure!(!url.is_empty(), "adapter missing archive URL");
 
         let tmp_dir = tempdir().with_context(|| "create tmp dir error")?;
 

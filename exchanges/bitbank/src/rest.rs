@@ -418,11 +418,30 @@ mod bitbank_test {
     use crate::BitbankRestApi;
 
     #[tokio::test]
+    async fn capabilities_explicit_client_id_is_rejected() -> anyhow::Result<()> {
+        use rbot_lib::net::{Capability, UnsupportedOperation};
+        // No transport endpoint, even if a future refactor drops the guard.
+        let server = ExchangeConfig::new("bitbank", false, "", "", "", "", "");
+        let api = BitbankRestApi::new(&server);
+        let config = ExchangeConfig::open_exchange_market("bitbank", "BTC/JPY")?;
+        for kind in [OrderType::Limit, OrderType::Market] {
+            let err = api.new_order(
+                &config, OrderSide::Buy, Decimal::from(100), Decimal::ONE, kind, Some("local")
+            ).await.unwrap_err();
+            let refusal = err.downcast_ref::<UnsupportedOperation>().unwrap();
+            assert_eq!(refusal.operation, Capability::ClientOrderId);
+            assert!(err.to_string().contains("BTC/JPY client_order_id [unsupported]"));
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
     async fn unsupported_history_returns_errors() -> anyhow::Result<()> {
         let server = ExchangeConfig::open("bitbank", true)?;
         let api = BitbankRestApi::new(&server);
-        let config = MarketConfig::default();
-        assert!(api.get_trades(&config, 0, 0, &RestPage::New).await.is_err());
+        let config = ExchangeConfig::open_exchange_market("bitbank", "BTC/JPY")?;
+        let err = api.get_trades(&config, 0, 0, &RestPage::New).await.unwrap_err();
+        assert!(err.to_string().contains("BTC/JPY trades_range [unsupported]"));
         assert!(api.logdf_to_archivedf(&super::DataFrame::default()).is_err());
         Ok(())
     }
