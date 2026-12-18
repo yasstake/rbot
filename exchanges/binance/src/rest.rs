@@ -167,11 +167,11 @@ impl RestApi for BinanceRestApi {
         _end_time: MicroSec,
         _page: &RestPage,
     ) -> anyhow::Result<(Vec<Kline>, RestPage)> {
-        todo!();
+        Err(anyhow!("Binance Kline download is unsupported. Use historical trades."))
     }
 
     fn klines_width(&self) -> i64 {
-        todo!();
+        0 // No Kline-based gap filling for Binance.
     }
 
     async fn new_order(
@@ -631,8 +631,8 @@ mod binance_api_test {
         let config = BinanceConfig::BTCUSDT();
         let api = BinanceRestApi::new(&server);
 
-        let result = api.get_klines(&config, 0, 0, &RestPage::New).await;
-        println!("result: {:?}", result);
+        assert_eq!(api.klines_width(), 0);
+        assert!(api.get_klines(&config, 0, 0, &RestPage::New).await.is_err());
     }
 
     #[tokio::test]

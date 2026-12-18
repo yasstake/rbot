@@ -332,8 +332,7 @@ impl Runner {
                 }
             }
 
-            if (!no_download) && self.execute_mode == ExecuteMode::Real
-                || self.execute_mode == ExecuteMode::Dry
+            if !no_download && matches!(self.execute_mode, ExecuteMode::Real | ExecuteMode::Dry)
             {
                 if self.verbose {
                     println!("--- start download log data ---");
@@ -434,7 +433,7 @@ impl Runner {
         client_mode: bool,
         log_memory: bool,
         log_file: Option<String>,
-    ) -> Py<Session> {
+    ) -> PyResult<Py<Session>> {
         Python::attach(|py| {
             let session_name = self.agent_id.clone();
 
@@ -445,7 +444,7 @@ impl Runner {
                 client_mode,
                 Some(&session_name),
                 log_memory,
-            );
+            )?;
 
             if log_file.is_some() {
                 let log_file = log_file.unwrap();
@@ -461,7 +460,7 @@ impl Runner {
                 println!("WARNING: log_memory and log_file are both false. Please set one of them to true.");
             }
 
-            Py::new(py, session).unwrap()
+            Py::new(py, session)
         })
     }
 
@@ -582,7 +581,7 @@ impl Runner {
         }
 
         // TODO: retrive session id.
-        let py_session = self.create_session(exchange, market, client_mode, log_memory, log_file);
+        let py_session = self.create_session(exchange, market, client_mode, log_memory, log_file)?;
 
         self.call_agent_on_init(&agent, &py_session)?;
         let interval_sec = self.get_clock_interval(&py_session)?;
@@ -1044,3 +1043,6 @@ impl Runner {
     }
 }
 
+
+#[cfg(test)]
+mod mode_tests;
