@@ -1,9 +1,11 @@
 """Exercise the installed extension without exchange credentials or network access."""
 
+import inspect
+import tempfile
 import unittest
 from types import SimpleNamespace
 
-from rbot import Binance, Bitbank, Bybit, ExecuteMode, ExchangeConfig, FeeType, MarketConfig, Runner, Session
+from rbot import Binance, Bitbank, Bybit, ExecuteMode, ExchangeConfig, FeeType, MarketConfig, Runner, Session, set_data_root
 
 
 class OfflineSessionTest(unittest.TestCase):
@@ -33,6 +35,7 @@ class OfflineSessionTest(unittest.TestCase):
                     self.config = ExchangeConfig.open_exchange_market(adapter.__name__, symbol)
                     self.assertEqual(self.config.unified_symbol, symbol)
                     caps = exchange.capabilities(self.config)
+                    self.assertEqual(exchange.capabilities(symbol), caps)
                     self.assertEqual(set(caps), common | optional)
                     for key, entry in caps.items():
                         expected = key in common | extra
@@ -45,6 +48,27 @@ class OfflineSessionTest(unittest.TestCase):
                     self.config.trade_category = "unknown"
                     self.assertTrue(all(item["code"] == "unverified"
                                         for item in exchange.capabilities(self.config).values()))
+
+    def test_shared_bindings(self):
+        with tempfile.TemporaryDirectory() as directory:
+            set_data_root(directory)
+            for adapter, symbol in [(Bybit, "BTC/USDT:USDT"), (Binance, "BTC/USDT"),
+                                    (Bitbank, "BTC/JPY")]:
+                with self.subTest(adapter=adapter.__name__):
+                    exchange = adapter()
+                    market = exchange.open_market(symbol)
+                    self.assertEqual(market.config.unified_symbol, symbol)
+                    for method, signature in [
+                        (exchange.limit_order, "(market_config, side, price, size, client_order_id=None)"),
+                        (exchange.market_order, "(market_config, side, size, client_order_id=None)"),
+                        (market.ohlcv, "(start_time, end_time, window_sec)"),
+                        (market.vap, "(start_time, end_time, price_unit)"),
+                        (market.select_trades, "(start_time, end_time)"),
+                    ]:
+                        self.assertEqual(str(inspect.signature(method)), signature)
+                    if adapter is not Binance:
+                        with self.assertRaisesRegex(RuntimeError, "trades_range.*unsupported"):
+                            market._download_range(0, 0, False)
 
     def test_requirements_before_io(self):
         config = ExchangeConfig.open_exchange_market("bitbank", "BTC/JPY")

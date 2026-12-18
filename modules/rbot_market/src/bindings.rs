@@ -1,0 +1,394 @@
+//! Shared Python method signatures. PyO3 needs the complete impl at expansion time.
+use pyo3::prelude::*;
+use rbot_lib::{common::MarketConfig, net::RestApi};
+
+#[doc(hidden)]
+pub fn python_capabilities<'py>(
+    py: Python<'py>,
+    api: &impl RestApi,
+    config: &Bound<'_, PyAny>,
+) -> PyResult<Bound<'py, pyo3::types::PyDict>> {
+    let config = if let Ok(symbol) = config.extract::<String>() {
+        crate::generate_market_config(&api.get_exchange().get_exchange_name(), &symbol)?
+    } else {
+        config.extract::<MarketConfig>()?
+    };
+    Ok(api.capabilities(Some(&config)).to_python(py)?)
+}
+
+#[macro_export]
+macro_rules! python_exchange {
+    ($name:ident, $($custom:item)*) => {
+        #[pymethods]
+        impl $name {
+            $($custom)*
+            pub fn capabilities<'py>(&self, py: Python<'py>, config: &Bound<'_, PyAny>) -> PyResult<Bound<'py, pyo3::types::PyDict>> {
+                $crate::python_capabilities(py, &self.api, config)
+            }
+
+            #[setter]
+            pub fn set_enable_order_with_my_own_risk(&mut self, enable_order: bool) {
+                self.set_enable_order_feature(enable_order);
+            }
+
+            #[getter]
+            pub fn get_enable_order_with_my_own_risk(&self) -> bool {
+                self.get_enable_order_feature()
+            }
+
+            #[pyo3(signature = (market_config, side, price, size, client_order_id=None))]
+            pub fn limit_order(
+                &self,
+                market_config: &MarketConfig,
+                side: &str,
+                price: Decimal,
+                size: Decimal,
+                client_order_id: Option<&str>,
+            ) -> anyhow::Result<Vec<Order>> {
+                BLOCK_ON(async {
+                    OrderInterfaceImpl::limit_order(self, market_config, side, price, size, client_order_id)
+                        .await
+                })
+            }
+
+            #[pyo3(signature = (market_config, side, size, client_order_id=None))]
+            pub fn market_order(
+                &self,
+                market_config: &MarketConfig,
+                side: &str,
+                size: Decimal,
+                client_order_id: Option<&str>,
+            ) -> anyhow::Result<Vec<Order>> {
+                BLOCK_ON(async {
+                    OrderInterfaceImpl::market_order(self, market_config, side, size, client_order_id).await
+                })
+            }
+
+            pub fn cancel_order(
+                &self,
+                market_config: &MarketConfig,
+                order_id: &str,
+            ) -> anyhow::Result<Order> {
+                BLOCK_ON(async { OrderInterfaceImpl::cancel_order(self, market_config, order_id).await })
+            }
+
+            pub fn get_open_orders(&self, market_config: &MarketConfig) -> anyhow::Result<Vec<Order>> {
+                BLOCK_ON(async { OrderInterfaceImpl::get_open_orders(self, market_config).await })
+            }
+
+            #[getter]
+            pub fn get_account(&self) -> anyhow::Result<AccountCoins> {
+                BLOCK_ON(async { OrderInterfaceImpl::get_account(self).await })
+            }
+
+            pub fn open_user_stream(&mut self) -> anyhow::Result<()> {
+                BLOCK_ON(async { OrderInterfaceImpl::async_start_user_stream(self).await })
+            }
+
+        }
+    };
+}
+
+#[macro_export]
+macro_rules! python_market {
+    ($name:ident, $ws:ty, $($custom:item)*) => {
+        #[pymethods]
+        impl $name {
+            $($custom)*
+            #[getter]
+            fn get_config(&self) -> MarketConfig {
+                MarketImpl::get_config(self)
+            }
+
+            #[getter]
+            fn get_start_time(&mut self) -> MicroSec {
+                MarketImpl::start_time(self)
+            }
+
+            #[getter]
+            fn get_end_time(&mut self) -> MicroSec {
+                MarketImpl::end_time(self)
+            }
+
+            #[getter]
+            fn get_archive_info(&self) -> anyhow::Result<(MicroSec, MicroSec)> {
+                MarketImpl::get_archive_info(self)
+            }
+
+            #[getter]
+            fn get_db_info(&self) -> anyhow::Result<(MicroSec, MicroSec)> {
+                MarketImpl::get_db_info(self)
+            }
+
+            fn select_trades(
+                &mut self,
+                start_time: MicroSec,
+                end_time: MicroSec,
+            ) -> anyhow::Result<PyDataFrame> {
+                MarketImpl::select_trades(self, start_time, end_time)
+            }
+
+            fn _select_db_trades(
+                &mut self,
+                start_time: MicroSec,
+                end_time: MicroSec,
+            ) -> anyhow::Result<PyDataFrame> {
+                MarketImpl::select_db_trades(self, start_time, end_time)
+            }
+
+            fn _select_archive_trades(
+                &mut self,
+                start_time: MicroSec,
+                end_time: MicroSec,
+            ) -> anyhow::Result<PyDataFrame> {
+                MarketImpl::select_archive_trades(self, start_time, end_time)
+            }
+
+            fn _select_cache_df(
+                &mut self,
+                start_time: MicroSec,
+                end_time: MicroSec,
+            ) -> anyhow::Result<PyDataFrame> {
+                MarketImpl::select_cache_df(self, start_time, end_time)
+            }
+
+            fn _select_cache_ohlcv_df(
+                &mut self,
+                start_time: MicroSec,
+                end_time: MicroSec,
+            ) -> anyhow::Result<PyDataFrame> {
+                MarketImpl::select_cache_ohlcv_df(self, start_time, end_time)
+            }
+
+            fn ohlcvv(
+                &mut self,
+                start_time: MicroSec,
+                end_time: MicroSec,
+                window_sec: i64,
+            ) -> anyhow::Result<PyDataFrame> {
+                MarketImpl::ohlcvv(self, start_time, end_time, window_sec)
+            }
+
+            fn ohlcv(
+                &mut self,
+                start_time: MicroSec,
+                end_time: MicroSec,
+                window_sec: i64,
+            ) -> anyhow::Result<PyDataFrame> {
+                MarketImpl::ohlcv(self, start_time, end_time, window_sec)
+            }
+
+            fn vap(
+                &mut self,
+                start_time: MicroSec,
+                end_time: MicroSec,
+                price_unit: i64,
+            ) -> anyhow::Result<PyDataFrame> {
+                MarketImpl::vap(self, start_time, end_time, price_unit)
+            }
+
+            fn get_board_json(&self, size: usize) -> anyhow::Result<String> {
+                MarketImpl::get_board_json(self, size)
+            }
+
+            #[getter]
+            fn get_board(&mut self) -> anyhow::Result<(PyDataFrame, PyDataFrame)> {
+                BLOCK_ON(async {
+                    MarketImpl::async_get_board(self).await
+                })
+            }
+
+            #[getter]
+            fn get_board_vec(&self) -> anyhow::Result<(Vec<BoardItem>, Vec<BoardItem>)> {
+                MarketImpl::get_board_vec(self)
+            }
+
+            #[getter]
+            fn get_edge_price(&mut self) -> anyhow::Result<(Decimal, Decimal)> {
+                BLOCK_ON(async {
+                    MarketImpl::async_get_edge_price(self).await
+                })
+            }
+
+            fn _repr_html_(&self) -> String {
+                MarketImpl::_repr_html_(self)
+            }
+
+            #[pyo3(signature = (ndays, *, connect_ws=false, force=false, force_archive=false, force_recent=false, verbose=false))]
+            fn download(
+                &mut self,
+                ndays: i64,
+                connect_ws: bool,
+                force: bool,
+                force_archive: bool,
+                force_recent: bool,
+                verbose: bool,
+            ) -> anyhow::Result<()> {
+                BLOCK_ON(async {
+                    MarketImpl::async_download::<$ws>(
+                        self,
+                        ndays,
+                        connect_ws,
+                        force,
+                        force_archive,
+                        force_recent,
+                        verbose,
+                    )
+                    .await
+                })
+            }
+
+            #[pyo3(signature = (ndays, force=false, verbose=false))]
+            fn _download_archive(&mut self, ndays: i64, force: bool, verbose: bool) -> anyhow::Result<i64> {
+                BLOCK_ON(async { MarketImpl::async_download_archive(self, ndays, force, verbose).await })
+            }
+
+            fn _download_realtime(
+                &mut self,
+                force: bool,
+                connect_ws: bool,
+                verbose: bool,
+            ) -> anyhow::Result<()> {
+                BLOCK_ON(async {
+                    MarketImpl::async_download_realtime::<$ws>(self, connect_ws, force, verbose).await
+                })
+            }
+
+            fn open_backtest_channel(
+                &mut self,
+                time_from: MicroSec,
+                time_to: MicroSec,
+            ) -> anyhow::Result<(MicroSec, MicroSec, MarketStream)> {
+                MarketImpl::open_backtest_channel(self, time_from, time_to)
+            }
+
+            fn open_market_stream(&mut self) -> anyhow::Result<()> {
+                BLOCK_ON(async {
+                    self.async_start_market_stream().await
+                })
+            }
+
+            fn vaccum(&self) -> anyhow::Result<()> {
+                MarketImpl::get_db(self).lock().unwrap().vacuum()
+            }
+
+            fn _cache_all_data(&mut self) -> anyhow::Result<()> {
+                MarketImpl::cache_all_data(self)
+            }
+
+            #[pyo3(signature = (verbose=false))]
+            fn _download_latest(&mut self, verbose: bool) -> anyhow::Result<(i64, i64)> {
+                BLOCK_ON(async {
+                    MarketImpl::async_download_latest(self, verbose).await
+                })
+            }
+
+            fn _latest_db_rec(&self, search_before: MicroSec) -> anyhow::Result<Trade> {
+                let search_before = if 0 < search_before {
+                    search_before
+                } else {
+                    NOW() + DAYS(1) // search from future
+                };
+
+                MarketImpl::latest_db_rec(self, search_before)
+            }
+
+            fn _last_db_sequence_start_rec(&self) -> PyResult<Py<PyAny>> {
+                MarketImpl::db_start_up_rec(self)
+            }
+
+            fn _download_range(
+                &mut self,
+                start_time: MicroSec,
+                end_time: MicroSec,
+                verbose: bool,
+            ) -> anyhow::Result<i64> {
+                BLOCK_ON(async {
+                    MarketImpl::_async_download_range(self, start_time, end_time, verbose).await
+                })
+            }
+        }
+    };
+}
+
+/// Implement the shared DB, order book and public feed wiring for a concrete market.
+/// Optional items override policy hooks such as the earliest backfill time.
+#[macro_export]
+macro_rules! market_adapter {
+    ($name:ident, $api:ident, $ws:ident, $depth:expr, $($policy:item)*) => {
+        impl $name {
+            pub async fn async_new(
+                server_config: &ExchangeConfig,
+                config: &MarketConfig,
+            ) -> anyhow::Result<Self> {
+                let db = TradeDataFrame::get(config, server_config.is_production())?;
+                Ok(Self {
+                    server_config: server_config.clone(),
+                    api: $api::new(server_config),
+                    config: config.clone(),
+                    db,
+                    board: Arc::new(RwLock::new(OrderBook::new(config, $depth))),
+                    public_handler: None,
+                })
+            }
+        }
+
+        impl MarketImpl<$api> for $name {
+            fn get_restapi(&self) -> &$api {
+                &self.api
+            }
+
+            fn get_config(&self) -> MarketConfig {
+                self.config.clone()
+            }
+
+            fn get_db(&self) -> Arc<Mutex<TradeDataFrame>> {
+                self.db.clone()
+            }
+
+            fn get_history_web_base_url(&self) -> String {
+                self.server_config.get_historical_web_base()
+            }
+
+            async fn connect_market_stream(&mut self, _: $crate::StreamDispatch) -> anyhow::Result<()>
+            {
+                if self.public_handler.as_ref().is_some_and(|task| !task.is_finished()) {
+                    log::info!("market stream is already running.");
+                    return Ok(());
+                }
+
+                let db_channel = {
+                    let mut lock = self.db.lock().unwrap();
+                    lock.open_channel()
+                }?;
+
+                let orderbook = self.board.clone();
+
+                let server_config = self.server_config.clone();
+                let config = self.config.clone();
+
+                let mut public_ws = $ws::new(&server_config, &config).await;
+                if rbot_lib::net::RestApi::capabilities(&self.api, Some(&config)).support(rbot_lib::net::Capability::BoardSnapshot)
+                    == rbot_lib::net::Support::Supported
+                {
+                    if let Err(err) = self.async_refresh_order_book().await {
+                        log::warn!("Initial board snapshot failed: {err}");
+                    }
+                }
+                self.public_handler = Some(tokio::task::spawn(async move {
+                    $crate::publish_market_stream(
+                        config, db_channel, orderbook, public_ws.open_stream().await,
+                    ).await;
+                }));
+
+                Ok(())
+            }
+
+            fn get_order_book(&self) -> Arc<RwLock<OrderBook>> {
+                self.board.clone()
+            }
+
+            $($policy)*
+        }
+    };
+}
