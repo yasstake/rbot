@@ -1,7 +1,7 @@
 use std::{fs::File, io::BufReader, path::PathBuf};
 use tempfile::tempdir;
 
-use polars::{datatypes::DataType, frame::DataFrame, series::Series, prelude::ChunkCast};
+use polars::frame::DataFrame;
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 use rust_decimal::prelude::ToPrimitive as _;
@@ -10,7 +10,7 @@ use rbot_lib::{
     common::{
         date_string, hmac_sign, split_yyyymmdd, AccountCoins, BoardTransfer, ExchangeConfig, Kline, MarketConfig, MicroSec, Order, OrderSide, OrderType, Trade, NOW
     },
-    db::{df_to_parquet, log_download_tmp, TradeBuffer, KEY},
+    db::{df_to_parquet, log_download_tmp, TradeBuffer},
     net::{rest_get, rest_post, RestApi, RestPage},
 };
 
@@ -92,19 +92,14 @@ impl RestApi for BitbankRestApi {
         Ok(trades)
     }
 
-    // TODO: impl
     async fn get_trades(
         &self,
-        config: &MarketConfig,
-        start_time: MicroSec,
-        end_time: MicroSec,
+        _config: &MarketConfig,
+        _start_time: MicroSec,
+        _end_time: MicroSec,
         _page: &RestPage,
     ) -> anyhow::Result<(Vec<Trade>, RestPage)> {
-        // Bitbank doesn't support getting trades by time range
-        // We can only get recent trades
-        log::warn!("Bitbank does not support getting trades by time range");
-
-        Ok((vec![], RestPage::Done))
+        Err(anyhow!("Bitbank does not support trade history by time range"))
     }
 
     async fn get_klines(
@@ -232,37 +227,8 @@ impl RestApi for BitbankRestApi {
         )
     }
 
-    /// create DataFrame with columns;
-    ///  KEY:time_stamp(Int64), KEY:order_side(Bool), KEY:price(f64), KEY:size(f64)
-    fn logdf_to_archivedf(&self, df: &DataFrame) -> anyhow::Result<DataFrame> {
-        /*
-        let df = df.clone();
-
-        let timestamp = df.column("timestamp")?.f64()? * 1_000_000.0;
-        let timestamp = timestamp.cast(&DataType::Int64)?;
-
-        let timestamp = timestamp.clone();
-        let mut timestamp = Series::from(timestamp.clone());
-        timestamp.rename(KEY::timestamp);
-
-        let mut id = df.column("trdMatchID")?.clone();
-        id.rename(KEY::id);
-
-        let mut side = df.column("side")?.clone();
-        side.rename(KEY::order_side);
-
-        let mut price = df.column("price")?.clone();
-        price.rename(KEY::price);
-
-        let mut size = df.column("size")?.clone();
-        size.rename(KEY::size);
-
-        let df = DataFrame::new_infer_height(vec![timestamp, side, price, size, id])?;
-
-
-        Ok(df)
-        */
-        todo!()
+    fn logdf_to_archivedf(&self, _df: &DataFrame) -> anyhow::Result<DataFrame> {
+        Err(anyhow!("Bitbank archives use the JSON web_archive_to_parquet path"))
     }
 
     async fn web_archive_to_parquet<F>(
@@ -451,6 +417,16 @@ mod bitbank_test {
     use rust_decimal::Decimal;
 
     use crate::BitbankRestApi;
+
+    #[tokio::test]
+    async fn unsupported_history_returns_errors() -> anyhow::Result<()> {
+        let server = ExchangeConfig::open("bitbank", true)?;
+        let api = BitbankRestApi::new(&server);
+        let config = MarketConfig::default();
+        assert!(api.get_trades(&config, 0, 0, &RestPage::New).await.is_err());
+        assert!(api.logdf_to_archivedf(&super::DataFrame::default()).is_err());
+        Ok(())
+    }
 
     #[test]
     fn test_get_exchange_info() -> anyhow::Result<()> {

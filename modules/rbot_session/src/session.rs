@@ -124,7 +124,7 @@ impl Session {
         client_mode: bool,
         session_name: Option<&str>,
         log_memory: bool,
-    ) -> Self {
+    ) -> PyResult<Self> {
         log::info!("Session::new: exchange={:?}, market={:?}, execute_mode={:?}, client_mode={:?}, session_name={:?}, log_memory={:?}", exchange, market, execute_mode, client_mode, session_name, log_memory);
 
         let session_name = match session_name {
@@ -141,12 +141,8 @@ impl Session {
             }
         };
 
-        let obj = exchange.as_borrowed();
-            let production = obj.getattr("production").unwrap();
-            let production: bool = production.extract().unwrap();
-
-        let config = market.getattr("config").unwrap();
-        let config: MarketConfig = config.extract().unwrap();
+        let production = exchange.getattr("production")?.extract::<bool>()?;
+        let config = market.getattr("config")?.extract::<MarketConfig>()?;
 
         let category = config.trade_category.clone();
         let now_time = NOW() / 1_000_000;
@@ -159,7 +155,7 @@ impl Session {
             sell_orders: OrderList::new(OrderSide::Sell),
             real_account: AccountCoins::default(),
             psudo_account: AccountCoins::default(),
-            exchange: exchange.extract().unwrap(),
+            exchange: exchange.extract()?,
             current_timestamp: 0,
             current_clock_time: 0,
             session_name,
@@ -202,9 +198,8 @@ impl Session {
             log: Logger::new(log_memory),
         };
 
-        session.load_order_list().unwrap();
-
-        return session;
+        session.load_order_list()?;
+        Ok(session)
     }
 
     #[pyo3(signature = (interval, count, market=None))]
@@ -532,6 +527,7 @@ impl Session {
         let local_id = self.new_order_id();
 
         let r = Python::attach(|py| {
+            self.check_real_order_permission(py)?;
             let result = self.exchange.call_method1(
                 py,
                 "market_order",
@@ -541,7 +537,7 @@ impl Session {
             match result {
                 // if success update order list
                 Ok(order) => {
-                    let orders: Vec<Order> = order.extract(py).unwrap();
+                    let orders: Vec<Order> = order.extract(py)?;
 
                     return Ok(orders);
                 }
@@ -689,6 +685,7 @@ impl Session {
 
         // then call market.limit_order
         let r = Python::attach(|py| {
+            self.check_real_order_permission(py)?;
             let result = self.exchange.call_method1(
                 py,
                 "limit_order",
@@ -698,7 +695,7 @@ impl Session {
             match result {
                 // if success update order list
                 Ok(order) => {
-                    let orders: Vec<Order> = order.extract(py).unwrap();
+                    let orders: Vec<Order> = order.extract(py)?;
 
                     for o in &orders {
                         if o.order_side == OrderSide::Buy {
@@ -859,7 +856,19 @@ impl Session {
 }
 
 impl Session {
+    fn check_real_order_permission(&self, py: Python<'_>) -> PyResult<()> {
+        if self.execute_mode != ExecuteMode::Real
+            || !self.exchange.getattr(py, "enable_order_with_my_own_risk")?.extract::<bool>(py)?
+        {
+            return Err(pyo3::exceptions::PyRuntimeError::new_err(
+                "Order feature is disabled: real orders require Real mode and explicit exchange permission",
+            ));
+        }
+        Ok(())
+    }
+
     fn request_real_cancel(&self, py: Python<'_>, order_id: &str) -> PyResult<Py<PyAny>> {
+        self.check_real_order_permission(py)?;
         self.exchange.call_method1(py, "cancel_order", (self.market_config.clone(), order_id))
     }
 
@@ -1060,7 +1069,7 @@ impl Session {
             match result {
                 // if success update order list
                 Ok(orderlist) => {
-                    let orders: Vec<Order> = orderlist.extract(py).unwrap();
+                    let orders: Vec<Order> = orderlist.extract(py)?;
                     log::debug!("OpenOrders {:?}", orderlist);
 
                     for order in orders {

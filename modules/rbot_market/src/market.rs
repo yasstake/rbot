@@ -817,13 +817,15 @@ where
             )
         }
 
+        let width = self.get_restapi().klines_width();
+        if width <= 0 {
+            return Err(anyhow!("Kline-based gap filling is unsupported for this exchange"));
+        }
         let tx = self.open_db_channel()?;
         let api = self.get_restapi();
-
         let (time_from, time_to) = self.calc_db_time(time_from, time_to)?;
-
-        let time_to = FLOOR_SEC(time_to, api.klines_width());
-        let expire_to = time_to + api.klines_width() * MICRO_SECOND;
+        let time_to = FLOOR_SEC(time_to, width);
+        let expire_to = time_to + width * MICRO_SECOND;
 
         let expire_message = TradeDb::expire_control_message(
             time_from,
@@ -848,7 +850,7 @@ where
                 break;
             }
 
-            let mut trades: Vec<Trade> = convert_klines_to_trades(klines, api.klines_width());
+            let mut trades: Vec<Trade> = convert_klines_to_trades(klines, width);
 
             trades.retain(|trade| trade.time >= time_from && trade.time < time_to);
 

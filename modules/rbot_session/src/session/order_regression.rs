@@ -59,6 +59,7 @@ fn expiry_requires_cancel_acknowledgement() {
             py,
             c"
 production = False
+enable_order_with_my_own_risk = True
 calls = []
 def cancel_order(config, order_id):
     calls.append(order_id)
@@ -82,7 +83,8 @@ def cancel_order(config, order_id):
             false,
             None,
             true,
-        );
+        )
+        .unwrap();
         session.execute_mode = ExecuteMode::Real;
         session.current_timestamp = SEC(10);
         assert!(!session.expire_order(5));
@@ -155,7 +157,8 @@ def on_clock(session, clock):
                 false,
                 Some("test"),
                 true,
-            );
+            )
+            .unwrap();
             let buy = session
                 .dummy_limit_order("Buy".into(), dec!(100), dec!(2))
                 .unwrap();
