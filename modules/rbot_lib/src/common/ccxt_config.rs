@@ -41,11 +41,11 @@ pub struct ExchangeConfigJson {
     markets: Vec<MarketJson>,
 }
 
-fn get_exchange_config(exchange_name: &str) -> anyhow::Result<ExchangeConfigJson> {
-    let json_str = include_str!("./exchange.json");
-
-    let exchanges = serde_json::from_str::<Vec<ExchangeConfigJson>>(&json_str)?;
-
+fn get_exchange_config(exchange_name: &str) -> anyhow::Result<&'static ExchangeConfigJson> {
+    static CATALOG: std::sync::LazyLock<Vec<ExchangeConfigJson>> =
+        std::sync::LazyLock::new(|| serde_json::from_str(include_str!("exchange.json"))
+            .expect("invalid embedded CCXT market catalog"));
+    let exchanges = CATALOG.iter();
     let exchange_name = exchange_name.to_lowercase();
 
     for exchange in exchanges {
@@ -61,9 +61,9 @@ pub fn get_server_config(exchange_name: &str, production: bool) -> anyhow::Resul
     let exchange_config = get_exchange_config(exchange_name)?;
 
     let exchange = if production {
-        exchange_config.production
+        &exchange_config.production
     } else {
-        if let Some(config) = exchange_config.testnet {
+        if let Some(config) = &exchange_config.testnet {
             config
         } else {
             return Err(anyhow!("Exchange [] dose not have testnet"));
@@ -81,12 +81,12 @@ pub fn get_server_config(exchange_name: &str, production: bool) -> anyhow::Resul
     ))
 }
 
-fn get_market_json(exchange_name: &str, symbol: &str) -> anyhow::Result<MarketJson> {
+fn get_market_json(exchange_name: &str, symbol: &str) -> anyhow::Result<&'static MarketJson> {
     let symbol = symbol.trim().to_uppercase();
 
     let exchange_config = get_exchange_config(exchange_name)?;
 
-    for market in exchange_config.markets {
+    for market in &exchange_config.markets {
         if market.symbol == symbol {
             return Ok(market);
         }
@@ -100,13 +100,13 @@ fn get_market_json(exchange_name: &str, symbol: &str) -> anyhow::Result<MarketJs
 }
 
 
-fn get_market_json_by_native_symbol(exchange_name: &str, category: &str, native_symbol: &str) -> anyhow::Result<MarketJson> {
+fn get_market_json_by_native_symbol(exchange_name: &str, category: &str, native_symbol: &str) -> anyhow::Result<&'static MarketJson> {
     let native_symbol = native_symbol.trim().to_uppercase();
 
     let exchange_config = get_exchange_config(exchange_name)?;
 
-    for market in exchange_config.markets {
-        if market.trade_category == category && market.trade_symbol == native_symbol {
+    for market in &exchange_config.markets {
+        if market.trade_category == category && market.trade_symbol.eq_ignore_ascii_case(&native_symbol) {
             return Ok(market);
         }
     }
@@ -119,6 +119,15 @@ fn get_market_json_by_native_symbol(exchange_name: &str, category: &str, native_
 }
 
 
+
+/// The native ID alone is ambiguous across spot and derivatives.
+pub fn matches_ccxt_market(config: &MarketConfig) -> bool {
+    get_market_json(&config.exchange_name, &config.unified_symbol).is_ok_and(|market| {
+        market.symbol == config.unified_symbol
+            && market.trade_category == config.trade_category
+            && market.trade_symbol == config.trade_symbol
+    })
+}
 
 pub fn get_market_config(exchange_name: &str, symbol: &str) -> anyhow::Result<MarketConfig> {
     let market = get_market_json(exchange_name, symbol)?;
@@ -194,8 +203,8 @@ pub fn list_symbols(exchange_name: &str) -> anyhow::Result<Vec<String>> {
 
     let mut symbols: Vec<String> = vec![];
 
-    for market in exchange_config.markets {
-        symbols.push(market.symbol);
+    for market in &exchange_config.markets {
+        symbols.push(market.symbol.clone());
     }
 
     Ok(symbols)
@@ -225,5 +234,31 @@ fn test_get_market_config() -> anyhow::Result<()> {
     let market = get_market_config("Bybit",  "BTC/USDT")?;
     println!("{:?}", market);
 
+    Ok(())
+}
+impl MarketConfig {
+    /// Routing and REST payloads retain the native ID. Public orders use CCXT symbols.
+    pub fn normalize_order_symbol(&self, order: &mut super::Order) {
+        if order.symbol == self.trade_symbol
+            && (order.category.is_empty() || order.category == self.trade_category)
+        {
+            order.symbol.clone_from(&self.unified_symbol);
+        }
+    }
+}
+
+#[test]
+fn capabilities_ccxt_round_trip() -> anyhow::Result<()> {
+    for (exchange, category, native, symbol) in [
+        ("bitbank", "spot", "btc_jpy", "BTC/JPY"),
+        ("binance", "spot", "BTCUSDT", "BTC/USDT"),
+        ("bybit", "spot", "BTCUSDT", "BTC/USDT"),
+        ("bybit", "linear", "BTCUSDT", "BTC/USDT:USDT"),
+    ] {
+        let config = get_market_config_by_native_symbol(exchange, category, native)?;
+        assert_eq!(config.unified_symbol, symbol);
+        assert_eq!(config, get_market_config(exchange, symbol)?);
+        assert!(matches_ccxt_market(&config));
+    }
     Ok(())
 }

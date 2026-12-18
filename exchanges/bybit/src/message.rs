@@ -923,6 +923,7 @@ pub fn merge_order_and_execution(
 
         let mut order: Order = o.into();
 
+        order.category.clone_from(&exec.category);
         order.is_maker = exec.isMaker;
         m.push(order);
     }
@@ -1363,7 +1364,11 @@ mod bybit_message_test {
         "#;
 
         let execution = serde_json::from_str::<Vec<BybitExecution>>(message);
-        println!("{:?}", execution);
+        let mut execution = execution.unwrap();
+        let order = order.unwrap();
+        execution[0].category = "spot".into();
+        let merged = super::merge_order_and_execution(&order, &execution);
+        assert_eq!(merged[0].category, "spot");
     }
 
     #[test]

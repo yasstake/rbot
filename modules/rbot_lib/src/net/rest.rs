@@ -30,6 +30,7 @@ use rust_decimal::Decimal;
 //use crate::db::KEY::low;
 use async_trait::async_trait;
 
+use super::Capability;
 use super::create_ccxt_none;
 use super::CcxtOrderBook;
 use super::CcxtTrade;
@@ -46,7 +47,14 @@ pub enum RestPage {
 
 
 
+/// Only the checked entry points in this module can construct a dispatch token.
+pub struct RestDispatch(());
+
 pub trait RestApi {
+    fn capabilities(&self, config: Option<&MarketConfig>) -> super::Capabilities {
+        super::Capabilities::new(&self.get_exchange().get_exchange_name(), config)
+    }
+
     fn get_exchange(&self) -> ExchangeConfig;
 
     fn get_ccxt_handle(&self) -> Py<PyAny>{
@@ -58,6 +66,11 @@ pub trait RestApi {
     }
 
     async fn get_board_snapshot(&self, config: &MarketConfig) -> anyhow::Result<BoardTransfer> {
+        self.capabilities(Some(config)).require(Capability::BoardSnapshot)?;
+        self.send_get_board_snapshot(RestDispatch(()), config).await
+    }
+
+    async fn send_get_board_snapshot(&self, _: RestDispatch, config: &MarketConfig) -> anyhow::Result<BoardTransfer> {
         let ccxt = self.get_ccxt_handle();
 
         let board = Python::attach(|py| {
@@ -77,8 +90,12 @@ pub trait RestApi {
         board
     }
 
-    async fn get_recent_trades(&self, config: &MarketConfig) -> anyhow::Result<Vec<Trade>>
-    {
+    async fn get_recent_trades(&self, config: &MarketConfig) -> anyhow::Result<Vec<Trade>> {
+        self.capabilities(Some(config)).require(Capability::RecentTrades)?;
+        self.send_get_recent_trades(RestDispatch(()), config).await
+    }
+
+    async fn send_get_recent_trades(&self, _: RestDispatch, config: &MarketConfig) -> anyhow::Result<Vec<Trade>> {
         let ccxt = self.get_ccxt_handle();
 
         let trades = Python::attach(|py| {
@@ -112,7 +129,18 @@ pub trait RestApi {
         start_time: MicroSec,
         end_time: MicroSec,
         page: &RestPage
-    ) -> anyhow::Result<(Vec<Trade>, RestPage)>{
+    ) -> anyhow::Result<(Vec<Trade>, RestPage)> {
+        self.capabilities(Some(config)).require(Capability::TradesRange)?;
+        self.send_get_trades(RestDispatch(()), config, start_time, end_time, page).await
+    }
+
+    async fn send_get_trades(
+        &self, _: RestDispatch,
+        config: &MarketConfig,
+        start_time: MicroSec,
+        end_time: MicroSec,
+        page: &RestPage
+    ) -> anyhow::Result<(Vec<Trade>, RestPage)> {
         let ccxt = self.get_ccxt_handle();
 
         let trades = Python::attach(|py| {
@@ -146,9 +174,22 @@ pub trait RestApi {
         start_time: MicroSec,
         end_time: MicroSec,
         page: &RestPage
-    )-> anyhow::Result<(Vec<Kline>, RestPage)>;
+    )-> anyhow::Result<(Vec<Kline>, RestPage)> {
+        self.capabilities(Some(config)).require(Capability::Klines)?;
+        self.send_get_klines(RestDispatch(()), config, start_time, end_time, page).await
+    }
 
-    fn klines_width(&self) -> i64;
+    async fn send_get_klines(
+        &self, _: RestDispatch,
+        _config: &MarketConfig,
+        _start_time: MicroSec,
+        _end_time: MicroSec,
+        _page: &RestPage
+    )-> anyhow::Result<(Vec<Kline>, RestPage)> {
+        anyhow::bail!("adapter missing get_klines implementation")
+    }
+
+    fn klines_width(&self) -> i64 { 0 }
 
     async fn new_order(
         &self,
@@ -158,17 +199,77 @@ pub trait RestApi {
         size: Decimal,
         order_type: OrderType,
         client_order_id: Option<&str>,
-    ) -> anyhow::Result<Vec<Order>>;
-    async fn cancel_order(&self, config: &MarketConfig, order_id: &str) -> anyhow::Result<Order>;
-    async fn open_orders(&self, config: &MarketConfig) -> anyhow::Result<Vec<Order>>;
+    ) -> anyhow::Result<Vec<Order>> {
+        let caps = self.capabilities(Some(config));
+        caps.require(match order_type {
+            OrderType::Limit => Capability::LimitOrder,
+            OrderType::Market => Capability::MarketOrder,
+            OrderType::Unknown => anyhow::bail!("unknown order type"),
+        })?;
+        if client_order_id.is_some() {
+            caps.require(Capability::ClientOrderId)?;
+        }
+        let mut orders = self.send_new_order(RestDispatch(()), config, side, price, size, order_type, client_order_id).await?;
+        for order in &mut orders {
+            config.normalize_order_symbol(order);
+        }
+        Ok(orders)
+    }
 
-    async fn get_account(&self) -> anyhow::Result<AccountCoins>;
+    async fn send_new_order(
+        &self, _: RestDispatch,
+        _config: &MarketConfig,
+        _side: OrderSide,
+        _price: Decimal, // when order_type is Market, this value is ignored.
+        _size: Decimal,
+        _order_type: OrderType,
+        _client_order_id: Option<&str>,
+    ) -> anyhow::Result<Vec<Order>> {
+        anyhow::bail!("adapter missing new_order implementation")
+    }
+    async fn cancel_order(&self, config: &MarketConfig, order_id: &str) -> anyhow::Result<Order> {
+        self.capabilities(Some(config)).require(Capability::CancelOrder)?;
+        let mut order = self.send_cancel_order(RestDispatch(()), config, order_id).await?;
+        config.normalize_order_symbol(&mut order);
+        Ok(order)
+    }
 
-    fn history_web_url(&self, config: &MarketConfig, date: MicroSec) -> String;
-    fn logdf_to_archivedf(&self, df: &DataFrame) -> anyhow::Result<DataFrame>;
+    async fn send_cancel_order(&self, _: RestDispatch, _config: &MarketConfig, _order_id: &str) -> anyhow::Result<Order> {
+        anyhow::bail!("adapter missing cancel_order implementation")
+    }
+    async fn open_orders(&self, config: &MarketConfig) -> anyhow::Result<Vec<Order>> {
+        self.capabilities(Some(config)).require(Capability::OpenOrders)?;
+        let mut orders = self.send_open_orders(RestDispatch(()), config).await?;
+        for order in &mut orders {
+            config.normalize_order_symbol(order);
+        }
+        Ok(orders)
+    }
+
+    async fn send_open_orders(&self, _: RestDispatch, _config: &MarketConfig) -> anyhow::Result<Vec<Order>> {
+        anyhow::bail!("adapter missing open_orders implementation")
+    }
+
+    async fn get_account(&self) -> anyhow::Result<AccountCoins> {
+        self.capabilities(None).require(Capability::Account)?;
+        self.send_get_account(RestDispatch(())).await
+    }
+
+    async fn send_get_account(&self, _: RestDispatch) -> anyhow::Result<AccountCoins> {
+        anyhow::bail!("adapter missing get_account implementation")
+    }
+
+    fn history_web_url(&self, _config: &MarketConfig, _date: MicroSec) -> String {
+        String::new()
+    }
+    fn logdf_to_archivedf(&self, _df: &DataFrame) -> anyhow::Result<DataFrame> {
+        anyhow::bail!("adapter missing archive conversion")
+    }
 
     async fn has_web_archive(&self, config: &MarketConfig, date: MicroSec) -> anyhow::Result<bool> {
+        self.capabilities(Some(config)).require(Capability::Archive)?;
         let url = self.history_web_url(config, date);
+        anyhow::ensure!(!url.is_empty(), "adapter missing archive URL");
         let result = check_exist(url.as_str()).await;
     
         if result.is_err() {
@@ -189,7 +290,9 @@ pub trait RestApi {
     where
         F: FnMut(i64, i64),
     {
+        self.capabilities(Some(config)).require(Capability::Archive)?;
         let url = self.history_web_url(config, date);
+        anyhow::ensure!(!url.is_empty(), "adapter missing archive URL");
 
         let tmp_dir = tempdir().with_context(|| "create tmp dir error")?;
 

@@ -64,6 +64,8 @@ pub struct Session {
     session_id: String,
 
     execute_mode: ExecuteMode,
+    // Only orders acknowledged in this session can be matched without a client ID.
+    local_order_ids: std::collections::HashMap<String, String>,
     buy_orders: OrderList,
     sell_orders: OrderList,
     real_account: AccountCoins,
@@ -151,6 +153,7 @@ impl Session {
             production: production,
             session_id: Self::int_to_base64(now_time),
             execute_mode: execute_mode,
+            local_order_ids: Default::default(),
             buy_orders: OrderList::new(OrderSide::Buy),
             sell_orders: OrderList::new(OrderSide::Sell),
             real_account: AccountCoins::default(),
@@ -528,16 +531,20 @@ impl Session {
 
         let r = Python::attach(|py| {
             self.check_real_order_permission(py)?;
+            let client_id = self.wire_client_id(py, &local_id)?;
             let result = self.exchange.call_method1(
                 py,
                 "market_order",
-                (self.market_config.clone(), side, size, local_id),
+                (self.market_config.clone(), side, size, client_id),
             );
 
             match result {
                 // if success update order list
                 Ok(order) => {
-                    let orders: Vec<Order> = order.extract(py)?;
+                    let mut orders: Vec<Order> = order.extract(py)?;
+                    if client_id.is_none() {
+                        self.remember_local_ids(&mut orders, &local_id);
+                    }
 
                     return Ok(orders);
                 }
@@ -592,7 +599,7 @@ impl Session {
             self.current_timestamp,
             &local_id.clone(),
             &local_id.clone(),
-            &self.market_config.trade_symbol.clone(),
+            &self.market_config.unified_symbol,
             order_side,
             size,
             &transaction_id,
@@ -612,7 +619,7 @@ impl Session {
 
         let mut order = Order::new(
             &self.trade_category,
-            &self.market_config.trade_symbol,
+            &self.market_config.unified_symbol,
             self.calc_log_timestamp(),
             &local_id,
             &local_id,
@@ -686,16 +693,20 @@ impl Session {
         // then call market.limit_order
         let r = Python::attach(|py| {
             self.check_real_order_permission(py)?;
+            let client_id = self.wire_client_id(py, &local_id)?;
             let result = self.exchange.call_method1(
                 py,
                 "limit_order",
-                (self.market_config.clone(), side, price, size, local_id),
+                (self.market_config.clone(), side, price, size, client_id),
             );
 
             match result {
                 // if success update order list
                 Ok(order) => {
-                    let orders: Vec<Order> = order.extract(py)?;
+                    let mut orders: Vec<Order> = order.extract(py)?;
+                    if client_id.is_none() {
+                        self.remember_local_ids(&mut orders, &local_id);
+                    }
 
                     for o in &orders {
                         if o.order_side == OrderSide::Buy {
@@ -747,7 +758,7 @@ impl Session {
 
         let mut order = Order::new(
             &self.trade_category,
-            &self.market_config.trade_symbol,
+            &self.market_config.unified_symbol,
             self.calc_log_timestamp(),
             &local_id,
             &local_id,
@@ -856,6 +867,29 @@ impl Session {
 }
 
 impl Session {
+    fn wire_client_id<'a>(&self, py: Python<'_>, id: &'a str) -> PyResult<Option<&'a str>> {
+        let exchange = self.exchange.bind(py);
+        if exchange.hasattr("capabilities")? {
+            let caps = exchange.call_method1("capabilities", (self.market_config.clone(),))?;
+            if !caps.get_item("client_order_id")?.get_item("supported")?.extract::<bool>()? {
+                return Ok(None);
+            }
+        }
+        Ok(Some(id))
+    }
+
+    fn remember_local_ids(&mut self, orders: &mut [Order], id: &str) {
+        for order in orders {
+            self.market_config.normalize_order_symbol(order);
+            if !order.order_id.is_empty() && order.symbol == self.market_config.unified_symbol
+                && order.category == self.market_config.trade_category
+            {
+                self.local_order_ids.insert(order.order_id.clone(), id.to_owned());
+                order.client_order_id = id.to_owned();
+            }
+        }
+    }
+
     fn check_real_order_permission(&self, py: Python<'_>) -> PyResult<()> {
         if self.execute_mode != ExecuteMode::Real
             || !self.exchange.getattr(py, "enable_order_with_my_own_risk")?.extract::<bool>(py)?
@@ -922,14 +956,10 @@ impl Session {
                 return new_orders;
             }
             MarketMessage::Order(order) => {
-                if !order.is_my_order(&self.session_name) {
-                    log::debug!("on_message: skip my order: {:?}", order);
-                    return vec![];
-                }
-
                 let mut order = order.clone();
                 log::debug!("on_message: order={:?}", order);
                 self.on_order_update(&mut order);
+                new_orders.push(order);
             }
             MarketMessage::Account(coins) => {
                 log::debug!("on_message: account={:?}", coins);
@@ -1013,6 +1043,17 @@ impl Session {
     }
 
     pub fn on_order_update(&mut self, order: &mut Order) {
+        self.market_config.normalize_order_symbol(order);
+        if order.client_order_id.is_empty() && order.symbol == self.market_config.unified_symbol
+            && order.category == self.market_config.trade_category
+        {
+            if let Some(id) = self.local_order_ids.get(&order.order_id) {
+                order.client_order_id = id.clone();
+                if matches!(order.status, OrderStatus::Filled | OrderStatus::Canceled) {
+                    self.local_order_ids.remove(&order.order_id);
+                }
+            }
+        }
         if !order.is_my_order(&self.session_name) {
             log::debug!("on_order_update: skip my order: {:?}", order);
             return;
@@ -1072,8 +1113,9 @@ impl Session {
                     let orders: Vec<Order> = orderlist.extract(py)?;
                     log::debug!("OpenOrders {:?}", orderlist);
 
-                    for order in orders {
-                        if order.symbol != config.trade_symbol {
+                    for mut order in orders {
+                        config.normalize_order_symbol(&mut order);
+                        if order.symbol != config.unified_symbol {
                             continue;
                         }
 

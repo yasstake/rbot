@@ -134,6 +134,7 @@ impl Runner {
 
         self.update_market_info(market)?;
         self.update_agent_info(agent)?;
+        self.check_requirements(exchange, agent, false, true)?;
 
         let (start_time, end_time, receiver) =
             Self::open_backtest_receiver(market, start_time, end_time)?;
@@ -179,6 +180,7 @@ impl Runner {
 
         self.update_market_info(&market)?;
         self.update_agent_info(agent)?;
+        self.check_requirements(exchange, agent, client, no_download)?;
 
         let exchange_name = self.exchange_name.clone();
         let category = self.category.clone();
@@ -236,6 +238,7 @@ impl Runner {
         self.execute_time = execute_time;
         self.verbose = verbose;
         self.execute_mode = ExecuteMode::Real;
+        self.check_requirements(exchange, agent, client, no_download)?;
 
         let exchange_name = self.exchange_name.clone();
         let category = self.category.clone();
@@ -354,6 +357,62 @@ impl Runner {
             self.print_archive_info(market);
         }
 
+        Ok(())
+    }
+
+    fn check_requirements(
+        &self,
+        exchange: &Bound<PyAny>,
+        agent: &Bound<PyAny>,
+        client: bool,
+        no_download: bool,
+    ) -> anyhow::Result<()> {
+        let mut required = if agent.hasattr("required_capabilities")? {
+            agent.getattr("required_capabilities")?.extract::<Vec<String>>()?
+        } else {
+            Vec::new()
+        };
+        if !exchange.hasattr("capabilities")? {
+            anyhow::ensure!(required.is_empty(), "exchange has no capability declaration");
+            return Ok(());
+        }
+        if self.execute_mode == ExecuteMode::Real {
+            required.push("open_orders".into());
+            if !client {
+                required.push("user_stream".into());
+            }
+        }
+        let live = !client && self.execute_mode != ExecuteMode::BackTest;
+        if live {
+            required.extend(["trade_stream".into(), "board_stream".into()]);
+            if !no_download {
+                required.extend(["archive".into(), "recent_trades".into()]);
+            }
+        }
+        if required.is_empty() {
+            return Ok(());
+        }
+        let caps = exchange.call_method1("capabilities", (self.config.clone(),))?;
+        if live && !no_download && (!caps.contains("trades_range")?
+            || !caps.get_item("trades_range")?.get_item("supported")?.extract::<bool>()?)
+        {
+            required.push("klines".into());
+        }
+        let mut failures = Vec::new();
+        for name in required {
+            if !caps.contains(&name)? {
+                failures.push(format!("{name} [unverified] unknown capability"));
+                continue;
+            }
+            let entry = caps.get_item(&name)?;
+            if !entry.get_item("supported")?.extract::<bool>()? {
+                let code = entry.get_item("code")?.extract::<String>()?;
+                let reason = entry.get_item("reason")?.extract::<String>()?;
+                failures.push(format!("{name} [{code}] {reason}"));
+            }
+        }
+        anyhow::ensure!(failures.is_empty(), "{}/{}: {}", self.exchange_name,
+            self.config.unified_symbol, failures.join(", "));
         Ok(())
     }
 
@@ -844,9 +903,11 @@ impl Runner {
                     self.call_agent_on_tick(py, agent, py_session, trade)?;
                 }
             }
-            MarketMessage::Order(order) => {
+            MarketMessage::Order(_) => {
                 if self.has_on_update {
-                    self.call_agent_on_update(py, agent, py_session, order)?;
+                    for order in &new_orders {
+                        self.call_agent_on_update(py, agent, py_session, order)?;
+                    }
                 }
             }
             MarketMessage::Account(account) => {
@@ -862,7 +923,7 @@ impl Runner {
         }
 
         // otherwise, account message is created from session for simulation.
-        if new_orders.len() != 0
+        if matches!(message, MarketMessage::Trade(_)) && !new_orders.is_empty()
             && (self.execute_mode == ExecuteMode::BackTest || self.execute_mode == ExecuteMode::Dry)
         {
             let mut account_change = false;

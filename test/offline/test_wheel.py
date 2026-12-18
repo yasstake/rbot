@@ -1,9 +1,11 @@
 """Exercise the installed extension without exchange credentials or network access."""
 
+import inspect
+import tempfile
 import unittest
 from types import SimpleNamespace
 
-from rbot import Binance, Bitbank, Bybit, ExecuteMode, FeeType, MarketConfig, Session
+from rbot import Binance, Bitbank, Bybit, ExecuteMode, ExchangeConfig, FeeType, MarketConfig, Runner, Session, set_data_root
 
 
 class OfflineSessionTest(unittest.TestCase):
@@ -13,6 +15,83 @@ class OfflineSessionTest(unittest.TestCase):
             "BTC", "JPY", "JPY", "JPY",
             0.01, 0.01, 0.1, 0.001, 0.001, FeeType.Home,
         )
+
+    def test_capabilities(self):
+        common = {
+            "board_snapshot", "board_stream", "recent_trades",
+            "trade_stream", "limit_order", "market_order", "cancel_order",
+            "open_orders", "account", "user_stream",
+        }
+        optional = {"archive", "client_order_id", "trades_range", "klines", "swap_quote"}
+        for adapter, extra in [
+            (Bybit, {"client_order_id", "klines"}),
+            (Binance, {"archive", "client_order_id", "trades_range"}),
+            (Bitbank, {"archive", "klines"}),
+        ]:
+            for production in (False, True):
+                with self.subTest(exchange=adapter.__name__, production=production):
+                    exchange = adapter(production)
+                    symbol = "BTC/JPY" if adapter is Bitbank else "BTC/USDT"
+                    self.config = ExchangeConfig.open_exchange_market(adapter.__name__, symbol)
+                    self.assertEqual(self.config.unified_symbol, symbol)
+                    caps = exchange.capabilities(self.config)
+                    self.assertEqual(exchange.capabilities(symbol), caps)
+                    self.assertEqual(set(caps), common | optional)
+                    for key, entry in caps.items():
+                        expected = key in common | extra
+                        self.assertIs(entry["supported"], expected, key)
+                        self.assertEqual(entry["code"], "supported" if expected else "unsupported")
+                        self.assertEqual(bool(entry["reason"]), not expected)
+                    self.config = ExchangeConfig.open_exchange_market("bybit", "BTC/USDT:USDT")
+                    self.assertIs(exchange.capabilities(self.config)["limit_order"]["supported"],
+                                  adapter is Bybit)
+                    if adapter is Bybit:
+                        self.assertTrue(exchange.capabilities("BTC/USDT:USDT")["archive"]["supported"])
+                    self.config.trade_category = "unknown"
+                    self.assertTrue(all(item["code"] == "unverified"
+                                        for item in exchange.capabilities(self.config).values()))
+
+    def test_ccxt_identity(self):
+        exchange = Bybit()
+        config = ExchangeConfig.open_exchange_market("bybit", "BTC/USDT")
+        config.trade_symbol = "ETHUSDT"
+        self.assertFalse(exchange.capabilities(config)["limit_order"]["supported"])
+        with self.assertRaisesRegex(RuntimeError, "not found market"):
+            exchange.capabilities("BTCUSDT")
+        market = SimpleNamespace(config=ExchangeConfig.open_exchange_market("bybit", "BTC/USDT"))
+        agent = SimpleNamespace(on_tick=lambda *args: None)
+        with self.assertRaisesRegex(RuntimeError, "archive.*spot archive"):
+            Runner().dry_run(exchange=exchange, market=market, agent=agent)
+
+    def test_shared_bindings(self):
+        with tempfile.TemporaryDirectory() as directory:
+            set_data_root(directory)
+            for adapter, symbol in [(Bybit, "BTC/USDT:USDT"), (Binance, "BTC/USDT"),
+                                    (Bitbank, "BTC/JPY")]:
+                with self.subTest(adapter=adapter.__name__):
+                    exchange = adapter()
+                    market = exchange.open_market(symbol)
+                    self.assertEqual(market.config.unified_symbol, symbol)
+                    for method, signature in [
+                        (exchange.limit_order, "(market_config, side, price, size, client_order_id=None)"),
+                        (exchange.market_order, "(market_config, side, size, client_order_id=None)"),
+                        (market.ohlcv, "(start_time, end_time, window_sec)"),
+                        (market.vap, "(start_time, end_time, price_unit)"),
+                        (market.select_trades, "(start_time, end_time)"),
+                    ]:
+                        self.assertEqual(str(inspect.signature(method)), signature)
+                    if adapter is not Binance:
+                        with self.assertRaisesRegex(RuntimeError, "trades_range.*unsupported"):
+                            market._download_range(0, 0, False)
+
+    def test_requirements_before_io(self):
+        config = ExchangeConfig.open_exchange_market("bitbank", "BTC/JPY")
+        market = SimpleNamespace(config=config)
+        agent = SimpleNamespace(on_tick=lambda *args: None,
+                                required_capabilities=["client_order_id", "unknown"])
+        for run in (Runner().back_test, Runner().dry_run, Runner().real_run):
+            with self.assertRaisesRegex(RuntimeError, r"BTC/JPY.*client_order_id.*unsupported.*unknown"):
+                run(exchange=Bitbank(), market=market, agent=agent)
 
     def test_order_permission_defaults(self):
         for adapter in (Bybit, Binance, Bitbank):
@@ -45,6 +124,7 @@ class OfflineSessionTest(unittest.TestCase):
                 sell, = session.limit_order("Sell", 110, 1)
                 self.assertEqual((buy.order_price, buy.order_size), (100, 2))
                 self.assertEqual((sell.order_price, sell.order_size), (110, 1))
+                self.assertEqual(buy.symbol, "BTC/JPY")
                 self.assertNotEqual(buy.order_id, sell.order_id)
                 self.assertEqual(session.position, 0)
                 self.assertFalse(session.expire_order(5))

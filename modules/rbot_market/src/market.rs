@@ -21,7 +21,7 @@ use rbot_lib::db::convert_timems_to_datetime;
 use rbot_lib::db::TradeDataFrame;
 use rbot_lib::db::TradeDb;
 
-use rbot_lib::net::RestPage;
+use rbot_lib::net::{Capability, RestPage};
 use rbot_lib::net::WebSocketClient;
 use rust_decimal_macros::dec;
 use std::cmp::Ordering;
@@ -97,6 +97,9 @@ pub trait OrderInterface {
     fn get_open_orders(&self, market_config: &MarketConfig) -> anyhow::Result<Vec<Order>>;
     fn get_account(&self, market_config: &MarketConfig) -> anyhow::Result<AccountPair>;
 }
+
+/// Prevent direct calls to adapter connection hooks outside the checked wrappers.
+pub struct StreamDispatch(());
 
 pub trait OrderInterfaceImpl<T>
 where
@@ -206,7 +209,14 @@ where
         api.get_account().await
     }
 
-    async fn async_start_user_stream(&mut self) -> anyhow::Result<()>;
+    async fn async_start_user_stream(&mut self) -> anyhow::Result<()> {
+        self.get_restapi().capabilities(None).require(Capability::UserStream)?;
+        self.connect_user_stream(StreamDispatch(())).await
+    }
+
+    async fn connect_user_stream(&mut self, _: StreamDispatch) -> anyhow::Result<()> {
+        anyhow::bail!("adapter missing user stream implementation")
+    }
 }
 
 pub trait MarketInterface {
@@ -296,7 +306,14 @@ where
 
     fn get_history_web_base_url(&self) -> String;
 
-    async fn async_start_market_stream(&mut self) -> anyhow::Result<()>;
+    async fn async_start_market_stream(&mut self) -> anyhow::Result<()> {
+        let caps = self.get_restapi().capabilities(Some(&self.get_config()));
+        caps.require(Capability::TradeStream)?;
+        caps.require(Capability::BoardStream)?;
+        self.connect_market_stream(StreamDispatch(())).await
+    }
+
+    async fn connect_market_stream(&mut self, _: StreamDispatch) -> anyhow::Result<()>;
 
     fn db_start_up_rec(&self) -> PyResult<Py<PyAny>> {
         let db = self.get_db();
@@ -645,6 +662,7 @@ where
         log::debug!("download ndays={:?}, connect_ws={:?}, force={:?}, force_archive={:?}, force_recent={:?}, verbose={:?}",
                 ndays, connect_ws, force, force_archive, force_recent, verbose
         );
+        self.get_restapi().capabilities(Some(&self.get_config())).require(Capability::Archive)?;
         let force_recent = if force { true } else { force_recent };
 
         self.async_download_realtime::<U>(connect_ws, force_recent, verbose)
@@ -674,6 +692,7 @@ where
 
         let mut lock = lock.unwrap();
 
+        api.capabilities(Some(&self.get_config())).require(Capability::Archive)?;
         let count = lock.download_archive(api, ndays, force, verbose).await?;
         let archive_end = lock.get_archive_end_time();
 
@@ -740,6 +759,9 @@ where
     where
         U: WebSocketClient + 'static,
     {
+        let caps = self.get_restapi().capabilities(Some(&self.get_config()));
+        caps.require(Capability::RecentTrades)?;
+        caps.backfill()?;
         if connect_ws {
             if verbose {
                 println!("connect ws");
@@ -817,6 +839,7 @@ where
             )
         }
 
+        self.get_restapi().capabilities(Some(&self.get_config())).require(Capability::Klines)?;
         let width = self.get_restapi().klines_width();
         if width <= 0 {
             return Err(anyhow!("Kline-based gap filling is unsupported for this exchange"));
@@ -883,7 +906,17 @@ where
         time_from: MicroSec,
         time_to: MicroSec,
         verbose: bool,
-    ) -> anyhow::Result<i64>;
+    ) -> anyhow::Result<i64> {
+        let caps = self.get_restapi().capabilities(Some(&self.get_config()));
+        let start = self.backfill_start(time_from);
+        if caps.backfill()? == Capability::TradesRange {
+            self._async_download_range(start, time_to, verbose).await
+        } else {
+            self._async_download_range_virtual(start, time_to, verbose).await
+        }
+    }
+
+    fn backfill_start(&self, start: MicroSec) -> MicroSec { start }
 
     async fn _async_download_range(
         &mut self,
@@ -891,6 +924,7 @@ where
         time_to: MicroSec,
         verbose: bool,
     ) -> anyhow::Result<i64> {
+        self.get_restapi().capabilities(Some(&self.get_config())).require(Capability::TradesRange)?;
         let mut time_from = time_from;
 
         if verbose {

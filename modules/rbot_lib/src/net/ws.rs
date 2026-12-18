@@ -148,8 +148,12 @@ where
         if message.len() > 0 {
             for m in message {
                 self.send_text(m).await;
-                let res = self.receive_text().await;
-                log::debug!("respose message: {:?}", res);
+                // Socket.IO room joins have no separate acknowledgement. The
+                // next packet can already be a trade or a depth update.
+                if !self.socket_io_client {
+                    let res = self.receive_text().await;
+                    log::debug!("response message: {:?}", res);
+                }
             }
         }
 

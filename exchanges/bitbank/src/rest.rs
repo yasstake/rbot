@@ -1,3 +1,4 @@
+use rbot_lib::net::RestDispatch;
 use std::{fs::File, io::BufReader, path::PathBuf};
 use tempfile::tempdir;
 
@@ -53,12 +54,23 @@ struct BitbankCancelOrderParam {
 
 // TODO: impl
 impl RestApi for BitbankRestApi {
+    fn capabilities(&self, config: Option<&MarketConfig>) -> rbot_lib::net::Capabilities {
+        use rbot_lib::net::{Capabilities, Capability::*};
+        let exchange = self.server_config.get_exchange_name();
+        let Some(caps) = Capabilities::trading(&exchange, config, &["spot"]) else {
+            return Capabilities::new(&exchange, config);
+        };
+        caps.enable(&[Klines])
+            .reject(TradesRange, "only candle-based range backfill is available")
+            .reject(ClientOrderId, "Bitbank does not accept client order IDs")
+    }
+
 
     fn get_exchange(&self) -> ExchangeConfig {
         self.server_config.clone()
     }
 
-    async fn get_board_snapshot(&self, config: &MarketConfig) -> anyhow::Result<BoardTransfer> {
+    async fn send_get_board_snapshot(&self, _: RestDispatch, config: &MarketConfig) -> anyhow::Result<BoardTransfer> {
         let server = &self.server_config;
         let path = format!("/{}/depth", config.trade_symbol);
 
@@ -73,7 +85,7 @@ impl RestApi for BitbankRestApi {
         Ok(board)
     }
 
-    async fn get_recent_trades(&self, config: &MarketConfig) -> anyhow::Result<Vec<Trade>> {
+    async fn send_get_recent_trades(&self, _: RestDispatch, config: &MarketConfig) -> anyhow::Result<Vec<Trade>> {
         let host = self.server_config.get_public_api();
         let path = format!("/{}/transactions", config.trade_symbol);
 
@@ -92,18 +104,8 @@ impl RestApi for BitbankRestApi {
         Ok(trades)
     }
 
-    async fn get_trades(
-        &self,
-        _config: &MarketConfig,
-        _start_time: MicroSec,
-        _end_time: MicroSec,
-        _page: &RestPage,
-    ) -> anyhow::Result<(Vec<Trade>, RestPage)> {
-        Err(anyhow!("Bitbank does not support trade history by time range"))
-    }
-
-    async fn get_klines(
-        &self,
+    async fn send_get_klines(
+        &self, _: RestDispatch,
         config: &MarketConfig,
         start_time: MicroSec,
         _end_time: MicroSec,
@@ -129,21 +131,17 @@ impl RestApi for BitbankRestApi {
         60 // 1 minute in seconds
     }
 
-    async fn new_order(
-        &self,
+    async fn send_new_order(
+        &self, _: RestDispatch,
         config: &MarketConfig,
         side: OrderSide,
         price: Decimal,
         size: Decimal,
         order_type: OrderType,
-        client_order_id: Option<&str>,
+        _client_order_id: Option<&str>,
     ) -> anyhow::Result<Vec<Order>> {
         let server = &self.server_config;
         let path = "/v1/user/spot/order";
-
-        if let Some(id) = client_order_id {
-            log::warn!("client_order_id is not supported in bitbank");
-        }
 
         let param = BitbankNewOrderParam {
             pair: config.trade_symbol.clone(),
@@ -166,7 +164,7 @@ impl RestApi for BitbankRestApi {
         Ok(vec![order.into()])
     }
 
-    async fn cancel_order(&self, config: &MarketConfig, order_id: &str) -> anyhow::Result<Order> {
+    async fn send_cancel_order(&self, _: RestDispatch, config: &MarketConfig, order_id: &str) -> anyhow::Result<Order> {
         let server = &self.server_config;
         let path = "/v1/user/spot/cancel_order";
 
@@ -188,7 +186,7 @@ impl RestApi for BitbankRestApi {
         Ok(order.into())
     }
 
-    async fn open_orders(&self, config: &MarketConfig) -> anyhow::Result<Vec<Order>> {
+    async fn send_open_orders(&self, _: RestDispatch, config: &MarketConfig) -> anyhow::Result<Vec<Order>> {
         let server = &self.server_config;
         let path = "/v1/user/spot/active_orders";
 
@@ -204,7 +202,7 @@ impl RestApi for BitbankRestApi {
         Ok(orders.into_iter().map(|o| o.into()).collect())
     }
 
-    async fn get_account(&self) -> anyhow::Result<AccountCoins> {
+    async fn send_get_account(&self, _: RestDispatch) -> anyhow::Result<AccountCoins> {
         let host = self.server_config.get_private_api();
         let path = "/v1/user/assets";
 
@@ -241,6 +239,7 @@ impl RestApi for BitbankRestApi {
     where
         F: FnMut(i64, i64),
     {
+        self.capabilities(Some(config)).require(rbot_lib::net::Capability::Archive)?;
         let url = self.history_web_url(config, date);
 
         let tmp_dir = tempdir().with_context(|| "create tmp dir error")?;
@@ -419,11 +418,30 @@ mod bitbank_test {
     use crate::BitbankRestApi;
 
     #[tokio::test]
+    async fn capabilities_explicit_client_id_is_rejected() -> anyhow::Result<()> {
+        use rbot_lib::net::{Capability, UnsupportedOperation};
+        // No transport endpoint, even if a future refactor drops the guard.
+        let server = ExchangeConfig::new("bitbank", false, "", "", "", "", "");
+        let api = BitbankRestApi::new(&server);
+        let config = ExchangeConfig::open_exchange_market("bitbank", "BTC/JPY")?;
+        for kind in [OrderType::Limit, OrderType::Market] {
+            let err = api.new_order(
+                &config, OrderSide::Buy, Decimal::from(100), Decimal::ONE, kind, Some("local")
+            ).await.unwrap_err();
+            let refusal = err.downcast_ref::<UnsupportedOperation>().unwrap();
+            assert_eq!(refusal.operation, Capability::ClientOrderId);
+            assert!(err.to_string().contains("BTC/JPY client_order_id [unsupported]"));
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
     async fn unsupported_history_returns_errors() -> anyhow::Result<()> {
         let server = ExchangeConfig::open("bitbank", true)?;
         let api = BitbankRestApi::new(&server);
-        let config = MarketConfig::default();
-        assert!(api.get_trades(&config, 0, 0, &RestPage::New).await.is_err());
+        let config = ExchangeConfig::open_exchange_market("bitbank", "BTC/JPY")?;
+        let err = api.get_trades(&config, 0, 0, &RestPage::New).await.unwrap_err();
+        assert!(err.to_string().contains("BTC/JPY trades_range [unsupported]"));
         assert!(api.logdf_to_archivedf(&super::DataFrame::default()).is_err());
         Ok(())
     }
