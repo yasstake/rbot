@@ -23,6 +23,8 @@ env_logger = {workspace = true}
 env-file-reader = {workspace = true}
 
 polars = {workspace=true}
+# Match the timezone type used by Polars rolling expressions.
+polars-arrow = {workspace=true}
 polars-io = {workspace=true}
 pyo3-polars = {workspace=true}
 
@@ -41,7 +43,6 @@ numpy = {workspace=true}
 rusqlite = {workspace=true}
 
 tokio = {workspace=true}
-async-std = {workspace=true}
 
 ndarray = {workspace=true}
 directories= {workspace=true}

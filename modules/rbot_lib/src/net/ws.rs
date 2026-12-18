@@ -619,7 +619,7 @@ mod test_exchange_ws {
     };
     use crate::common::{MarketConfig, ExchangeConfig, NOW};
     use crate::net::{AutoConnectClient, SimpleWebsocket};
-    use async_std::stream::StreamExt;
+    use futures::StreamExt;
     use rust_decimal_macros::dec;
     use serde_derive::Deserialize;
     use serde_derive::Serialize;
