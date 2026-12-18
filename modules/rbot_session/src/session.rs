@@ -1124,7 +1124,10 @@ impl Session {
             log::error!("Unknown order side: {:?}", order.order_side)
         }
 
-        let fee = if order.is_maker {
+        // Cancellation updates can retain the previous fill's price and size.
+        let fee = if !matches!(order.status, OrderStatus::Filled | OrderStatus::PartiallyFilled) {
+            Decimal::ZERO
+        } else if order.is_maker {
             order.execute_price * order.execute_size * self.market_config.maker_fee
         } else {
             order.execute_price * order.execute_size * self.market_config.taker_fee

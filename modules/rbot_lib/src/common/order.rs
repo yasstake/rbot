@@ -1290,7 +1290,7 @@ impl Order {
             self.lock_home_change = dec![0.0];
 
             self.foreign_change = -foreign_change;
-            self.free_foreign_change = -foreign_change;
+            self.free_foreign_change = -foreign_change + foreign_lock_size_change;
             self.lock_foreign_change = -foreign_lock_size_change;
         }
     }
@@ -1605,9 +1605,12 @@ mod order_tests {
         assert_eq!(order.lock_home_change, dec![0.0]);
         assert_eq!(order.lock_foreign_change, dec![-0.0001]);
 
+        assert_eq!(order.free_foreign_change, dec!(0));
+
         // maker ではない場合はLockしないのでLockの数は変化しない。
         order.is_maker = false;
         order.update_balance(&market_config);
+        assert_eq!(order.free_foreign_change, dec!(-0.0001));
         assert_eq!(order.lock_home_change, dec![0.0]);
         assert_eq!(order.lock_foreign_change, dec![0.0]);
     }

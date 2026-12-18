@@ -122,3 +122,139 @@ def cancel_order(config, order_id):
         }
     });
 }
+
+#[test]
+fn replay_partial_fill_cancel_and_close() {
+    use crate::{calc_ohlcv_start, Runner};
+    use rbot_lib::{
+        common::MarketMessage,
+        db::{ohlcv_df, TradeBuffer},
+    };
+    Python::initialize();
+    Python::attach(|py| {
+        for _ in 0..2 {
+            let agent = PyModule::from_code(
+                py,
+                c"
+production = False
+clocks = []
+def on_clock(session, clock):
+    clocks.append(clock)
+",
+                c"replay.py",
+                c"replay_agent",
+            )
+            .unwrap();
+            let mut config = MarketConfig::default();
+            config.maker_fee = dec!(0.001);
+            agent.add("config", config.clone()).unwrap();
+            let mut session = Session::new(
+                &agent,
+                &agent,
+                ExecuteMode::BackTest,
+                false,
+                Some("test"),
+                true,
+            );
+            let buy = session
+                .dummy_limit_order("Buy".into(), dec!(100), dec!(2))
+                .unwrap();
+            let session = Py::new(py, session).unwrap();
+            let mut runner = Runner::new();
+            runner.update_agent_info(&agent).unwrap();
+            let mut ticks = TradeBuffer::new();
+            let mut tick = |second, side, price: i64| {
+                let trade = Trade::new(
+                    SEC(second),
+                    side,
+                    price.into(),
+                    dec!(1),
+                    LogStatus::UnFix,
+                    &second.to_string(),
+                );
+                ticks.push_trade(&trade);
+                runner
+                    .execute_message(&session, &agent, &MarketMessage::Trade(trade), 60)
+                    .unwrap();
+                let s = session.borrow(py);
+                s.psudo_account.extract_pair(&config)
+            };
+            tick(119, OrderSide::Sell, 99);
+            let partial = tick(120, OrderSide::Sell, 99);
+            assert_eq!(session.borrow(py).total_profit, dec!(-0.1));
+            session
+                .borrow_mut(py)
+                .cancel_order(&buy[0].order_id)
+                .unwrap();
+            let canceled = tick(121, OrderSide::Sell, 99);
+            assert_eq!(session.borrow(py).total_profit, dec!(-0.1));
+            assert_eq!(session.borrow(py).psudo_position, dec!(1));
+            assert_eq!(partial.home.locked, dec!(100));
+            assert_eq!(canceled.home.locked, dec!(0));
+            assert_eq!(canceled.home.free, dec!(-100));
+            session
+                .borrow_mut(py)
+                .dummy_limit_order("Sell".into(), dec!(110), dec!(1))
+                .unwrap();
+            tick(179, OrderSide::Buy, 111);
+            let closed = tick(180, OrderSide::Buy, 111);
+            let s = session.borrow(py);
+            assert_eq!(s.psudo_position, dec!(0));
+            assert_eq!(s.total_profit, dec!(9.79));
+            assert_eq!(closed.foreign.free, dec!(0));
+            assert_eq!(closed.foreign.locked, dec!(0));
+            assert_eq!(closed.home.free, dec!(10)); // Gross cash flow, before fees.
+            let log = s.log.get_orders().unwrap().0;
+            let statuses = log.column("status").unwrap().str().unwrap();
+            for (i, expected) in ["New", "PartiallyFilled", "Canceled", "New", "Filled"]
+                .iter()
+                .enumerate()
+            {
+                assert_eq!(statuses.get(i), Some(*expected));
+            }
+            assert_eq!(
+                log.column("fee")
+                    .unwrap()
+                    .f64()
+                    .unwrap()
+                    .into_no_null_iter()
+                    .collect::<Vec<_>>(),
+                [0., 0.1, 0., 0., 0.11]
+            );
+            assert!(
+                (log.column("sum_profit")
+                    .unwrap()
+                    .f64()
+                    .unwrap()
+                    .get(4)
+                    .unwrap()
+                    - 9.79)
+                    .abs()
+                    < 1e-10
+            );
+            assert_eq!(
+                agent
+                    .getattr("clocks")
+                    .unwrap()
+                    .extract::<Vec<i64>>()
+                    .unwrap(),
+                [SEC(120), SEC(180)]
+            );
+            let end = SEC(180);
+            let df = ticks.to_dataframe();
+            for count in [1, 2] {
+                let bars =
+                    ohlcv_df(&df, calc_ohlcv_start(end, 60, count).unwrap(), end, 60).unwrap();
+                assert_eq!(bars.height(), count as usize);
+                assert_eq!(
+                    bars.column("volume")
+                        .unwrap()
+                        .f64()
+                        .unwrap()
+                        .get(bars.height() - 1),
+                    Some(3.0)
+                );
+            }
+        }
+    });
+}

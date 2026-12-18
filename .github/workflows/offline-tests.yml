@@ -1,0 +1,41 @@
+name: Offline trading tests
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  offline:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      CARGO_BUILD_JOBS: "2"
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: Prepare build dependencies
+        run: |
+          python -m pip install 'maturin>=1.16,<2'
+          cargo fetch --locked
+          echo "PYO3_PYTHON=$(command -v python)" >> "$GITHUB_ENV"
+      - name: Run order and session regressions
+        run: |
+          cargo test --frozen -p rbot_session --lib
+          cargo test --frozen -p rbot_lib --lib common::order::order_tests::test_order_fill_update_balance
+      - name: Test installed wheel
+        run: |
+          maturin build --frozen --interpreter python --out dist
+          python -m pip install --no-index --no-deps dist/*.whl
+          python -I test/offline/test_wheel.py

@@ -868,12 +868,9 @@ impl Runner {
         {
             let mut account_change = false;
 
-            if self.has_on_update {
-                for order in &new_orders {
-                    if self.update_psudo_account_by_order(py, py_session, order) {
-                        account_change = true;
-                    }
-
+            for order in &new_orders {
+                account_change |= self.update_psudo_account_by_order(py, py_session, order);
+                if self.has_on_update {
                     self.call_agent_on_update(py, agent, py_session, order)?;
                 }
             }
