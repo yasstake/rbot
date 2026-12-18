@@ -112,6 +112,16 @@ impl BybitRestApi {
 }
 
 impl RestApi for BybitRestApi {
+    fn capabilities(&self, config: Option<&MarketConfig>) -> rbot_lib::net::Capabilities {
+        use rbot_lib::net::{Capabilities, Capability::*};
+        let exchange = self.server_config.get_exchange_name();
+        let Some(caps) = Capabilities::trading(&exchange, config, &["spot", "linear"]) else {
+            return Capabilities::new(&exchange, config);
+        };
+        caps.enable(&[Klines, ClientOrderId])
+            .reject(TradesRange, "only candle-based range backfill is available")
+    }
+
     fn get_exchange(&self) -> ExchangeConfig {
         self.server_config.clone()
     }

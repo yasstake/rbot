@@ -11,4 +11,5 @@ pub use ccxt::*;
 
 
 
-    
+    pub mod capabilities;
+pub use capabilities::*;

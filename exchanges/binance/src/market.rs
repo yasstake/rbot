@@ -83,6 +83,10 @@ impl Binance {
     }
 
     //--- OrderInterfaceImpl ----
+    pub fn capabilities<'py>(&self, py: Python<'py>, config: &MarketConfig) -> PyResult<Bound<'py, pyo3::types::PyDict>> {
+        rbot_lib::net::RestApi::capabilities(&self.api, Some(config)).to_python(py)
+    }
+
     #[setter]
     pub fn set_enable_order_with_my_own_risk(&mut self, enable_order: bool) {
         self.set_enable_order_feature(enable_order);

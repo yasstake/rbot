@@ -14,6 +14,37 @@ class OfflineSessionTest(unittest.TestCase):
             0.01, 0.01, 0.1, 0.001, 0.001, FeeType.Home,
         )
 
+    def test_capabilities(self):
+        common = {
+            "archive", "board_snapshot", "board_stream", "recent_trades",
+            "trade_stream", "limit_order", "market_order", "cancel_order",
+            "open_orders", "account", "user_stream",
+        }
+        optional = {"client_order_id", "trades_range", "klines", "swap_quote"}
+        for adapter, extra in [
+            (Bybit, {"client_order_id", "klines"}),
+            (Binance, {"client_order_id", "trades_range"}),
+            (Bitbank, {"klines"}),
+        ]:
+            for production in (False, True):
+                with self.subTest(exchange=adapter.__name__, production=production):
+                    exchange = adapter(production)
+                    self.config.exchange_name = adapter.__name__.lower()
+                    self.config.trade_category = "spot"
+                    caps = exchange.capabilities(self.config)
+                    self.assertEqual(set(caps), common | optional)
+                    for key, entry in caps.items():
+                        expected = key in common | extra
+                        self.assertIs(entry["supported"], expected, key)
+                        self.assertEqual(entry["code"], "supported" if expected else "unsupported")
+                        self.assertEqual(bool(entry["reason"]), not expected)
+                    self.config.trade_category = "linear"
+                    self.assertIs(exchange.capabilities(self.config)["limit_order"]["supported"],
+                                  adapter is Bybit)
+                    self.config.trade_category = "unknown"
+                    self.assertTrue(all(item["code"] == "unverified"
+                                        for item in exchange.capabilities(self.config).values()))
+
     def test_order_permission_defaults(self):
         for adapter in (Bybit, Binance, Bitbank):
             with self.subTest(exchange=adapter.__name__):

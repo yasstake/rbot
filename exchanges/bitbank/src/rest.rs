@@ -53,6 +53,17 @@ struct BitbankCancelOrderParam {
 
 // TODO: impl
 impl RestApi for BitbankRestApi {
+    fn capabilities(&self, config: Option<&MarketConfig>) -> rbot_lib::net::Capabilities {
+        use rbot_lib::net::{Capabilities, Capability::*};
+        let exchange = self.server_config.get_exchange_name();
+        let Some(caps) = Capabilities::trading(&exchange, config, &["spot"]) else {
+            return Capabilities::new(&exchange, config);
+        };
+        caps.enable(&[Klines])
+            .reject(TradesRange, "only candle-based range backfill is available")
+            .reject(ClientOrderId, "Bitbank does not accept client order IDs")
+    }
+
 
     fn get_exchange(&self) -> ExchangeConfig {
         self.server_config.clone()

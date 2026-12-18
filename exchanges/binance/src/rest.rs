@@ -33,6 +33,16 @@ impl BinanceRestApi {
 }
 
 impl RestApi for BinanceRestApi {
+    fn capabilities(&self, config: Option<&MarketConfig>) -> rbot_lib::net::Capabilities {
+        use rbot_lib::net::{Capabilities, Capability::*};
+        let exchange = self.server_config.get_exchange_name();
+        let Some(caps) = Capabilities::trading(&exchange, config, &["spot"]) else {
+            return Capabilities::new(&exchange, config);
+        };
+        caps.enable(&[TradesRange, ClientOrderId])
+            .reject(Klines, "use historical trades instead of candles")
+    }
+
     /// https://binance-docs.github.io/apidocs/spot/en/#order-book
     /// 
     fn get_exchange(&self) -> ExchangeConfig {

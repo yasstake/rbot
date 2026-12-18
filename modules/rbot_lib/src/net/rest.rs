@@ -47,6 +47,10 @@ pub enum RestPage {
 
 
 pub trait RestApi {
+    fn capabilities(&self, config: Option<&MarketConfig>) -> super::Capabilities {
+        super::Capabilities::new(&self.get_exchange().get_exchange_name(), config)
+    }
+
     fn get_exchange(&self) -> ExchangeConfig;
 
     fn get_ccxt_handle(&self) -> Py<PyAny>{
