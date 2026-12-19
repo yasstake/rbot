@@ -54,3 +54,7 @@ jobs:
           python -m pip install --no-index --no-deps dist/*.whl
           python -I test/offline/test_wheel.py
           python -I test/offline/test_recovery.py
+      - name: Check local tick research and MCP stdio
+        run: |
+          python -m pip install 'mcp>=1.10,<2' pyarrow
+          python -I test/offline/test_ai.py

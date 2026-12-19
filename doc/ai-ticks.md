@@ -1,0 +1,80 @@
+# 全ティックを使うローカル MCP
+
+保存した個々の約定を、取引所の約定 ID と UTC マイクロ秒で照会できる。たとえば AI に次のように依頼する。
+
+> BTC/USDT の指定した1分間を1秒ごとに集計して、売り数量が最も多かった秒を特定して。その前後を100約定ごとのティック足で比べて、最大の約定と同時刻の取引を ID 順に見せて。データ不足なら理由を教えて。
+
+銘柄照会は Binance、Bitbank、Bybit に対応。履歴の分析・検証は **Binance 現物の検査済み日次 Parquet** に限定する。板の厚み、指値の待ち行列、発注者の同一性は約定履歴から特定できない。
+
+## 導入
+
+macOS または Linux、Python 3.12 での例。Rust のビルド環境が必要。
+
+```sh
+python3.12 -m venv .venv
+. .venv/bin/activate
+python -m pip install '.[ai]'
+rbot-ai list_markets '{"exchange":"binance","symbol":"BTC/USDT"}'
+rbot-ai index_history '{"symbol":"BTC/USDT","start":"2025-01-03","end":"2025-01-05"}'
+```
+
+既存の rbot 保存先を使う。変更するときは CLI と MCP の両方で同じ RBOT_DB_ROOT を指定する。index_history は通信せず、日次ファイルを検査して隣に索引を作る。対象は開始日を含み終了日を含まない UTC の完了日（最大366日）。同じ保存先での同時更新は避ける。
+
+不足分を取得する場合に限り、CLI で次を実行する。sync は既存の [repair_data](archive-repair.md) で欠損・異常日を取得する。旧形式の unverified は自動交換しない。max_bytes は銘柄別の取得開始前の停止目安で、最終日の取得やバックアップにより超過し得る。自動スケジュールは設定しない。
+
+```sh
+rbot-ai sync '{"symbol":"BTC/USDT","start":"2025-01-03","end":"2025-01-05","max_bytes":10000000000}'
+```
+
+## MCP 接続
+
+クライアントの stdio 設定例。command は仮想環境の実際の絶対パスに置き換える。API キーは不要。rbot-ai は RBOT_PUBLIC_ONLY を設定し、取引所の鍵を読み込まない。履歴取得、任意コード、実注文のツールは公開しない。
+
+```json
+{
+  "mcpServers": {
+    "rbot": {
+      "command": "/absolute/path/to/.venv/bin/rbot-ai",
+      "args": ["serve"]
+    }
+  }
+}
+```
+
+### 調査手順
+
+1. get_data_coverage に index_history と同じ引数を渡す。日ごとの件数・先頭と末尾の ID・検査状態を確認し、dataset_id を取得する。日をまたぐ ID の不連続も検査する。ローカルの検査で配信元の完全性までは保証できない。
+2. 同じ symbol、start、end、dataset_id に from_us と to_us を加える。たとえば 2025-01-03 00:00 UTC の最初の1分は 1735862400000000 以上、1735862460000000 未満。ティック照会は一度に最大24時間。
+3. 次のツールで範囲を絞る。全件をモデルに渡さずに集計できる。生の約定とティック足は next_after_id を次の after_id に指定し、ほかの条件を固定して続きから読む。
+
+| 操作 | 追加引数と出力 |
+|---|---|
+| analyze_tick_flow | bucket_us ごとの件数、売買別数量、数量差、累積差（CVD）、出来高加重平均価格、同方向の最長連続件数、最大数量の約定。最大200区間。空区間は省略し、CVD は照会開始時にゼロ |
+| get_ticks | side は Buy または Sell、min_size は基軸通貨単位の十進文字列。いずれも任意。最大200件。同時刻も ID 順に保持 |
+| get_tick_bars | ticks_per_bar 件ずつ OHLC、数量、売買数量差、所要マイクロ秒に集計。末尾の未完成足は complete=false |
+| get_ohlcv | 時間足。from_us と to_us は不要。seconds は 60、300、900、3600、14400、86400。無約定足は省略 |
+| analyze_market | from_us と to_us は不要。UTC または Asia/Tokyo の時間帯別分析。price_step が正の整数なら価格帯別出来高。partial=true の場合のみ検査できない日を明示して除外 |
+
+### 戦略案を検証する
+
+validate_strategy_plan に次の JSON を渡す。dataset_id は対象期間の実際の値を入れる。数値は操作例。MCP での評価は既定で無効。上のサーバー設定に `"env": {"RBOT_AI_EVALUATE":"1"}` を追加して起動し、同じ引数を evaluate_strategy_plan に渡すと、ローカルで再生して結果を保存する。
+
+```json
+{
+  "plan": {
+    "strategy":"spot_breakout_v1", "symbol":"BTC/USDT",
+    "start":"2025-01-03", "split":"2025-01-04", "end":"2025-01-05",
+    "dataset_id":"REPLACE_WITH_DATASET_ID",
+    "lookback":3, "hold_hours":2, "hours_utc":[0,1,2,3,4,5],
+    "min_buy_pct":55, "capital":"10000", "quantity":"0.001",
+    "fee_bps":10, "slippage_bps":2, "min_trades":5, "max_drawdown_pct":10
+  }
+}
+```
+
+- Runner.back_test の on_backtest_trade(trade) は初期化中も含めて全約定を受け取る。従来の on_tick は変更していない。検証対象は組み込みの現物買い戦略のみ。
+- 確定した UTC 1時間足の終値が直前 lookback 本の高値を超えれば、次の時間帯の最初の約定から買う。候補はさらにエントリー時刻と確定足の買い数量比率で絞る。基準戦略は両フィルターを外す。全量購入から hold_hours 後の最初の約定から売る。
+- 仮想約定は各ティックの数量を上限とし、残量を次へ繰り越す。観測価格に不利な方向のスリッページと手数料を適用する。Session の注文処理とは独立した簡易モデルで、板、取引所の最小発注条件、通信遅延は再現しない。
+- split で資産とポジションをリセットし、過去の指標は引き継ぐ。期末は最終価格で時価評価する。return_ratio と max_drawdown は比率、損益と手数料は決済通貨単位。評価期間で両案が最低取引数に達し、候補の収益率が基準を上回り、最大下落率が許容内なら historical_criteria_met。以前の実行期間と評価期間が重なる新しい案は exploratory_only。事前の閲覧履歴は追跡しないため、未使用期間の確保は別途必要。
+- list_runs、trace_order、compare_runs は同じ保存先の ai-research.sqlite に記録した組み込み戦略だけを参照する。trace_order の order_id は期間・戦略ごとに1から始まる。各仮想約定の trade_id を get_ticks で照合できる。比較は最初に注文が異なる箇所を返す。
+- 評価は固定コードの別プロセスで行う。制限は実時間180秒、CPU 150秒、Linux の仮想メモリ4 GiB、保存100実行、各戦略・期間1万約定。作業コピーは10 GB と空き容量の半分の小さい方まで。大規模データでは短い期間から試す。OS レベルの通信遮断は行わない。実行失敗や件数不足を利益の証拠として扱わない。

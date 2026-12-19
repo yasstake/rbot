@@ -445,6 +445,7 @@ impl Runner {
         if (!self.has_on_init)
             && (!self.has_on_clock)
             && (!self.has_on_tick)
+            && !(self.execute_mode == ExecuteMode::BackTest && has_method(agent, "on_backtest_trade"))
             && (!self.has_on_update)
             && (!self.has_account_update)
         {
@@ -673,9 +674,23 @@ impl Runner {
         self.call_agent_on_init(&agent, &py_session)?;
         let interval_sec = self.get_clock_interval(&py_session)?;
 
+        // An opt-in tape observer sees the original IDs, including warm-up prints.
+        // No Session is supplied, and live modes never dispatch this callback.
+        let observe = self.execute_mode == ExecuteMode::BackTest
+            && has_method(agent, "on_backtest_trade");
+        let observe_trade = |message: &MarketMessage| -> PyResult<()> {
+            if observe {
+                if let MarketMessage::Trade(trade) = message {
+                    agent.call_method1("on_backtest_trade", (trade.clone(),))?;
+                }
+            }
+            Ok(())
+        };
+
         // warm up loop
         let mut warm_up_step: i64 = 1;
         while let Ok(message) = receive() {
+            observe_trade(&message)?;
             self.execute_message_update_session(&py_session, &message)?;
 
             log::debug!("warm up loop {:?}:{:?}", warm_up_step, message);
@@ -697,6 +712,7 @@ impl Runner {
 
         while let Ok(message) = receive() {
             //------- MAIN LOOP ---------
+            observe_trade(&message)?;
             self.execute_message(&py_session, agent, &message, interval_sec)?;
             self.loop_count += 1;
 

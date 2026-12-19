@@ -1,0 +1,89 @@
+"""Local research tools. No exchange execution interface."""
+from typing import Any, Dict
+from functools import wraps
+import argparse
+import json
+import os
+import sys
+from typing import Optional
+
+from rbot import Binance, Bitbank, Bybit, MarketCatalog
+
+VENUES = {"binance": Binance, "bitbank": Bitbank, "bybit": Bybit}
+
+
+def page(items, offset, limit):
+    if offset < 0 or not 1 <= limit <= 200:
+        raise ValueError("INVALID_PAGE")
+    return dict(schema_version=1, items=items[offset:offset + limit],
+                next_offset=offset + limit if offset + limit < len(items) else None)
+
+
+def list_markets(exchange: str, category: str = "spot", symbol: Optional[str] = None,
+                 active_only: bool = True, offset: int = 0, limit: int = 50) -> Dict[str, Any]:
+    """Inspect embedded market definitions. Specify swap for Bybit linear contracts."""
+    if exchange not in VENUES or category not in ("spot", "swap"):
+        raise ValueError("INVALID_MARKET")
+    names = sorted(MarketCatalog.symbols(exchange, category, active_only))
+    if symbol is not None:
+        names = [name for name in names if name == symbol]
+    result = page(names, offset, limit)
+    adapter = VENUES[exchange]()
+    result.update(exchange=exchange, category=category, catalog=MarketCatalog.status(exchange))
+    result["items"] = [
+        dict(symbol=name, active=MarketCatalog.market(exchange, name).active,
+             capabilities=adapter.capabilities(name), coverage=None,
+             coverage_reason="not_inspected")
+        for name in result["items"]
+    ]
+    return result
+
+
+def _public_tool(fn):
+    @wraps(fn)
+    def public(**kwargs):
+        try:
+            return fn(**kwargs)
+        except ValueError as exc:
+            code = str(exc)
+            if code.isidentifier() and code.isupper():
+                raise ValueError(code) from None
+            raise ValueError("INVALID_REQUEST") from None
+        except Exception:
+            raise ValueError("RESEARCH_TOOL_FAILED") from None
+    return public
+
+
+def main():
+    from .history import get_data_coverage, get_ohlcv, analyze_market, sync, index_history
+    from .flow import get_ticks, get_tick_bars, analyze_tick_flow
+    from .research import (validate_strategy_plan, evaluate_strategy_plan,
+                           list_runs, trace_order, compare_runs)
+    os.environ["RBOT_PUBLIC_ONLY"] = "1"
+    tools = (list_markets, get_data_coverage, get_ticks, get_tick_bars, analyze_tick_flow, get_ohlcv, analyze_market,
+             validate_strategy_plan, list_runs, trace_order, compare_runs)
+    if os.getenv("RBOT_AI_EVALUATE") == "1":
+        tools += (evaluate_strategy_plan,)
+    commands = {fn.__name__: fn for fn in (*tools, sync, index_history)}
+    parser = argparse.ArgumentParser()
+    parser.add_argument("command", choices=[*commands, "serve"])
+    parser.add_argument("arguments", nargs="?", default="{}", help="JSON object")
+    args = parser.parse_args()
+    if args.command == "serve":
+        from mcp.server.fastmcp import FastMCP
+        server = FastMCP("rbot", instructions=(
+            "Use get_data_coverage first for Binance spot, UTC dates [start,end). "
+            "Use its dataset_id for get_ticks, get_tick_bars and analyze_tick_flow. "
+            "Cite actual trade IDs and periods. Never infer trade sequence from candles. "
+            "Distinguish simulated fills from observed trades. Report untested ideas as such."
+        ))
+        for fn in tools:
+            server.tool()(_public_tool(fn))
+        server.run(transport="stdio")
+        return
+    try:
+        result = commands[args.command](**json.loads(args.arguments))
+    except (ValueError, TypeError) as exc:
+        print(json.dumps({"error": str(exc)}), file=sys.stderr)
+        raise SystemExit(2)
+    print(json.dumps(result, allow_nan=False))

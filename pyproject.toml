@@ -37,3 +37,9 @@ python-source = "python"
 
 [tool.setuptools.packages.find]
 exclude = ["build", "tests", "test"]
+
+[project.optional-dependencies]
+ai = ["mcp>=1.10,<2; python_version >= '3.10'"]
+
+[project.scripts]
+rbot-ai = "rbot.ai:main"
