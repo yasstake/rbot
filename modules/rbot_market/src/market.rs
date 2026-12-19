@@ -143,8 +143,6 @@ where
         client_order_id: Option<&str>,
     ) -> anyhow::Result<Vec<Order>> {
         check_if_enable_order!(self);
-        let price = market_config.round_price(price)?;
-        let size = market_config.round_size(size)?;
 
         self.make_order(
             &market_config,
@@ -165,7 +163,6 @@ where
         client_order_id: Option<&str>,
     ) -> anyhow::Result<Vec<Order>> {
         check_if_enable_order!(self);
-        let size = market_config.round_size(size)?;
 
         self.make_order(
             market_config,

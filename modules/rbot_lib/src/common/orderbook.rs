@@ -354,6 +354,8 @@ impl Board {
 pub struct OrderBookRaw {
     #[serde(skip)]
     state: BookState,
+    #[serde(skip)]
+    production: Option<bool>,
     pub last_update_time: MicroSec,
     pub first_update_id: u64,    
     pub last_update_id: u64,
@@ -365,6 +367,7 @@ impl OrderBookRaw {
     pub fn new(max_depth: u32) -> Self {
         OrderBookRaw {
             state: BookState::Standalone,
+            production: None,
             first_update_id: 0,
             last_update_id: 0,
             last_update_time: 0,
@@ -441,12 +444,18 @@ pub struct OrderBook {
 
 impl OrderBook {
     pub fn new(config: &MarketConfig, depth: u32) -> Self {
+        Self::with_environment(config, depth, None)
+    }
+
+    pub fn with_environment(config: &MarketConfig, depth: u32, production: Option<bool>) -> Self {
         let exchange_name = config.exchange_name.clone();
         let category = config.trade_category.clone();
         let symbol = config.trade_symbol.clone();
 
         let path = OrderBookList::make_path(config);
-        let board = Arc::new(Mutex::new(OrderBookRaw::new(depth)));
+        let mut raw = OrderBookRaw::new(depth);
+        raw.production = production;
+        let board = Arc::new(Mutex::new(raw));
 
         ALL_BOARD.lock().unwrap().register(&path, board.clone());
 
@@ -556,6 +565,20 @@ impl OrderBook {
             .lock()
             .unwrap()
             .update(board_transfer);
+    }
+
+    pub fn market_reference_price(&self, side: OrderSide, live_environment: Option<bool>) -> anyhow::Result<Decimal> {
+        let book = self.board.lock().unwrap();
+        book.ensure_readable()?;
+        if let Some(production) = live_environment {
+            anyhow::ensure!(book.state == BookState::Live, "min_cost requires a synchronized order book");
+            anyhow::ensure!(book.production == Some(production), "order book environment mismatch");
+        }
+        match side {
+            OrderSide::Buy => book.asks.board.keys().min(),
+            OrderSide::Sell => book.bids.board.keys().max(),
+            _ => None,
+        }.copied().ok_or_else(|| anyhow::anyhow!("min_cost requires an executable price"))
     }
 
     pub fn dry_market_order(

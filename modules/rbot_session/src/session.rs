@@ -519,31 +519,22 @@ impl Session {
     }
     
     pub fn market_order(&mut self, side: String, size: Decimal) -> Result<Vec<Order>, PyErr> {
-        let new_size = self.market_config.round_size(size);
-        if new_size.is_err() {
-            log::warn!("market order size trunc into zero {:?} -> {:?}", size, new_size);
-
-            return Ok(vec![])
-        }
-
-        let size = new_size.unwrap();
-
-        if OrderSide::from(&side) == OrderSide::Buy {
-            self.market_buy_count += 1;
-        }
-        else {
-            self.market_sell_count += 1;
-        }
-
-        match self.execute_mode {
+        let buy = OrderSide::from(&side) == OrderSide::Buy;
+        let orders = match self.execute_mode {
             ExecuteMode::Real => self.real_market_order(side, size),
             ExecuteMode::BackTest => self.dummy_market_order(side, size),
             ExecuteMode::Dry => self.dry_market_order(side, size),
+        }?;
+        if buy {
+            self.market_buy_count += 1;
+        } else {
+            self.market_sell_count += 1;
         }
+        Ok(orders)
     }
 
     pub fn real_market_order(&mut self, side: String, size: Decimal) -> Result<Vec<Order>, PyErr> {
-        self.submit_real(side, None, self.market_config.round_size(size)?)
+        self.submit_real(side, None, size)
     }
 
     pub fn calc_dummy_execute_price_by_slip(&mut self, side: OrderSide) -> Decimal {
@@ -567,11 +558,9 @@ impl Session {
 
     pub fn dry_market_order(&mut self, side: String, size: Decimal) -> Result<Vec<Order>, PyErr> {
 
-        let local_id = self.new_order_id();
         let order_side = OrderSide::from(&side);
-
-        let transaction_id = self.dummy_transaction_id();
-
+        self.market_config.check_size(order_side, size)
+            .map_err(|e| rbot_lib::common::OrderValidationError::new_err(e.to_string()))?;
         let mut orderbook = if self.client_mode {
             get_rest_orderbook(&&self.market_config)?
         } else {
@@ -579,6 +568,13 @@ impl Session {
             get_orderbook(&path)?
         };
 
+        if self.market_config.min_cost.unwrap_or_default() != Decimal::ZERO {
+            let price = orderbook.market_reference_price(order_side, None)?;
+            self.market_config.check_cost(price, size)
+                .map_err(|e| rbot_lib::common::OrderValidationError::new_err(e.to_string()))?;
+        }
+        let local_id = self.new_order_id();
+        let transaction_id = self.dummy_transaction_id();
         let order = orderbook.dry_market_order(
             self.current_timestamp,
             &local_id.clone(),
@@ -596,10 +592,14 @@ impl Session {
 
     pub fn dummy_market_order(&mut self, side: String, size: Decimal) -> Result<Vec<Order>, PyErr> {
 
-        let local_id = self.new_order_id();
         let order_side = OrderSide::from(&side);
-
+        let edge = if order_side == OrderSide::Buy { self.ask_edge } else { self.bid_edge };
+        if edge <= Decimal::ZERO {
+            return Err(rbot_lib::common::OrderValidationError::new_err("no backtest reference price"));
+        }
         let execute_price = self.calc_dummy_execute_price_by_slip(order_side);
+        self.market_config.validate_market_order(&side, size, execute_price)?;
+        let local_id = self.new_order_id();
 
         let mut order = Order::new(
             &self.trade_category,
@@ -635,24 +635,17 @@ impl Session {
         price: Decimal,
         size: Decimal,
     ) -> Result<Vec<Order>, PyErr> {
-        let new_size = self.market_config.round_size(size);
-        if new_size.is_err() {
-            log::warn!("limit order size trunc into zero {:?} -> {:?}", size, new_size);
-            return Ok(vec![])
-        }
-
-        if OrderSide::from(&side) == OrderSide::Buy {
+        let buy = OrderSide::from(&side) == OrderSide::Buy;
+        let orders = match self.execute_mode {
+            ExecuteMode::Real => self.real_limit_order(side, price, size),
+            ExecuteMode::BackTest | ExecuteMode::Dry => self.dummy_limit_order(side, price, size),
+        }?;
+        if buy {
             self.limit_buy_count += 1;
-        }
-        else {
+        } else {
             self.limit_sell_count += 1;
         }
-
-        if self.execute_mode == ExecuteMode::BackTest || self.execute_mode == ExecuteMode::Dry {
-            return self.dummy_limit_order(side, price, size);
-        } else {
-            return self.real_limit_order(side, price, size);
-        }
+        Ok(orders)
     }
 
     pub fn real_limit_order(
@@ -661,10 +654,6 @@ impl Session {
         price: Decimal,
         size: Decimal,
     ) -> Result<Vec<Order>, PyErr> {
-        let price = self.market_config.round_price(price)?;
-        let size = self.market_config.round_size(size)?;
-
-        // first push order to order list
         self.submit_real(side, Some(price), size)
     }
 
@@ -684,10 +673,7 @@ impl Session {
         price: Decimal,
         size: Decimal,
     ) -> Result<Vec<Order>, PyErr> {
-        let price = self.market_config.round_price(price)?;
-        let size = self.market_config.round_size(size)?;
-
-        // first push order to order list
+        self.market_config.validate_limit_order(&side, price, size)?;
         let local_id = self.new_order_id();
 
         let order_side = OrderSide::from(&side);

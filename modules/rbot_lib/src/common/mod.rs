@@ -8,6 +8,8 @@ mod order;
 mod ch;
 mod logger;
 mod config;
+mod order_rules;
+pub use order_rules::*;
 mod env;
 mod orderbook;
 mod util;

@@ -16,6 +16,15 @@ pub fn python_capabilities<'py>(
     Ok(api.capabilities(Some(&config)).to_python(py)?)
 }
 
+#[doc(hidden)]
+pub fn order_error(error: anyhow::Error) -> PyErr {
+    if error.is::<rbot_lib::common::PreflightFailure>() {
+        rbot_lib::common::OrderValidationError::new_err(error.to_string())
+    } else {
+        error.into()
+    }
+}
+
 #[macro_export]
 macro_rules! python_exchange {
     ($name:ident, $($custom:item)*) => {
@@ -44,11 +53,11 @@ macro_rules! python_exchange {
                 price: Decimal,
                 size: Decimal,
                 client_order_id: Option<&str>,
-            ) -> anyhow::Result<Vec<Order>> {
+            ) -> pyo3::PyResult<Vec<Order>> {
                 BLOCK_ON(async {
                     OrderInterfaceImpl::limit_order(self, market_config, side, price, size, client_order_id)
                         .await
-                })
+                }).map_err($crate::order_error)
             }
 
             #[pyo3(signature = (market_config, side, size, client_order_id=None))]
@@ -58,10 +67,10 @@ macro_rules! python_exchange {
                 side: &str,
                 size: Decimal,
                 client_order_id: Option<&str>,
-            ) -> anyhow::Result<Vec<Order>> {
+            ) -> pyo3::PyResult<Vec<Order>> {
                 BLOCK_ON(async {
                     OrderInterfaceImpl::market_order(self, market_config, side, size, client_order_id).await
-                })
+                }).map_err($crate::order_error)
             }
 
             pub fn cancel_order(
@@ -360,7 +369,7 @@ macro_rules! market_adapter {
                     api: $api::new(server_config),
                     config: config.clone(),
                     db,
-                    board: Arc::new(RwLock::new(OrderBook::new(config, $depth))),
+                    board: Arc::new(RwLock::new(OrderBook::with_environment(config, $depth, Some(server_config.is_production())))),
                     public_handler: None,
                 })
             }
