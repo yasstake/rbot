@@ -9,12 +9,14 @@ The feature is;
 
 [銘柄情報の確認と埋め込み JSON の更新手順](doc/market-catalog.md)
 
+[Binance 現物の約定履歴の検査と再ダウンロード](doc/archive-repair.md)
+
 ## For 0.4.0 Beta release (This is beta release)
 
 ### Change:
 	OHLCVのTimestampの型をi64からDateTimeへ変更(->Agentに影響あり）
 	約定ログの保存方式をSQLiteからparquetへ変更（ファイルサイズが５分の１へ縮小）
-	注意：過去にダウンロードした約定ログは使えません。DBディレクトリごと削除し、再度ダウンロードしてください。
+	旧 SQLite 形式の約定ログは日次 Parquet として再取得してください。既存の Parquet の検査手順は上記リンクを参照してください。
 	DownloadとBackテストにProgressBarを導入
 
 

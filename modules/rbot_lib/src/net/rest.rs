@@ -209,7 +209,11 @@ pub trait RestApi {
         if client_order_id.is_some() {
             caps.require(Capability::ClientOrderId)?;
         }
-        anyhow::ensure!(side != OrderSide::Unknown, "unknown order side");
+        config.check_live_order(
+            side, (order_type == OrderType::Limit).then_some(price), size,
+            self.get_exchange().is_production(),
+        )
+            .map_err(|e| crate::common::PreflightFailure(e.to_string()))?;
         let mut orders = self.send_new_order(RestDispatch(()), config, side, price, size, order_type, client_order_id).await?;
         for order in &mut orders {
             config.normalize_order_symbol(order);

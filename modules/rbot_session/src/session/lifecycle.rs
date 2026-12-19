@@ -85,6 +85,9 @@ impl Session {
                 .as_ref()
                 .ok_or_else(|| PyRuntimeError::new_err("missing live market"))?;
             Self::require_streams(self.exchange.bind(py), market.bind(py))?;
+            self.market_config
+                .check_live_order(intent.side, price, size, self.production)
+                .map_err(|e| rbot_lib::common::OrderValidationError::new_err(e.to_string()))?;
             if let Some((id, _)) = self
                 .lifecycle
                 .submissions
@@ -147,6 +150,10 @@ impl Session {
             let mut orders = match result {
                 Ok(orders) => orders,
                 Err(error) => {
+                    if error.is_instance_of::<rbot_lib::common::OrderValidationError>(py) {
+                        self.lifecycle.submissions.remove(&id);
+                        return Err(error);
+                    }
                     // A read is safe after a lost response. Never retry the POST.
                     if client.is_some() {
                         if let Ok(found) = self.reconcile_pending(py, Some((&id, true))) {

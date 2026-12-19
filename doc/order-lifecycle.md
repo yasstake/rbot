@@ -18,7 +18,7 @@ Bybit の[発注](https://bybit-exchange.github.io/docs/v5/order/create-order)�
 ## タイムアウトと照合
 
 送信後に応答を確認できない場合、利用可能な ID で状態を照会します。発注・取消の自動再送はしません。
-照会で見つからない場合も結果不明として保持します。発注の重複判定は同じ Session 内の売買方向、注文種別、丸め後の価格と数量が対象です。
+照会で見つからない場合も結果不明として保持します。発注の重複判定は同じ Session 内の売買方向、注文種別、[事前検査](market-catalog.md#新規注文の事前検査)に通った価格と数量が対象です。
 
 ```python
 print(session.pending_order_ids)   # 発注時のローカル ID

@@ -174,26 +174,12 @@ pub struct MarketConfig {
 }
 
 fn round(unit: Decimal, value: Decimal) -> anyhow::Result<Decimal> {
-    let scale = unit.scale();
-
-    let v = (value / unit).floor() * unit; // price_unitで切り捨て
-    let v = v.round_dp(scale);
-
-    if v == dec![0.0] {
-        log::warn!(
-            "Price or size becomes zero value= {} / unit= {} => {}",
-            value,
-            unit,
-            v
-        );
-        return Err(anyhow!(
-            "Price or size becomes zero value= {} / unit= {} => {}",
-            value,
-            unit,
-            v
-        ));
-    }
-    Ok(v)
+    anyhow::ensure!(unit > Decimal::ZERO && value > Decimal::ZERO,
+        "value and unit must be positive, got value={value}, unit={unit}");
+    let remainder = value.checked_rem(unit).ok_or_else(|| anyhow!("invalid unit={unit}"))?;
+    let rounded = value - remainder;
+    anyhow::ensure!(rounded > Decimal::ZERO, "value={value} below unit={unit}");
+    Ok(rounded)
 }
 
 #[pymethods]
@@ -204,6 +190,16 @@ impl MarketConfig {
 
     pub fn __str__(&self) -> String {
         self.__repr__()
+    }
+
+    pub fn validate_limit_order(&self, side: &str, price: Decimal, size: Decimal) -> PyResult<()> {
+        self.check_limit(side.into(), price, size)
+            .map_err(|e| super::OrderValidationError::new_err(e.to_string()))
+    }
+
+    pub fn validate_market_order(&self, side: &str, size: Decimal, reference_price: Decimal) -> PyResult<()> {
+        self.check_size(side.into(), size).and_then(|_| self.check_cost(reference_price, size))
+            .map_err(|e| super::OrderValidationError::new_err(e.to_string()))
     }
 
     pub fn round_price(&self, price: Decimal) -> anyhow::Result<Decimal> {

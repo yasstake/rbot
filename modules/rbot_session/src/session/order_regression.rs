@@ -615,3 +615,74 @@ fn bitbank_cancel_and_late_trade_fees_are_idempotent() {
         assert!(s.get_buy_orders().is_empty());
     });
 }
+
+#[test]
+fn rejected_real_orders_create_no_pending_intent_or_lookup() {
+    Python::initialize();
+    Python::attach(|py| {
+        let (ex, mut s, _) = real_mock(py, c"preflight");
+        for (price, reason) in [(dec!(4.9), "min_cost"), (dec!(5.01), "price_unit")] {
+            let err = s.limit_order("Buy".into(), price, dec!(1)).unwrap_err();
+            assert!(err.to_string().contains(reason), "{err}");
+        }
+        assert!(s
+            .market_order("Buy".into(), dec!(1))
+            .unwrap_err()
+            .to_string()
+            .contains("min_cost"));
+        assert_eq!(s.order_number, 0);
+        assert_eq!(s.get_limit_buy_count(), 0);
+        assert_eq!(s.get_market_buy_count(), 0);
+        assert!(s.get_pending_order_ids().is_empty());
+        assert_eq!(ex.getattr("sends").unwrap().len().unwrap(), 0);
+        assert_eq!(ex.getattr("reads").unwrap().len().unwrap(), 0);
+        // A second check at dispatch may fail after the session has reserved an ID.
+        ex.add(
+            "Invalid",
+            py.get_type::<rbot_lib::common::OrderValidationError>(),
+        )
+        .unwrap();
+        py.run(
+            c"def limit_order(*args): raise Invalid('preflight')",
+            Some(&ex.dict()),
+            None,
+        )
+        .unwrap();
+        let err = s.limit_order("Buy".into(), dec!(5), dec!(1)).unwrap_err();
+        assert!(err.to_string().contains("preflight"));
+        assert!(s.get_pending_order_ids().is_empty());
+        assert_eq!(ex.getattr("reads").unwrap().len().unwrap(), 0);
+    });
+}
+
+#[test]
+fn simulated_market_cost_uses_dry_book_or_replay_price() {
+    use rbot_lib::common::{BoardTransfer, OrderBook};
+    Python::initialize();
+    Python::attach(|py| {
+        let mock = PyModule::new(py, "cost_check").unwrap();
+        mock.add("production", false).unwrap();
+        let mut config = rbot_lib::common::get_market_config("bybit", "BTC/USDT").unwrap();
+        config.trade_symbol = "DRY_COST".into();
+        config.market_order_price_slip = dec!(0.1);
+        mock.add("config", config.clone()).unwrap();
+        let mut book = OrderBook::new(&config, 10);
+        let mut snapshot = BoardTransfer::new();
+        snapshot.insert_ask(&(dec!(100), dec!(1)));
+        snapshot.insert_bid(&(dec!(99), dec!(1)));
+        book.update(&snapshot);
+        for mode in [ExecuteMode::Dry, ExecuteMode::BackTest] {
+            let mut session = Session::new(&mock, &mock, mode, false, Some("cost"), true).unwrap();
+            session.ask_edge = dec!(99.9);
+            session.bid_edge = dec!(99.1);
+            // Both modes price the buy at 100, the sell at 99. Minimum is 5 USDT.
+            let err = session.market_order("Sell".into(), dec!(0.05)).unwrap_err();
+            assert!(err.to_string().contains("min_cost"), "{err}");
+            assert_eq!(session.order_number, 0);
+            let fills = session.market_order("Buy".into(), dec!(0.05)).unwrap();
+            assert_eq!(fills[0].quote_vol, dec!(5));
+            assert_eq!(session.get_market_buy_count(), 1);
+            assert_eq!(session.get_market_sell_count(), 0);
+        }
+    });
+}

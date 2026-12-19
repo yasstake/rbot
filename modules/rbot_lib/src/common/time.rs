@@ -124,7 +124,7 @@ pub fn parse_date(date: &str) -> anyhow::Result<MicroSec> {
 
     log::debug!{"{} -> {} {} {}", date, yyyy, mm, dd};
 
-    let date = Utc.with_ymd_and_hms(yyyy, mm, dd, 0, 0, 0).unwrap();
+    let date = Utc.with_ymd_and_hms(yyyy, mm, dd, 0, 0, 0).single().ok_or_else(|| anyhow::anyhow!("invalid date"))?;
 
     Ok(date.timestamp_micros() as MicroSec)
 }

@@ -433,3 +433,74 @@ mod depth {
         Ok(())
     }
 }
+
+#[tokio::test]
+async fn invalid_orders_never_reach_transport() -> anyhow::Result<()> {
+    let mut probe = Probe::default();
+    probe.set_enable_order_feature(true);
+    let mut c = read_only::market();
+    c.price_unit = dec!(0.25);
+    c.size_unit = dec!(0.05);
+    c.min_size = dec!(0.1);
+    c.min_cost = Some(dec!(100));
+    for (p, q, reason) in [
+        (dec!(100.1), dec!(1), "price_unit"),
+        (dec!(100), dec!(1.01), "size_unit"),
+        (dec!(100), dec!(0.05), "min_size"),
+        (dec!(99.75), dec!(1), "min_cost"),
+        (dec!(0), dec!(1), "positive"),
+        (dec!(100), dec!(-1), "positive"),
+    ] {
+        let error = probe
+            .new_order(&c, OrderSide::Buy, p, q, OrderType::Limit, None)
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains(reason), "{error}");
+        assert!(probe.limit_order(&c, "Sell", p, q, None).await.is_err());
+    }
+    assert_eq!(probe.sends.get(), 0);
+    probe
+        .limit_order(&c, "Buy", dec!(100), dec!(1), None)
+        .await?;
+    assert_eq!(probe.sends.get(), 1);
+    c.contract_size = Some(dec!(0.1));
+    assert!(c.check_limit(OrderSide::Buy, dec!(100), dec!(1)).is_err());
+    c.check_limit(OrderSide::Buy, dec!(100), dec!(10))?;
+    assert!(c.check_cost(Decimal::MAX, dec!(100)).is_err());
+    c.price_unit = Decimal::ZERO;
+    assert!(c.round_price(dec!(1)).is_err());
+    assert!(c.check_limit(OrderSide::Buy, dec!(100), dec!(10)).is_err());
+    Ok(())
+}
+
+#[test]
+fn market_min_cost_uses_synchronized_executable_side() -> anyhow::Result<()> {
+    use rbot_lib::common::{BoardTransfer, DepthPolicy, OrderBook};
+    let mut c = read_only::market();
+    c.trade_symbol = "market_min_cost".into();
+    c.min_cost = Some(dec!(100));
+    let buy = || c.check_live_order(OrderSide::Buy, None, dec!(1), false);
+    assert!(buy().is_err());
+    let book = OrderBook::with_environment(&c, 10, Some(false));
+    assert!(buy().is_err());
+    let mut snapshot = BoardTransfer::new();
+    snapshot.snapshot = true;
+    snapshot.last_update_id = 1;
+    snapshot.insert_bid(&(dec!(99), dec!(10)));
+    snapshot.insert_ask(&(dec!(100), dec!(10)));
+    book.install_depth(DepthPolicy::StreamSnapshot, &snapshot, &[])?;
+    buy()?;
+    assert!(c
+        .check_live_order(OrderSide::Buy, None, dec!(1), true)
+        .unwrap_err()
+        .to_string()
+        .contains("environment"));
+    assert!(c
+        .check_live_order(OrderSide::Sell, None, dec!(1), false)
+        .unwrap_err()
+        .to_string()
+        .contains("min_cost"));
+    book.invalidate_depth();
+    assert!(buy().is_err());
+    Ok(())
+}
