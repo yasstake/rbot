@@ -2,7 +2,9 @@
 import argparse
 import json
 import os
+import sys
 import tempfile
+from contextlib import redirect_stdout
 from datetime import datetime, timezone
 from decimal import Decimal
 from pathlib import Path
@@ -134,11 +136,67 @@ def merge(entry, rows, as_of):
     entry["catalog"] = {"as_of": as_of, "ccxt": ccxt.__version__}
 
 
-def generate(output, names, loader, as_of, source=CATALOG):
+def due_exchanges(catalog, names, now, hours):
+    captures = {e["exchange"]: e.get("catalog", {}).get("as_of") for e in catalog}
+    due = []
+    for name in names:
+        captured = captures.get(name)
+        if captured:
+            age = now - datetime.fromisoformat(captured)
+            if 0 <= age.total_seconds() < hours * 3600:
+                continue
+        due.append(name)
+    return due
+
+
+def changes(previous, rows):
+    # A CCXT rename keeps the same native product identity.
+    old = {(m["trade_category"], m["trade_symbol"]): m for m in previous}
+    numeric = ("price_unit", "size_unit", "min_size", "min_cost", "contract_size",
+               "maker_fee", "taker_fee")
+    currencies = ("home_currency", "foreign_currency", "quote_currency", "settle_currency")
+    for market in sorted(rows, key=lambda m: (m["trade_category"], m["trade_symbol"])):
+        key = market["trade_category"], market["trade_symbol"]
+        prior = old.pop(key, None)
+        item = {k: market[k] for k in ("trade_category", "trade_symbol", "symbol", "active")}
+        if prior is None:
+            yield dict(item, event="listed" if market["active"] else "new_inactive")
+            continue
+        if prior.get("active") != market["active"]:
+            yield dict(item, event="reactivated" if market["active"] else "inactive")
+        if prior["symbol"] != market["symbol"]:
+            yield dict(item, event="renamed", previous_symbol=prior["symbol"])
+        fields = {}
+        for field in numeric + currencies:
+            before, after = prior.get(field), market.get(field)
+            if before == after:
+                continue
+            if field in numeric and None not in (before, after):
+                if Decimal(str(before)) == Decimal(str(after)):
+                    continue
+            fields[field] = {"before": before, "after": after}
+        if fields:
+            yield dict(item, event="conditions", fields=fields)
+    for (kind, native), prior in sorted(old.items()):
+        if prior.get("active"):
+            yield dict(event="missing", trade_category=kind, trade_symbol=native,
+                       symbol=prior["symbol"], active=False)
+
+
+def generate(output, names, loader, as_of, source=CATALOG, *, preview=False):
     catalog = json.loads(source.read_bytes())
+    report = {}
     for name in names:
         entry = next(item for item in catalog if item["exchange"] == name)
-        merge(entry, loader(name), as_of)
+        previous = entry["markets"]
+        metadata = entry.get("catalog")
+        rows = loader(name)
+        merge(entry, rows, as_of)
+        if preview:
+            report[name] = {"previous": metadata, "candidate": entry["catalog"],
+                            "changes": list(changes(previous, rows))}
+    if preview:
+        return report
     output.parent.mkdir(parents=True, exist_ok=True)
     data = json.dumps(catalog, ensure_ascii=False, allow_nan=False, indent=4) + "\n"
     if output.exists() and data == output.read_text(encoding="utf-8"):
@@ -155,7 +213,9 @@ def generate(output, names, loader, as_of, source=CATALOG):
 
 if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("--output", type=Path, default=CATALOG)
+    dest = p.add_mutually_exclusive_group()
+    dest.add_argument("--output", type=Path, default=CATALOG)
+    dest.add_argument("--preview", action="store_true", help="print JSON changes without writing the catalog")
     p.add_argument("--exchange", choices=PRODUCTS)
     p.add_argument("--if-older-than-hours", type=int, help="skip recently refreshed exchanges in live mode")
     mode = p.add_mutually_exclusive_group(required=True)
@@ -172,14 +232,12 @@ if __name__ == "__main__":
     if args.if_older_than_hours is not None:
         if not args.live or args.if_older_than_hours <= 0 or args.as_of:
             p.error("age check requires --live, positive hours and no --as-of")
-        for entry in json.loads(CATALOG.read_bytes()):
-            captured = entry.get("catalog", {}).get("as_of")
-            if captured and entry["exchange"] in names:
-                age = timestamp - datetime.fromisoformat(captured)
-                if 0 <= age.total_seconds() < args.if_older_than_hours * 3600:
-                    names.remove(entry["exchange"])
+        names = due_exchanges(json.loads(CATALOG.read_bytes()), names, timestamp, args.if_older_than_hours)
         if not names:
-            print("Embedded source is current")
+            print("{}" if args.preview else "Embedded source is current")
             raise SystemExit(0)
-    generate(args.output, names,
-             lambda name: fetch(name, args.responses), timestamp.astimezone(timezone.utc).isoformat())
+    with redirect_stdout(sys.stderr if args.preview else sys.stdout):
+        result = generate(args.output, names, lambda name: fetch(name, args.responses),
+                          timestamp.astimezone(timezone.utc).isoformat(), preview=args.preview)
+    if args.preview:
+        print(json.dumps(result, ensure_ascii=False, allow_nan=False, indent=2))
