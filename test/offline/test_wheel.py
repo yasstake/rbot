@@ -37,6 +37,34 @@ class OfflineSessionTest(unittest.TestCase):
         with self.assertRaisesRegex(Exception, "catalog version mismatch"):
             Runner().back_test(exchange=None, market=None, agent=None, catalog_version="other")
 
+    def test_archive_verification_is_local(self):
+        from pathlib import Path
+        day = 1735689600000000
+        end = day + 86400000000
+        with tempfile.TemporaryDirectory() as root:
+            set_data_root(root)
+            market = Binance().open_market("ETH/USDT")
+            self.assertEqual(market.verify_data(day, end), [
+                {"date": "20250101", "status": "missing", "reason": "no local archive"}
+            ])
+            directory = next(Path(root).rglob("ARCHIVE"))
+            damaged = directory / "ETHUSDT-20250101.parquet"
+            damaged.write_bytes(b"broken")
+            report = market.verify_data(day + 1, end)
+            self.assertEqual(report[0]["status"], "invalid")
+            self.assertEqual(damaged.read_bytes(), b"broken")
+            with self.assertRaisesRegex(RuntimeError, "completed UTC days"):
+                market.repair_data(end, day)
+            with tempfile.TemporaryDirectory() as other_root:
+                set_data_root(other_root)
+                fresh = Binance().open_market("ETH/USDT")
+                self.assertEqual(fresh.verify_data(day, end)[0]["status"], "missing")
+                self.assertEqual(market.verify_data(day, end)[0]["status"], "invalid")
+            set_data_root(root)
+            other = Bitbank().open_market("XRP/JPY")
+            with self.assertRaisesRegex(RuntimeError, "Binance spot only"):
+                other.repair_data(day, end)
+
     def test_order_rules(self):
         from decimal import Decimal as D
         for exchange, symbol in (("bybit", "BTC/USDT"), ("bybit", "BTC/USDT:USDT"),

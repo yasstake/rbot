@@ -57,21 +57,16 @@ pub mod KEY {
 pub fn df_to_parquet(df: &mut DataFrame, target_path: &PathBuf) -> anyhow::Result<i64> {
     let mut target_path = target_path.clone();
     target_path.set_extension("parquet");
-    let tmp = target_path.clone();
-    tmp.with_extension("tmp");
-
-    let mut file = File::create(&tmp).expect("could not create file");
-
-    ParquetWriter::new(&mut file).finish(df)?;
-
-    std::fs::rename(&tmp, &target_path)?;
+    let mut tmp = tempfile::NamedTempFile::new_in(target_path.parent().unwrap_or(std::path::Path::new(".")))?;
+    ParquetWriter::new(tmp.as_file_mut()).finish(df)?;
+    tmp.persist(&target_path)?;
 
     Ok(df.shape().0 as i64)
 }
 
 /// This function reads a Parquet file and converts it into a DataFrame.
 pub fn parquet_to_df(path: &PathBuf) -> anyhow::Result<DataFrame> {
-    let file = File::open(path).expect("file not found");
+    let file = File::open(path)?;
 
     let df = ParquetReader::new(file).finish()?;
 
@@ -104,10 +99,11 @@ fn has_csv_header(source_path: &PathBuf) -> anyhow::Result<bool> {
 
         // Assuming there's only one file in the zip
         let csv_file = archive.by_index(0)?;
-        let reader = BufReader::new(csv_file);
-
-        let csv = ReaderBuilder::new().has_headers(true).from_reader(reader);
-        return Ok(csv.has_headers())
+        let mut csv = ReaderBuilder::new().has_headers(false).from_reader(csv_file);
+        let first = csv.records().next().ok_or_else(|| anyhow!("empty archive"))??;
+        let field = first.get(0).ok_or_else(|| anyhow!("missing first column"))?;
+        // Binance spot ZIP files start directly with a numeric trade ID.
+        return Ok(matches!(field.trim().to_ascii_lowercase().as_str(), "id" | "trade_id" | "tradeid"))
     }
 
     Err(anyhow!("unsupported file type {:?}", source_path))

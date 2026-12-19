@@ -263,6 +263,20 @@ macro_rules! python_market {
                 })
             }
 
+            fn verify_data(&self, start: MicroSec, end: MicroSec) -> anyhow::Result<Vec<rbot_lib::db::DayReport>> {
+                let db = MarketImpl::get_db(self);
+                let lock = db.lock().map_err(|_| anyhow::anyhow!("trade data lock failed"))?;
+                lock.verify_data(start, end)
+            }
+
+            #[pyo3(signature = (start, end, *, include_unverified=false))]
+            fn repair_data(&mut self, start: MicroSec, end: MicroSec, include_unverified: bool)
+                -> anyhow::Result<Vec<rbot_lib::db::DayReport>> {
+                let db = MarketImpl::get_db(self);
+                let mut lock = db.lock().map_err(|_| anyhow::anyhow!("trade data lock failed"))?;
+                BLOCK_ON(lock.repair_data(MarketImpl::get_restapi(self), start, end, include_unverified))
+            }
+
             #[pyo3(signature = (ndays, force=false, verbose=false))]
             fn _download_archive(&mut self, ndays: i64, force: bool, verbose: bool) -> anyhow::Result<i64> {
                 BLOCK_ON(async { MarketImpl::async_download_archive(self, ndays, force, verbose).await })

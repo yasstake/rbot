@@ -1,3 +1,6 @@
+mod repair;
+pub use repair::DayReport;
+
 use crate::{
     common::{
         date_string, parse_date, time_string, MarketConfig, MicroSec, OrderSide, PyFileBar, Trade,
@@ -21,7 +24,6 @@ use polars::series::Series;
 use std::{
     fs::{self, File},
     path::{Path, PathBuf},
-    str::FromStr,
     vec,
 };
 
@@ -47,7 +49,7 @@ const ARCHIVE_CHECK_INTERVAL: MicroSec = 10 * 60 * MICROSECONDS;
 /// chache_df -> df to use TradeTable's cache.
 pub struct TradeArchive {
     config: MarketConfig,
-    production: bool,
+    directory: PathBuf,
     last_archive_check_time: MicroSec,
     latest_archive_date: MicroSec,
     start_time: MicroSec,
@@ -60,7 +62,7 @@ impl Clone for TradeArchive {
     fn clone(&self) -> Self {
         let mut archive = Self {
             config: self.config.clone(),
-            production: self.production.clone(),
+            directory: self.directory.clone(),
             last_archive_check_time: self.last_archive_check_time.clone(),
             latest_archive_date: self.latest_archive_date.clone(),
             start_time: self.start_time.clone(),
@@ -79,9 +81,15 @@ impl Clone for TradeArchive {
 
 impl TradeArchive {
     pub fn new(config: &MarketConfig, production: bool) -> Self {
+        let directory = db_path_root(&config.exchange_name, &config.trade_category,
+            &config.trade_symbol, production).join("ARCHIVE");
+        Self::in_directory(config, directory)
+    }
+
+    fn in_directory(config: &MarketConfig, directory: PathBuf) -> Self {
         let mut my = Self {
             config: config.clone(),
-            production: production,
+            directory,
             last_archive_check_time: 0,
             latest_archive_date: 0,
             start_time: 0,
@@ -148,7 +156,7 @@ impl TradeArchive {
 
         for i in 0..ndays {
             if force
-                || (!self.has_local_archive(date) && date < self.latest_archive_date(api).await?)
+                || (!self.has_local_archive(date) && date <= self.latest_archive_date(api).await?)
             {
                 if total_files == -1 {
                     total_files = ndays - i;
@@ -208,7 +216,6 @@ impl TradeArchive {
         if now - self.last_archive_check_time < MIN(60) {
             return Ok(self.latest_archive_date);
         }
-        self.last_archive_check_time = now;
 
         let mut latest = TODAY();
         let mut i = 0;
@@ -217,6 +224,7 @@ impl TradeArchive {
             log::debug!("check log exist = {}({})", time_string(latest), latest);
 
             if api.has_web_archive(&self.config, latest).await? {
+                self.last_archive_check_time = now;
                 self.latest_archive_date = latest;
                 return Ok(latest);
             }
@@ -413,108 +421,55 @@ impl TradeArchive {
     /// get the date of the file. 0 if the file does not exist
     /// File name
     pub fn file_date(&self, path: &PathBuf) -> anyhow::Result<MicroSec> {
-        let file_stem = path.file_stem().unwrap().to_str().unwrap();
+        let file_stem = path.file_stem().and_then(|v| v.to_str()).context("invalid archive name")?;
 
         let date: Vec<&str> = file_stem.split("-").collect();
 
         let date = date[date.len() - 1];
 
+        anyhow::ensure!(date.is_ascii(), "non-ASCII archive date");
         let timestamp = parse_date(date)?;
 
         Ok(timestamp)
     }
 
     pub fn update_end_time(&mut self) -> anyhow::Result<()> {
-        if self.end_time_update_t < NOW() + ARCHIVE_CHECK_INTERVAL {
-            return Ok(());
+        if NOW() - self.end_time_update_t >= ARCHIVE_CHECK_INTERVAL {
+            self.analyze()?;
         }
-
-        let dates = self.list_dates()?;
-
-        let len = dates.len();
-        if len == 0 {
-            return Err(anyhow!("no data in archive"));
-        }
-
-        self.end_time = dates[len - 1] + DAYS(1);
-
-        self.end_time_update_t = NOW();
         Ok(())
     }
 
     /// analyze archive directory, find start_time, end_time
-    /// if there is fragmented date, delete it.
-    /// Note: endday means next day's begining(archive date 24:00 = next day 00:00)
+    /// Only advertise the contiguous suffix. Never remove older fragments.
     pub fn analyze(&mut self) -> anyhow::Result<()> {
-        let mut dates = self.list_dates()?;
-        dates.reverse();
-        log::debug!("analyze dates = {:?}", dates);
-
-        let number_of_entry = dates.len();
-
-        if number_of_entry == 0 {
-            self.start_time = 0;
-            self.end_time = 0;
-
-            return Ok(());
-        }
-
-        let mut detect_gap = false;
-        let mut last_time: MicroSec = 0;
-
-        for i in 0..number_of_entry {
-            let d = dates[i];
-            log::debug!("{:?}({:?})", date_string(d), d);
-
-            if i == 0 {
-                log::debug!("setup first");
+        let dates = self.list_dates()?;
+        self.end_time_update_t = NOW();
+        self.start_time = 0;
+        self.end_time = 0;
+        for d in dates.into_iter().rev() {
+            if self.end_time == 0 {
                 self.end_time = d + DAYS(1);
-                self.start_time = d;
-            } else {
-                if last_time - d == DAYS(1) {
-                    log::debug!("next day OK{:?}", date_string(d));
-                    self.start_time = d;
-                } else {
-                    log::debug!("have gap   {:?}", date_string(d));
-                    detect_gap = true;
-                }
-
-                if detect_gap {
-                    log::warn!("Delete too old log {:?}", date_string(d));
-
-                    // TODO: for some exchange, this must be moved(should be backed up the data)
-                    self.delete(d)?;
-                }
+            } else if d + DAYS(1) != self.start_time {
+                break;
             }
-
-            last_time = d;
+            self.start_time = d;
         }
-
         Ok(())
     }
 
-    /// get list of archive date in order
     pub fn list_dates(&self) -> anyhow::Result<Vec<MicroSec>> {
         let mut dates: Vec<MicroSec> = vec![];
 
         let directory = self.archive_directory();
 
-        if let Ok(entries) = std::fs::read_dir(&directory) {
-            for entry in entries {
-                if let Ok(ent) = entry {
-                    let ent = ent.path();
-                    let path = ent.file_name().unwrap();
-                    let path_str = path.to_str().unwrap();
-                    if path_str.ends_with(EXTENSION) {
-                        log::debug!("entry= {:?}", path_str);
-                        if let Ok(date) = self.file_date(&PathBuf::from_str(&path_str)?) {
-                            dates.push(date);
-                        }
-                    }
-                }
+        for entry in std::fs::read_dir(directory)? {
+            let path = entry?.path();
+            if path.extension().and_then(|s| s.to_str()) != Some(EXTENSION) { continue; }
+            if let Ok(date) = self.file_date(&path) {
+                if path == self.file_path(date) { dates.push(date); }
             }
         }
-
         dates.sort();
 
         Ok(dates)
@@ -522,17 +477,8 @@ impl TradeArchive {
 
     /// get archive directory for each exchagen and trading pair.
     fn archive_directory(&self) -> PathBuf {
-        let db_path_root = db_path_root(
-            &self.config.exchange_name,
-            &self.config.trade_category,
-            &self.config.trade_symbol,
-            self.production,
-        );
-
-        let archive_dir = db_path_root.join("ARCHIVE");
-        let _ = fs::create_dir_all(&archive_dir);
-
-        return archive_dir;
+        let _ = fs::create_dir_all(&self.directory);
+        self.directory.clone()
     }
 
     /// get file path for the date
@@ -547,22 +493,6 @@ impl TradeArchive {
         let archive_path = archive_directory.join(archive_name);
 
         return archive_path;
-    }
-
-    /// delete archive file at date
-    fn delete(&self, date: MicroSec) -> anyhow::Result<()> {
-        let path = self.file_path(date);
-
-        log::warn!(
-            "delete old archive file date{:?}({:?}) = {:?}",
-            date,
-            time_string(date),
-            path
-        );
-
-        std::fs::remove_file(&path).with_context(|| format!("remove file error {:?}", path))?;
-
-        Ok(())
     }
 
     pub async fn web_archive_to_parquet<T, F>(
@@ -598,43 +528,7 @@ impl TradeArchive {
             log::debug!("force download");
         }
 
-        let parquet_file = self.file_path(date);
-
-        api.web_archive_to_parquet::<F>(&self.config, &parquet_file, date, f).await
-
-
-        /*
-
-        let url = api.history_web_url(config, date);
-
-        let tmp_dir = tempdir().with_context(|| "create tmp dir error")?;
-
-        let file_path = log_download_tmp(&url, tmp_dir.path(), f)
-            .await
-            .with_context(|| format!("log_download_tmp error {}->{:?}", url, tmp_dir))?;
-
-        let file_path = PathBuf::from(file_path);
-
-        let suffix = file_path.extension().unwrap_or_default();
-        let suffix = suffix.to_ascii_lowercase();
-
-        if suffix == "gz" || suffix == "csv" || suffix == "zip" {
-            log::debug!("read log csv to df");
-            let df = csv_to_df(&file_path)?;
-
-            let mut archive_df = api.logdf_to_archivedf(&df)?;
-            log::debug!("archive df shape={:?}", archive_df.shape());
-
-            log::debug!("store paquet");
-            let paquet_file = self.file_path(date);
-            let rec = df_to_parquet(&mut archive_df, &paquet_file)?;
-            log::debug!("done {} [rec]", rec);
-
-            return Ok(rec)
-        }
-
-        Err(anyhow!("Unknown file type {:?}", file_path))
-        */
+        self.replace_day(api, date, f).await
     }
 }
 

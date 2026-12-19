@@ -1135,3 +1135,16 @@ mod test_transaction_table {
     }
 }
 */
+
+#[test]
+fn capabilities_archive_expiry_is_half_open() -> anyhow::Result<()> {
+    let mut conn = rusqlite::Connection::open_in_memory()?;
+    let tx = conn.transaction()?;
+    tx.execute("CREATE TABLE trades(timestamp INTEGER)", [])?;
+    tx.execute("INSERT INTO trades VALUES (9),(10),(19),(20)", [])?;
+    assert_eq!(TradeDb::delete_date_force(&tx, 10, 20)?, 2);
+    let values: Vec<i64> = tx.prepare("SELECT timestamp FROM trades ORDER BY timestamp")?
+        .query_map([], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
+    assert_eq!(values, [9,20]);
+    Ok(())
+}

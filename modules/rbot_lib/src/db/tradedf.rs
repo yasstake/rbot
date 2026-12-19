@@ -33,7 +33,7 @@ fn insert_trade_dataframe_cache(
     production: bool,
     trade_dataframe: TradeDataFrame,
 ) -> anyhow::Result<Arc<Mutex<TradeDataFrame>>> {
-    let key = config.key_string(production);
+    let key = format!("{}/{}", super::get_data_root(), config.key_string(production));
 
     let mut lock = TRADE_DATAFRAME_CACHE.lock().unwrap();
     let dataframe = Arc::new(Mutex::new(trade_dataframe));
@@ -46,7 +46,7 @@ fn get_trade_dataframe_cache(
     config: &MarketConfig,
     production: bool,
 ) -> anyhow::Result<Arc<Mutex<TradeDataFrame>>> {
-    let key = config.key_string(production);
+    let key = format!("{}/{}", super::get_data_root(), config.key_string(production));
 
     let lock = TRADE_DATAFRAME_CACHE.lock().unwrap();
     let trade_dataframe = lock.get(&key);
@@ -175,6 +175,17 @@ impl TradeDataFrame {
 
     pub fn open_channel(&mut self) -> anyhow::Result<Sender<Vec<Trade>>> {
         self.db.open_channel()
+    }
+
+    pub fn verify_data(&self, start: i64, end: i64) -> anyhow::Result<Vec<super::DayReport>> {
+        self.archive.verify_data(start, end)
+    }
+
+    pub async fn repair_data<T: RestApi>(&mut self, api: &T, start: i64, end: i64, include_unverified: bool) -> anyhow::Result<Vec<super::DayReport>> {
+        let result = self.archive.repair_data(api, start, end, include_unverified).await;
+        self.cache_df = TradeBuffer::new().to_dataframe();
+        self.cache_ohlcvv = make_empty_ohlcvv();
+        result
     }
 
     pub async fn download_archive<T>(

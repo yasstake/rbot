@@ -93,85 +93,28 @@ impl RestApi for BinanceRestApi {
         Ok(result)
     }
 
-    // 25 widghts => 6000 weights/min = 240 req per sec => 120 for safty. 8ms/Reqa
     async fn send_get_trades(
-        &self, _: RestDispatch,
-        config: &MarketConfig,
-        start_time: MicroSec,
-        _end_time: MicroSec,
-        page: &RestPage,
+        &self, _: RestDispatch, config: &MarketConfig, start_time: MicroSec,
+        end_time: MicroSec, page: &RestPage,
     ) -> anyhow::Result<(Vec<Trade>, RestPage)> {
-        log::debug!("get_recent_trades: {:?}", &config.trade_symbol);
-
-        let path = "/api/v3/historicalTrades";
-
-        let mut params = format!("symbol={}&limit=1000", &config.trade_symbol);
-
-        if RestPage::New == *page {
-            let trades = self.get_recent_trades(config).await?;
-
-            let id: i64 = trades[0].id.parse()?;
-
-            return Ok((trades, RestPage::Int(id)));
-        } else if RestPage::Done == *page {
-            return Err(anyhow!("called with RestPage::Done"));
-        }
-
-        let page_id: i64;
-
-        if let RestPage::Int(id) = page {
-            page_id = *id;
-
-            if 1000 < page_id {
-                params += &format!("&fromId={}", page_id - 1000);
-            } else {
-                params += &format!("&fromId={}", 0);
-            }
-        } else {
-            log::error!("unknown page {:?}", page);
-
-            return Err(anyhow!("unknown page{:?}", page));
-        }
-
-        let messasge = self
-            .get(path, &params)
-            .await
-            .with_context(|| format!("get_trades error"))?;
-
-        let trades: Vec<BinanceTradeMessage> = serde_json::from_value(messasge)?;
-
-        let mut result: Vec<Trade> = vec![];
-
-        if trades.len() == 0 {
+        anyhow::ensure!(start_time >= 0 && (end_time == 0 || start_time <= end_time), "invalid trade range");
+        if end_time != 0 && start_time == end_time {
             return Ok((vec![], RestPage::Done));
         }
-
-        for t in trades {
-            let trade: Trade = t.to_trade();
-
-            if trade.time < start_time {
-                log::debug!("trade: [{}]{:?}", start_time, trade);
-
-                continue;
+        let (trades, cursor) = match page {
+            RestPage::New => (self.get_recent_trades(config).await?, None),
+            RestPage::Int(0) => return Ok((vec![], RestPage::Done)),
+            RestPage::Int(id) if *id > 0 => {
+                let from = (*id - 1000).max(0);
+                let params = format!("symbol={}&limit=1000&fromId={from}", config.trade_symbol);
+                let response = self.get("/api/v3/historicalTrades", &params).await?;
+                let rows: Vec<BinanceTradeMessage> = serde_json::from_value(response)?;
+                (rows.iter().map(BinanceTradeMessage::to_trade).collect(), Some(*id))
             }
-
-            let id: i64 = trade.id.parse()?;
-            if page_id <= id {
-                continue;
-            }
-
-            result.push(trade);
-        }
-
-        if result.len() < 1000 {
-            Ok((result, RestPage::Done))
-        } else {
-            let page = RestPage::Int(result[0].id.parse()?);
-            Ok((result, page))
-        }
+            _ => anyhow::bail!("invalid historicalTrades cursor"),
+        };
+        history_page(trades, cursor, start_time, end_time)
     }
-
-
 
     fn klines_width(&self) -> i64 {
         0 // No Kline-based gap filling for Binance.
@@ -322,30 +265,27 @@ impl RestApi for BinanceRestApi {
     /// ╞════════════╪══════════╪══════════╪═════════════╪═══════════════╪══════════╪══════════╡
     /// │ 3730692451 ┆ 56022.0  ┆ 0.005    ┆ 280.11      ┆ 1722988800052 ┆ true     ┆ true     │
     fn logdf_to_archivedf(&self, df: &DataFrame) -> anyhow::Result<DataFrame> {
-        let _ = df;
-        println!("{:?}", df);
-
-        let df = df.clone();
-
+        anyhow::ensure!(df.width() >= 6, "incomplete Binance archive columns");
         let times = df.select_at_idx(4).context("missing trade timestamp")?.i64()?;
         let timestamp = Series::new(KEY::timestamp.into(),
             times.iter().map(|t| t.map(archive_micros)).collect::<Vec<_>>());
 
         let id_org = df.select_at_idx(0).unwrap();
         let id_org = id_org.cast(&DataType::String)?;        
-        let mut id = id_org.as_series().unwrap().clone();
+        let mut id = id_org.as_series().context("missing trade IDs")?.clone();
         id.rename(KEY::id.into());
         
         let side = df.select_at_idx(5).unwrap().clone();
 
+        anyhow::ensure!(side.null_count() == 0, "missing Binance maker flag");
         let side_vec: Vec<String> = side.bool()?.iter()
             .map(|maker| crate::message::taker_side(maker).to_string()).collect();
         let side = Series::new(KEY::order_side.into(), side_vec);
 
-        let mut price = df.select_at_idx(1).unwrap().clone();
+        let mut price = df.select_at_idx(1).unwrap().cast(&DataType::Float64)?;
         price.rename(KEY::price.into());
 
-        let mut size = df.select_at_idx(2).unwrap().clone();
+        let mut size = df.select_at_idx(2).unwrap().cast(&DataType::Float64)?;
         size.rename(KEY::size.into());
 
         let df = DataFrame::new_infer_height(vec![timestamp.into(), side.into(), price.into(), size.into(), id.into()])?;
@@ -675,6 +615,26 @@ mod binance_api_test {
     }
 }
 
+// The cursor is exclusive. A page newer than the requested range can be
+// empty after filtering, but must still advance to the preceding IDs.
+fn history_page(mut trades: Vec<Trade>, cursor: Option<i64>, start: i64, end: i64)
+    -> anyhow::Result<(Vec<Trade>, RestPage)> {
+    let mut previous = None;
+    for t in &trades {
+        let id = t.id.parse::<i64>()?;
+        anyhow::ensure!(id >= 0 && previous.is_none_or(|(last,time)| id > last && t.time >= time),
+            "non-monotonic Binance trade page");
+        previous = Some((id,t.time));
+    }
+    let Some(first) = trades.first() else { return Ok((vec![], RestPage::Done)) };
+    let oldest = first.id.parse::<i64>()?;
+    anyhow::ensure!(cursor.is_none_or(|id| oldest < id), "historicalTrades cursor did not advance");
+    let next = if oldest == 0 || first.time < start { RestPage::Done } else { RestPage::Int(oldest) };
+    trades.retain(|t| cursor.is_none_or(|id| t.id.parse::<i64>().is_ok_and(|n| n < id))
+        && t.time >= start && (end == 0 || t.time < end));
+    Ok((trades, next))
+}
+
 // Binance spot archives switched from milliseconds to microseconds in 2025.
 fn archive_micros(timestamp: i64) -> i64 {
     if (0..1_000_000_000_000_000).contains(&timestamp) {
@@ -688,4 +648,43 @@ fn archive_micros(timestamp: i64) -> i64 {
 fn capabilities_binance_archive_time() {
     assert_eq!(archive_micros(1_735_689_599_999), 1_735_689_599_999_000);
     assert_eq!(archive_micros(1_735_689_600_000_123), 1_735_689_600_000_123);
+}
+
+#[test]
+fn capabilities_history_page_boundaries() -> anyhow::Result<()> {
+    let trade = |id: i64, time| Trade::new(time, OrderSide::Buy, Decimal::ONE,
+        Decimal::ONE, LogStatus::UnFix, &id.to_string());
+    let (rows, page) = history_page(vec![trade(7, 30), trade(8, 31)], None, 20, 30)?;
+    assert!(rows.is_empty());
+    assert_eq!(page, RestPage::Int(7));
+    let (rows, page) = history_page(vec![trade(5, 20), trade(6, 29), trade(7, 30)], Some(7), 20, 30)?;
+    assert_eq!(rows.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(), ["5","6"]);
+    assert_eq!(page, RestPage::Int(5));
+    let (rows, page) = history_page(vec![trade(3, 19), trade(4, 20), trade(5, 20)], Some(5), 20, 30)?;
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].id, "4");
+    assert_eq!(page, RestPage::Done);
+    assert!(history_page(vec![trade(7, 20)], Some(7), 20, 30).is_err());
+    assert_eq!(history_page(vec![], None, 0, 0)?.1, RestPage::Done);
+    Ok(())
+}
+
+#[test]
+fn capabilities_archive_rows_keep_ids_and_taker_side() -> anyhow::Result<()> {
+    let api = BinanceRestApi::new(&ExchangeConfig::open("binance",false)?);
+    let raw = polars::df![
+        "id" => [101_i64,102],
+        "price" => [20_i64,21],
+        "qty" => [1_i64,2],
+        "quote" => [20_i64,42],
+        "time" => [1_735_689_600_000_000_i64,1_735_689_600_000_001],
+        "buyer_maker" => [true,false]
+    ]?;
+    let df = api.logdf_to_archivedf(&raw)?;
+    assert_eq!(df.column(KEY::id)?.str()?.get(0),Some("101"));
+    assert_eq!(df.column(KEY::timestamp)?.i64()?.get(1),Some(1_735_689_600_000_001));
+    assert_eq!(df.column(KEY::order_side)?.str()?.get(0),Some("Sell"));
+    assert_eq!(df.column(KEY::order_side)?.str()?.get(1),Some("Buy"));
+    assert_eq!(df.column(KEY::size)?.f64()?.get(1),Some(2.0));
+    Ok(())
 }

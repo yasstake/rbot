@@ -693,10 +693,11 @@ where
         let count = lock.download_archive(api, ndays, force, verbose).await?;
         let archive_end = lock.get_archive_end_time();
 
-        // delete old data from db.
-        if archive_end != 0 {
+        // Only expire the contiguous archive interval. Midnight belongs to the next day.
+        let archive_start = lock.get_archive_start_time();
+        if archive_start > 0 && archive_start < archive_end {
             let expire =
-                TradeDb::expire_control_message(0, archive_end + 1, true, "download archive");
+                TradeDb::expire_control_message(archive_start, archive_end, true, "download archive");
 
             log::debug!("expire: {:?}", expire);
 
@@ -943,6 +944,9 @@ where
             }
         }
 
+        if time_to != 0 && time_from >= time_to {
+            return Ok(0);
+        }
         let tx = self.open_db_channel()?;
 
         let api = self.get_restapi();
@@ -969,28 +973,18 @@ where
 
             let l = trades.len();
 
-            if l == 0 {
-                break;
+            if l > 0 {
+                if verbose {
+                    let first = &trades[0];
+                    let last = &trades[l - 1];
+                    bar.diff_update(last.time - first.time);
+                    bar.set_status(&format!("Downloading {} -> {} [{l} rec]",
+                        time_string(first.time), time_string(last.time)));
+                }
+                rec += l as i64;
+                tx.send(trades)?;
             }
-
-            let start_time = trades[0].time;
-            let end_time = trades[l - 1].time;
-
-            if verbose {
-                bar.diff_update(end_time - start_time);
-                bar.set_status(&format!(
-                    "Downloading... [{}] {} ->  [{}] {} {}[rec]",
-                    trades[0].id,
-                    time_string(start_time),
-                    trades[l - 1].id,
-                    time_string(end_time),
-                    l
-                ));
-            }
-
-            rec += l as i64;
-            tx.send(trades)?;
-
+            anyhow::ensure!(page != trade_page, "trade cursor did not advance");
             if page == RestPage::Done {
                 break;
             }
