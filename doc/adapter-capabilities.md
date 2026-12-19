@@ -42,11 +42,13 @@ RunnerはAgentが明示した要件を全モードで検査する。通常のDry
 
 ## 新しい取引所を登録する
 
+登録前に[オフラインのテンプレートと共通注文テスト](adapter-tests.md)で変換処理を確認できる。
+
 1. [読み取り専用のRustサンプル](../modules/rbot_market/examples/read_only.rs) で板の変換を確認する。サンプルは固定データで動き、注文や口座のダミー実装は不要。
 2. [銘柄一覧](../modules/rbot_lib/src/common/exchange.json) に接続設定とCCXTの銘柄情報を登録する。ネイティブIDの大文字・小文字を維持する。新しいクレートを作る場合はルートの [Cargo.toml](../Cargo.toml) に追加する。
 3. [RestApi](../modules/rbot_lib/src/net/rest.rs) の `capabilities` で確認済みの操作だけを有効にする。市場単位の照会は `Some(config)`、口座全体の照会は `None` を受け取る。読み取り専用なら `Capabilities::new` から始める。`Capabilities::trading` は既存3社の共通発注機能も有効にする。
 4. RESTの実処理は `send_*` に実装する。呼び出し側は `get_board_snapshot` や `new_order` など検査済みの入口を使う。既存の自作Rustアダプターは、旧メソッドを上書きしたままにせず `send_*` に移し、引数に `RestDispatch` を追加する。
-5. 板と約定を配信する場合は [Bitbankの実装](../exchanges/bitbank/src/market.rs) のように `market_adapter!` と `python_market!` を使う。共通のDB、集計、配信とPython引数を再利用できる。注文機能のある取引所には `python_exchange!` が使える。公開クラスは [Pythonモジュール](../src/lib.rs) の登録一覧に追加する。RunnerやSessionに取引所名の分岐は不要。
+5. 板と約定を配信する場合は [Bitbankの実装](../exchanges/bitbank/src/market.rs) のように `market_adapter!` と `python_market!` を使う。共通のDB、集計、配信とPython引数を再利用できる。注文機能のある取引所には `python_exchange!` が使える。公開クラスは [Pythonモジュール](../src/lib.rs) の登録一覧に追加する。約定数量が累計か差分か、手数料がどのイベントで通知されるかを確認し、Sessionの回帰テストに追加する。
 6. [Rustの共通試験](../modules/rbot_market/tests/capabilities.rs) に固定応答を使ったケースを追加する。板だけの接続は `check_snapshot_adapter` を再利用できる。Python向けに公開したら [wheel試験](../test/offline/test_wheel.py) に独立した期待値を加える。実注文を有効にした検査には通信機能のない試験用アダプターを使う。
 
 ```sh

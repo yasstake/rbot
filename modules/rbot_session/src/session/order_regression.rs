@@ -686,3 +686,147 @@ fn simulated_market_cost_uses_dry_book_or_replay_price() {
         }
     });
 }
+
+// Adapter constructors use uppercase venue names. A cumulative stream must
+// produce the same position as a REST reconciliation of the identical data.
+#[test]
+fn adapter_case_cumulative_stream_matches_snapshot() {
+    Python::initialize();
+    Python::attach(|py| {
+        for (name, symbol) in [
+            ("BYBIT", "BTC/USDT"),
+            ("BITBANK", "BTC/JPY"),
+            ("Bybit", "BTC/USDT:USDT"),
+            ("Bitbank", "BTC/JPY"),
+        ] {
+            let (_, mut s, mut o) = real_mock(py, c"adapter_case");
+            let (_, mut rest, _) = real_mock(py, c"case_snapshot");
+            s.market_config = rbot_lib::common::get_market_config(name, symbol).unwrap();
+            rest.market_config = s.market_config.clone();
+            o.category = s.market_config.trade_category.clone();
+            o.symbol = s.market_config.trade_symbol.clone();
+            o.status = OrderStatus::PartiallyFilled;
+            o.execute_size = dec!(0.4);
+            o.remain_size = dec!(0.6);
+            o.execute_price = dec!(100);
+            assert!(rest.apply_order_event(&mut o.clone(), true));
+            assert!(s.on_order_update(&mut o));
+            o.status = OrderStatus::Filled;
+            o.execute_size = dec!(1);
+            o.remain_size = dec!(0);
+            assert!(rest.apply_order_event(&mut o.clone(), true));
+            assert!(s.on_order_update(&mut o));
+            assert_eq!(rest.psudo_position, dec!(1));
+            assert_eq!(s.psudo_position, rest.psudo_position, "{name}");
+            assert_eq!(o.execute_size, dec!(0.6), "{name}");
+        }
+    });
+}
+
+#[test]
+fn uppercase_venue_fees_and_binance_incremental_fills() {
+    use rbot_lib::common::TradeFee;
+    Python::initialize();
+    Python::attach(|py| {
+        for (name, symbol) in [
+            ("BYBIT", "BTC/USDT"),
+            ("BITBANK", "BTC/JPY"),
+            ("BINANCE", "BTC/USDT"),
+        ] {
+            let (_, mut s, mut o) = real_mock(py, c"fee_case");
+            s.market_config = rbot_lib::common::get_market_config(name, symbol).unwrap();
+            o.symbol = s.market_config.trade_symbol.clone();
+            o.status = OrderStatus::PartiallyFilled;
+            o.execute_price = dec!(100);
+            o.execute_size = dec!(0.4);
+            o.remain_size = dec!(0.6);
+            if name == "BYBIT" {
+                o.commission = dec!(0.001);
+            }
+            let mut final_fill = o.clone();
+            assert!(s.on_order_update(&mut o));
+            final_fill.status = OrderStatus::Filled;
+            final_fill.execute_size = if name == "BINANCE" {
+                dec!(0.6)
+            } else {
+                dec!(1)
+            };
+            final_fill.remain_size = dec!(0);
+            if name == "BYBIT" {
+                final_fill.commission = dec!(0.003);
+            }
+            assert!(s.on_order_update(&mut final_fill));
+            assert_eq!(s.psudo_position, dec!(1), "{name}");
+            if name == "BYBIT" {
+                assert_eq!(s.fees_by_currency["BTC"], dec!(0.003));
+                assert_eq!(final_fill.commission, dec!(0.002));
+            }
+            if name == "BITBANK" {
+                let fee = TradeFee {
+                    symbol: "btc_jpy".into(),
+                    order_id: "42".into(),
+                    trade_id: "89".into(),
+                    price: dec!(100),
+                    base: dec!(0),
+                    quote: dec!(-0.1),
+                };
+                s.apply_trade_fee(&fee);
+                s.apply_trade_fee(&fee);
+                assert_eq!(s.fees_by_currency["JPY"], dec!(-0.1));
+            }
+        }
+    });
+}
+
+#[test]
+fn shared_snapshot_replay_rejects_stale_duplicate_and_cross_market_orders() {
+    Python::initialize();
+    Python::attach(|py| {
+        for (name, symbol) in [
+            ("BINANCE", "BTC/USDT"),
+            ("BYBIT", "BTC/USDT"),
+            ("BYBIT", "BTC/USDT:USDT"),
+            ("BITBANK", "BTC/JPY"),
+        ] {
+            let (_, mut s, mut order) = real_mock(py, c"snapshot_replay");
+            s.market_config = rbot_lib::common::get_market_config(name, symbol).unwrap();
+            order.symbol = s.market_config.trade_symbol.clone();
+            order.category = s.market_config.trade_category.clone();
+            order.status = OrderStatus::New;
+            if name == "BITBANK" {
+                s.local_order_ids
+                    .insert(order.order_id.clone(), order.client_order_id.clone());
+                order.client_order_id.clear();
+            }
+            let apply = |s: &mut Session, o: &Order| s.apply_order_event(&mut o.clone(), true);
+            let mut wrong = order.clone();
+            wrong.category = if order.category == "spot" {
+                "linear"
+            } else {
+                "spot"
+            }
+            .into();
+            assert!(!apply(&mut s, &wrong));
+            assert!(apply(&mut s, &order));
+            let mut partial = order.clone();
+            partial.status = OrderStatus::PartiallyFilled;
+            partial.execute_size = dec!(0.4);
+            partial.execute_price = dec!(100);
+            partial.remain_size = dec!(0.6);
+            assert!(apply(&mut s, &partial));
+            assert!(!apply(&mut s, &partial));
+            assert!(!apply(&mut s, &order));
+            assert_eq!(s.psudo_position, dec!(0.4));
+            let mut cancel = partial.clone();
+            cancel.status = OrderStatus::Canceled;
+            cancel.execute_size = dec!(0.6);
+            cancel.remain_size = dec!(0.4);
+            assert!(apply(&mut s, &cancel));
+            assert_eq!(s.psudo_position, dec!(0.6));
+            assert!(s.get_buy_orders().is_empty());
+            assert!(!apply(&mut s, &cancel));
+            assert!(!apply(&mut s, &partial));
+            assert_eq!(s.psudo_position, dec!(0.6));
+        }
+    });
+}

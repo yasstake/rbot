@@ -1,0 +1,55 @@
+{
+  "base": {
+    "order_id": 42,
+    "pair": "btc_jpy",
+    "side": "buy",
+    "type": "limit",
+    "start_amount": "1",
+    "remaining_amount": "1",
+    "executed_amount": "0",
+    "price": "100",
+    "post_only": false,
+    "user_cancelable": true,
+    "average_price": "0",
+    "ordered_at": 1735689600000,
+    "status": "UNFILLED"
+  },
+  "new": {},
+  "partial": {
+    "average_price": "99",
+    "executed_amount": "0.4",
+    "remaining_amount": "0.6",
+    "executed_at": 1735689600100,
+    "status": "PARTIALLY_FILLED"
+  },
+  "canceled": {
+    "average_price": "99",
+    "executed_amount": "0.4",
+    "remaining_amount": "0.6",
+    "executed_at": 1735689600100,
+    "status": "CANCELED_PARTIALLY_FILLED",
+    "canceled_at": 1735689600200
+  },
+  "unfilled_cancel": {
+    "status": "CANCELED_UNFILLED"
+  },
+  "filled": {
+    "average_price": "99",
+    "executed_amount": "1",
+    "remaining_amount": "0",
+    "executed_at": 1735689600200,
+    "status": "FULLY_FILLED"
+  },
+  "rejected": {
+    "status": "REJECTED"
+  },
+  "unknown": {
+    "status": "UNRECOGNIZED"
+  },
+  "bad_qty": {
+    "start_amount": "invalid"
+  },
+  "bad_side": {
+    "side": "invalid"
+  }
+}

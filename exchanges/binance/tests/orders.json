@@ -1,0 +1,58 @@
+{
+  "base": {
+    "symbol": "BTCUSDT",
+    "orderId": 42,
+    "orderListId": -1,
+    "clientOrderId": "agent-42",
+    "price": "100",
+    "origQty": "1",
+    "executedQty": "0",
+    "cummulativeQuoteQty": "0",
+    "status": "NEW",
+    "timeInForce": "GTC",
+    "type": "LIMIT",
+    "side": "BUY",
+    "stopPrice": "0",
+    "icebergQty": "0",
+    "time": 1735689600000,
+    "updateTime": 1735689600000,
+    "isWorking": true,
+    "workingTime": 1735689600000,
+    "origQuoteOrderQty": "0",
+    "selfTradePreventionMode": "NONE"
+  },
+  "new": {},
+  "partial": {
+    "executedQty": "0.4",
+    "cummulativeQuoteQty": "39.6",
+    "updateTime": 1735689600100,
+    "status": "PARTIALLY_FILLED"
+  },
+  "canceled": {
+    "executedQty": "0.4",
+    "cummulativeQuoteQty": "39.6",
+    "updateTime": 1735689600100,
+    "status": "CANCELED"
+  },
+  "unfilled_cancel": {
+    "status": "CANCELED"
+  },
+  "filled": {
+    "executedQty": "1",
+    "cummulativeQuoteQty": "99",
+    "updateTime": 1735689600200,
+    "status": "FILLED"
+  },
+  "rejected": {
+    "status": "REJECTED"
+  },
+  "unknown": {
+    "status": "UNRECOGNIZED"
+  },
+  "bad_qty": {
+    "origQty": "invalid"
+  },
+  "bad_side": {
+    "side": "invalid"
+  }
+}
