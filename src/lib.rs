@@ -21,7 +21,12 @@ fn rbot(m: &Bound<'_, PyModule>) -> PyResult<()> {
     // console_subscriber::init();  // for tokio thread debug
     //tracing_subscriber::fmt::init();
 
-    m.add("__version__", env!("CARGO_PKG_VERSION"))?;
+    // Match maturin's PEP 440 spelling for our Cargo prerelease tags.
+    let version = env!("CARGO_PKG_VERSION")
+        .replace("-alpha.", "a")
+        .replace("-beta.", "b")
+        .replace("-rc.", "rc");
+    m.add("__version__", version)?;
 
     m.add_function(wrap_pyfunction!(get_data_root, m)?)?;
     m.add_function(wrap_pyfunction!(set_data_root, m)?)?;

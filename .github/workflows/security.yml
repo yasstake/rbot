@@ -36,7 +36,7 @@ jobs:
           import tomllib
           with open("pyproject.toml", "rb") as file:
               project = tomllib.load(file)
-          print(*project["build-system"]["requires"], *project["project"]["dependencies"], sep="\n")
+          print(*project["build-system"]["requires"], *project["project"]["dependencies"], *project["project"]["optional-dependencies"]["ai"], sep="\n")
           PY
           pip-audit --progress-spinner off -r "$RUNNER_TEMP/requirements.txt"
 

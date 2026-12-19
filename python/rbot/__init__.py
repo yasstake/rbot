@@ -31,6 +31,6 @@ print("rbot version: ", rbot.__version__, file=sys.stderr)
 print("!!! ABSOLUTELY NO WARRANTY. USE AT YOUR OWN RISK !!!", file=sys.stderr)
 print("For some exchange, an affliate or referer link may be included.", file=sys.stderr)
 print("Distributed under LGPL license. https://www.gnu.org/licenses/lgpl-3.0.txt", file=sys.stderr)
-print("See the document at https://github.com/yasstake/rusty-bot", file=sys.stderr)
+print("See the document at https://github.com/yasstake/rbot", file=sys.stderr)
 print("All rights reserved. (c) 2022-2025 rbot(rusty-bot) developers / yasstake", file=sys.stderr)
 

@@ -92,6 +92,8 @@ def evaluate_strategy_plan(plan: Dict[str, Any]) -> Dict[str, Any]:
             # Only the local server operator can enable longer jobs.
             extended = os.getenv("RBOT_AI_LONG_REPLAY") == "1"
             env = dict(HOME=tmp, RBOT_AI_LONG_REPLAY="1" if extended else "0", POLARS_MAX_THREADS="2", RAYON_NUM_THREADS="2", RBOT_PUBLIC_ONLY="1", RBOT_DB_ROOT=str(database().parent.parent))
+            if os.name == "nt":
+                env.update(SYSTEMROOT=os.environ["SYSTEMROOT"], USERPROFILE=tmp, TEMP=tmp, TMP=tmp)
             try:
                 proc = subprocess.run([sys.executable,"-I","-m","rbot.ai.worker"],input=raw,
                                       cwd=tmp,env=env,capture_output=True,text=True,timeout=720 if extended else 180)

@@ -1,9 +1,8 @@
 [package]
 name = "rbot"
-version = "0.1.8"       # for test pypi
-# version = "0.4.0"     # for main release branch
+version = "0.4.0-alpha.1"
 edition = "2021"
-exclude = ["test/**"]
+include = ["src/**", "Cargo.toml", "Cargo.lock", "LICENSE.txt", "/README.md", "doc/pypi.md", "pyproject.toml", "python/rbot/**/*.py"]
 
 [lib]
 name = "rbot"

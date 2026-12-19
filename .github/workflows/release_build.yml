@@ -1,93 +1,169 @@
-name: Release build (all os and sdists)
+name: Build and publish Python distributions
 
 on:
-  workflow_dispatch:    
-  
-env:
-  PYTHON_VERSION: '3.8'
-  
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: python-release-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
-  linux:
+  preflight:
+    runs-on: ubuntu-latest
+    outputs:
+      channel: ${{ steps.version.outputs.channel }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - run: python -m pip install packaging
+      - name: Validate tag and release branch
+        id: version
+        run: |
+          set -eu
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
+            python scripts/check-release.py
+            echo 'channel=build' >> "$GITHUB_OUTPUT"
+          else
+            git merge-base --is-ancestor HEAD origin/main
+            version=$(python scripts/check-release.py --tag "$GITHUB_REF_NAME")
+            case "$version" in
+              *a*) echo 'channel=test' >> "$GITHUB_OUTPUT" ;;
+              *) echo 'channel=release' >> "$GITHUB_OUTPUT" ;;
+            esac
+          fi
+
+  build:
+    needs: preflight
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-15-intel, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 150
+    env:
+      CARGO_BUILD_JOBS: '2'
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - run: python -m pip install 'maturin==1.16.0' 'wheel>=0.46,<1' packaging
+      - name: Build manylinux wheel from sdist
+        if: runner.os == 'Linux'
+        uses: PyO3/maturin-action@v1
+        with:
+          maturin-version: '1.16.0'
+          manylinux: '2_28'
+          command: build
+          before-script-linux: |
+            yum install -y perl-core openssl-devel pkgconfig libatomic perl-IPC-Cmd
+            export RUSTFLAGS="--remap-path-prefix=$HOME=/build"
+          args: --release --locked --sdist -i python3.12 -o dist
+      - name: Build macOS wheel from sdist
+        if: runner.os == 'macOS'
+        run: |
+          export TMPDIR=/tmp
+          export RUSTFLAGS="--remap-path-prefix=$HOME=/build"
+          maturin build --release --locked --sdist -i python -o dist
+      - name: Build Windows wheel from sdist
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $env:RUSTFLAGS = "--remap-path-prefix=$env:USERPROFILE=C:\build"
+          maturin build --release --locked --sdist -i python -o dist
+      - name: Prepare wheel and test both installations
+        run: |
+          python scripts/prepare-wheel.py dist
+          python scripts/check-release.py --dist dist
+          python scripts/test-release.py dist
+      - uses: actions/upload-artifact@v7
+        with:
+          name: package-${{ matrix.os }}
+          path: dist/*.whl
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v7
+        if: runner.os == 'Linux'
+        with:
+          name: package-source
+          path: dist/*.tar.gz
+          if-no-files-found: error
+
+  verify:
+    needs: build
     runs-on: ubuntu-latest
     steps:
-    - name: apt-get-update
-      run: sudo apt-get update
-    - uses: actions/setup-python@v5
-      with:
-        python-version: ${{ env.PYTHON_VERSION }}
-    - uses: actions/checkout@v4
-    - uses: PyO3/maturin-action@v1
-      with:
-        manylinux: auto
-        command: build
-        args: -m ./Cargo.toml --release -o linux_dist --find-interpreter 
-        before-script-linux: |
-          # If we're running on rhel centos, install needed packages.
-          if command -v yum &> /dev/null; then
-            yum update -y && yum install -y perl-core openssl openssl-devel pkgconfig libatomic perl-IPC-Cmd
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: package-*
+          merge-multiple: true
+          path: dist
+      - name: Verify distribution contents, platforms and PyPI metadata
+        run: |
+          python -m pip install 'twine>=6,<7' packaging
+          python scripts/check-release.py --dist dist --all-platforms --scan-dir "$RUNNER_TEMP/package-text"
+          python -m twine check --strict dist/*
+      - name: Scan source and unpacked distribution files
+        run: |
+          curl -fsSL --retry 3 https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz -o "$RUNNER_TEMP/gitleaks.tar.gz"
+          echo "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb  $RUNNER_TEMP/gitleaks.tar.gz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/gitleaks.tar.gz" -C "$RUNNER_TEMP" gitleaks
+          export PATH="$RUNNER_TEMP:$PATH"
+          bash scripts/check-sensitive.sh HEAD
+          gitleaks dir "$RUNNER_TEMP/package-text" --config .gitleaks.toml --redact --ignore-gitleaks-allow
+      - uses: actions/upload-artifact@v7
+        with:
+          name: verified-distributions
+          path: dist/*
+          if-no-files-found: error
 
-            # If we're running on i686 we need to symlink libatomic
-            # in order to build openssl with -latomic flag.
-            if [[ ! -d "/usr/lib64" ]]; then
-                ln -s /usr/lib/libatomic.so.1 /usr/lib/libatomic.so
-            fi
-          else
-            # If we're running on debian-based system.
-            apt update -y && apt-get install -y libssl-dev openssl pkg-config perl-IPC-Cmd 
-          fi
-    - name: Upload wheels
-      uses: actions/upload-artifact@v4
-      with:
-        name: linux_wheels
-        path: linux_dist
-
-  windows:
-    runs-on: windows-latest
+  testpypi:
+    needs: [preflight, verify]
+    if: needs.preflight.outputs.channel != 'build' && github.event_name == 'push' && github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    environment:
+      name: testpypi
+      url: https://test.pypi.org/project/rbot/
+    permissions:
+      id-token: write
     steps:
-    - name: SQLITE install
-      run:  choco install sqlite -y
-    - uses: actions/setup-python@v5
-      with:
-        python-version: ${{ env.PYTHON_VERSION }}
-    - uses: actions/checkout@v3
-    - uses: PyO3/maturin-action@v1
-      with:
-        command: build
-        args: -m ./Cargo.toml --release -o windows_dist --find-interpreter 
-    - name: Upload wheels
-      uses: actions/upload-artifact@v4
-      with:
-        name: windows_wheels
-        path: windows_dist
+      - uses: actions/download-artifact@v8
+        with:
+          name: verified-distributions
+          path: dist
+      - uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          repository-url: https://test.pypi.org/legacy/
 
-
-  macos-intel:
-    runs-on: macos-latest
+  pypi:
+    needs: [preflight, testpypi]
+    if: needs.preflight.outputs.channel == 'release' && github.event_name == 'push' && github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi
+      url: https://pypi.org/project/rbot/
+    permissions:
+      id-token: write
     steps:
-    - uses: actions/setup-python@v5
-      with:
-        python-version: ${{ env.PYTHON_VERSION }}
-    - uses: actions/checkout@v3
-    - uses: PyO3/maturin-action@v1
-      with:
-        command: build
-        args: -v -m ./Cargo.toml --universal2 --release -o macos_dist --find-interpreter
-    - name: Upload wheels
-      uses: actions/upload-artifact@v4
-      with:
-        name: macos_wheels
-        path: macos_dist
-
-  windows-sdist:
-    runs-on: windows-latest
-    steps:
-    - uses: actions/checkout@v3
-    - uses: PyO3/maturin-action@v1
-      with:
-        command: build
-        args: -m ./Cargo.toml --sdist -o sdist --find-interpreter 
-    - name: Upload wheels
-      uses: actions/upload-artifact@v4
-      with:
-        name: sdist
-        path: sdist
+      - uses: actions/download-artifact@v8
+        with:
+          name: verified-distributions
+          path: dist
+      - uses: pypa/gh-action-pypi-publish@release/v1

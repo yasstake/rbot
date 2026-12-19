@@ -1,0 +1,75 @@
+# rbot の Python パッケージ公開手順
+
+`rbot` と `rbot[ai]` は同じ wheel を使う。通常版にも CLI は含まれ、Python 3.10 以上で ai を選ぶと MCP SDK が追加される。Python 3.8 と 3.9 では ai を指定しても SDK は入らない。通常版での `rbot-ai serve` はインストール案内を出して終了する。
+
+## まず公開せずに確認する
+
+GitHub Actions の **Build and publish Python distributions** で **Run workflow** を選ぶ。手動実行ではタグを選んでもアップロード先は Actions の成果物だけ。main への通常の push でも PyPI には公開されない。
+
+[release_build.yml](../.github/workflows/release_build.yml) は Linux x86_64、Windows x64、macOS Intel、macOS Apple Silicon の wheel をソース配布物から作る。CPython 3.8 以降の通常の GIL 付き ABI を対象にし、インストール試験は CPython 3.12 で実施する。ソース配布物は Linux ビルド分を使う。
+
+1. 各 OS でビルドし、部品表のローカルパスと連絡先を除去して wheel の RECORD を再作成する。
+2. 作成済み wheel を別々の空の仮想環境に通常版と ai 付きでインストールし、依存関係、バージョン、CLI、オフラインテスト、MCP 接続を確認する。
+3. 4種類の wheel とソース配布物のファイル構成・バージョン・プラットフォームを照合し、Twine と Gitleaks を実行する。検査後の成果物は `verified-distributions`。
+4. タグ push の場合だけ、公開専用ジョブが検査済み成果物を再ビルドせずアップロードする。
+
+## 公開前の一度だけの設定
+
+**本番タグを作る前に GitHub の pypi Environment に Required reviewers を設定する。** YAML の environment 指定だけでは承認待ちにならない。設定できない場合は本番向けタグを作らない。公開対象を制限するため、両 Environment のデプロイ元をリリースタグに限定し、タグ作成権限も制限する。
+
+PyPI と TestPyPI は別々に設定する。各サービスで rbot の所有・管理権限を確認し、プロジェクトの Publishing 画面から GitHub を登録する。プロジェクト未作成の場合はアカウントの Publishing で Pending Publisher を設定する。
+
+| 項目 | TestPyPI | PyPI |
+|---|---|---|
+| GitHub owner | yasstake | yasstake |
+| Repository | rbot | rbot |
+| Workflow filename | release_build.yml | release_build.yml |
+| Environment | testpypi | pypi |
+
+公開ジョブだけが `id-token: write` を持つ。長期 API トークンの登録は不要。[PyPI の登録手順](https://docs.pypi.org/trusted-publishers/adding-a-publisher/) と [GitHub Actions での配布方法](https://packaging.python.org/en/latest/guides/publishing-package-distribution-releases-using-github-actions-ci-cd-workflows/) を参照。
+
+## バージョンと公開先
+
+ルートの Cargo.toml の package.version を変更し、`cargo metadata --format-version 1` で Cargo.lock を更新する。差分を確認し、両方を main に反映する。Python のバージョンは maturin が Cargo から取得する。タグの表記は `python scripts/check-release.py` の出力に v を付けたもの。
+
+| Cargo | Git タグ | タグ push 後の公開先 |
+|---|---|---|
+| 0.4.0-alpha.1 | v0.4.0a1 | TestPyPI のみ |
+| 0.4.0-beta.1 | v0.4.0b1 | TestPyPI 成功後に PyPI |
+| 0.4.0-rc.1 | v0.4.0rc1 | TestPyPI 成功後に PyPI |
+| 0.4.0 | v0.4.0 | TestPyPI 成功後に PyPI |
+
+タグとバージョンの不一致や main に含まれないコミットは公開前に拒否する。通常のリリースは最新の main で手動ビルドとオフライン CI の成功を確認してから実施する。次は **TestPyPI に実際に公開する** 場合の例。
+
+```sh
+git switch main
+git pull --ff-only origin main
+python scripts/check-release.py --tag v0.4.0a1
+git tag -a v0.4.0a1 -m "rbot 0.4.0a1"
+git push origin refs/tags/v0.4.0a1
+```
+
+TestPyPI には依存パッケージを探しに行かない。空の環境で対象 wheel だけを TestPyPI から取得し、通常の PyPI から依存を解決する。
+
+```sh
+python -m pip download --index-url https://test.pypi.org/simple/ --no-deps --only-binary=:all: --dest preview rbot==0.4.0a1
+python scripts/test-release.py preview
+```
+
+ベータ版以降は、対応するバージョンで同様の確認を行い、本番公開の承認を判断する。公開済みのファイルは再利用せず、修正は新しい番号で出す。TestPyPI 成功後に本番ジョブだけが失敗した場合は、同一実行で失敗したジョブのみ再実行する。
+
+## 手元での配布テスト
+
+Python 3.12 と Rust がある macOS / Linux で、空の出力先を使用する例。用意したビルド環境で実行する。
+
+```sh
+python -m pip install 'maturin==1.16.0' 'wheel>=0.46,<1' 'twine>=6,<7' packaging
+export TMPDIR=/tmp
+export RUSTFLAGS="--remap-path-prefix=$HOME=/build"
+maturin build --locked --release --sdist -i python -o dist
+python scripts/prepare-wheel.py dist
+python scripts/check-release.py --dist dist --scan-dir target/release-scan
+python -m twine check --strict dist/*
+gitleaks dir target/release-scan --config .gitleaks.toml --redact --ignore-gitleaks-allow
+python scripts/test-release.py dist
+```

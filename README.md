@@ -1,11 +1,19 @@
-# rbot (Rusty bot framwrok for crypto trading)
+# rbot
 
-`rbot` is a python crypt trading bot framework written in Rust.
+Rust と Python で動作する暗号資産の取引フレームワークです。個々の約定を再生するバックテスト、仮想取引（Dry）、実取引（Real）に対応しています。
 
-The feature is;
-* Your Bot can be executed in three mode `backtest`, `dry_run` and `production` without modification.
-* TICK BASED backtesting.
-* Written in Rust and Provided as Python plugin. So you can write your own bot in Python with super efficent Rust back end.
+## インストール
+
+通常版と MCP 版は同じ配布パッケージです。MCP サーバーには Python 3.10 以上が必要です。開発版を手元で試す場合は Python 3.12 と Rust のビルド環境を用意し、リポジトリのルートで次のどちらかを実行してください。
+
+```sh
+python -m pip install .
+python -m pip install ".[ai]"
+```
+
+PyPI の安定版は `python -m pip install rbot` で導入できます。MCP 対応の 0.4 系が PyPI に公開された後は `python -m pip install --pre "rbot[ai]>=0.4.0a1"` でプレリリースを含めて選べます。MCP サーバーは `rbot-ai serve` で起動します。TestPyPI と本番は別の配布先です。
+
+[開発者向けのビルド・検査・公開手順](doc/release.md)
 
 [全ティックを使うローカル MCP の導入・分析・戦略検証](doc/ai-ticks.md)
 
@@ -13,7 +21,7 @@ The feature is;
 
 [Binance 現物の約定履歴の検査と再ダウンロード](doc/archive-repair.md)
 
-## For 0.4.0 Beta release (This is beta release)
+## 0.4 系の変更点
 
 ### Change:
 	OHLCVのTimestampの型をi64からDateTimeへ変更(->Agentに影響あり）
@@ -88,11 +96,6 @@ The only you have to make is `Agent`. The other class will support you Agent wil
 * `Logger` stores the result of execution. That provide the result in polars `DataFrame`.
 
 ![architecture](https://github.com/yasstake/rbot/blob/87fff10f16b364816f4c6281a07e0bc7d338e486/img/rbot_outline.png?raw=true)
-
-## install
-```shell
-$ pip install rbot
-```
 
 ## download historical data
 

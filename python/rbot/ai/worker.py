@@ -2,7 +2,6 @@
 import hashlib
 import json
 import os
-import resource
 import shutil
 import sys
 import tempfile
@@ -50,7 +49,9 @@ def run(plan):
 
 if __name__ == "__main__":
     seconds = 600 if os.getenv("RBOT_AI_LONG_REPLAY") == "1" else 150
-    resource.setrlimit(resource.RLIMIT_CPU,(seconds,seconds))
+    if sys.platform != "win32":
+        import resource
+        resource.setrlimit(resource.RLIMIT_CPU,(seconds,seconds))
     if sys.platform.startswith("linux"):
         resource.setrlimit(resource.RLIMIT_AS,(4*1024**3,4*1024**3))
     print(json.dumps(run(json.load(sys.stdin))))

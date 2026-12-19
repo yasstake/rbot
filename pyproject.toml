@@ -4,18 +4,18 @@ build-backend = "maturin"
 
 [project]
 name = "rbot"
-version = "0.1.0"
+dynamic = ["version"]
 authors = [{name="@yasstake"}]
-description = "Real TICK BASED crypt trading framework, support back_test, dry_run and real_run"
-readme="README.md"
-license = { file = "LICENSE.txt" }
+description = "Tick-based crypto trading research and backtesting in Rust and Python, with optional MCP tools"
+readme = "doc/pypi.md"
+license = "LGPL-3.0-or-later"
+license-files = ["LICENSE.txt"]
 requires-python = ">=3.8"
 classifiers = [
-    "Intended Audience :: Developers",    
+    "Intended Audience :: Developers",
     "Programming Language :: Rust",
     "Programming Language :: Python :: Implementation :: CPython",
-    "Programming Language :: Python :: Implementation :: PyPy",
-    "License :: OSI Approved :: GNU Lesser General Public License v3 or later (LGPLv3+)",
+    "Programming Language :: Python :: 3 :: Only",
 ]
 dependencies = [
     "pyarrow",
@@ -25,21 +25,23 @@ dependencies = [
     "numpy",
     "pandas",
     "json2html",
-    "tqdm"    
+    "tqdm",
 ]
 
 [project.urls]
-Documentation = "https://github.com/yasstake/rusty-bot"
+Documentation = "https://github.com/yasstake/rbot#readme"
 Repository = "https://github.com/yasstake/rbot"
 
 [tool.maturin]
 python-source = "python"
-
-[tool.setuptools.packages.find]
-exclude = ["build", "tests", "test"]
+strip = true
+locked = true
 
 [project.optional-dependencies]
-ai = ["mcp>=1.10,<2; python_version >= '3.10'"]
+ai = [
+    "mcp>=1.10,<2; python_version >= '3.10'",
+    "tzdata; sys_platform == 'win32' and python_version >= '3.10'",
+]
 
 [project.scripts]
 rbot-ai = "rbot.ai:main"

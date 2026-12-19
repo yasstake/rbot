@@ -73,7 +73,14 @@ def main():
     parser.add_argument("arguments", nargs="?", default="{}", help="JSON object")
     args = parser.parse_args()
     if args.command == "serve":
-        from mcp.server.fastmcp import FastMCP
+        if sys.version_info < (3, 10):
+            parser.error("MCP requires Python 3.10 or later")
+        try:
+            from mcp.server.fastmcp import FastMCP
+        except ModuleNotFoundError as exc:
+            if exc.name != "mcp":
+                raise
+            parser.error('Install MCP support with python -m pip install "rbot[ai]"')
         server = FastMCP("rbot", instructions=(
             "Use get_data_coverage first for binance, bitbank or bybit, UTC dates [start,end). "
             "Pass the same exchange, unified symbol and dataset_id for tick queries, get_trade_context, get_ohlc and get_volume_bars. "
