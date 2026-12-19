@@ -239,6 +239,14 @@ impl RestApi for BinanceRestApi {
     }
 
     /// https://binance-docs.github.io/apidocs/spot/en/#current-open-orders-user_data
+    async fn send_lookup_order(&self, _: RestDispatch, config: &MarketConfig, id: &str, by_client: bool) -> anyhow::Result<Option<Order>> {
+        let key = if by_client { "origClientOrderId" } else { "orderId" };
+        let query = format!("symbol={}&{}={}", config.trade_symbol, key, id);
+        let response = self.get_sign("/api/v3/order", Some(&query)).await?;
+        let order: BinanceOrderStatus = serde_json::from_value(response)?;
+        Ok(Some(order.to_order(config)))
+    }
+
     async fn send_open_orders(&self, _: RestDispatch, config: &MarketConfig) -> anyhow::Result<Vec<Order>> {
         let path = "/api/v3/openOrders";
         let query = format!("symbol={}", config.trade_symbol);

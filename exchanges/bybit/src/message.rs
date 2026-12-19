@@ -34,6 +34,7 @@ pub fn microsec_to_bybit_timestamp(timestamp: MicroSec) -> BybitTimestamp {
 
 pub fn bybit_order_status(status: &str) -> OrderStatus {
     match status {
+        "Rejected" => OrderStatus::Rejected,
         "New" => OrderStatus::New,
         "PartiallyFilled" => OrderStatus::PartiallyFilled,
         "Cancelled" | "PartiallyFilledCanceled" => OrderStatus::Canceled,
@@ -426,6 +427,8 @@ impl Into<Vec<Trade>> for BybitTradeResponse {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[pyclass]
 pub struct BybitOrderStatus {
+    #[serde(default)]
+    pub category: String,
     pub orderId: String,
     pub orderLinkId: String,
     pub blockTradeId: String,
@@ -450,7 +453,7 @@ pub struct BybitOrderStatus {
     pub cumExecQty: Decimal,
     #[serde(deserialize_with = "string_to_decimal")]
     pub cumExecValue: Decimal,
-    #[serde(deserialize_with = "string_to_decimal")]
+    #[serde(default, deserialize_with = "string_to_decimal")]
     pub cumExecFee: Decimal,
     pub timeInForce: String,
     pub orderType: String,
@@ -488,9 +491,9 @@ impl Into<Order> for &BybitOrderStatus {
         let order_type = OrderType::from(&self.orderType);
 
         Order {
-            category: "linear".to_string(),     // for default
+            category: self.category.clone(),
             symbol: self.symbol.clone(),
-            create_time: self.createdTime,
+            create_time: msec_to_microsec(self.createdTime),
             status: bybit_order_status(&self.orderStatus),
             order_id: self.orderId.clone(),
             client_order_id: self.orderLinkId.clone(),
@@ -500,10 +503,10 @@ impl Into<Order> for &BybitOrderStatus {
             order_size: self.qty,
             remain_size: self.leavesQty,
             transaction_id: self.orderId.clone(),
-            update_time: self.updatedTime,
+            update_time: msec_to_microsec(self.updatedTime),
             execute_price: self.avgPrice,
             execute_size: self.cumExecQty,
-            quote_vol: self.price * self.qty,
+            quote_vol: self.cumExecValue,
             commission: self.cumExecFee,
             commission_asset: "".to_string(),
             is_maker: order_type.is_maker(),
@@ -919,12 +922,11 @@ pub fn merge_order_and_execution(
     let mut m: Vec<Order> = vec![];
 
     for o in order.iter() {
-        let exec = execution_map.get(&o.orderId).unwrap();
-
         let mut order: Order = o.into();
-
-        order.category.clone_from(&exec.category);
-        order.is_maker = exec.isMaker;
+        if let Some(exec) = execution_map.get(&o.orderId) {
+            order.category.clone_from(&exec.category);
+            order.is_maker = exec.isMaker;
+        }
         m.push(order);
     }
 
@@ -1341,10 +1343,20 @@ mod bybit_message_test {
     }
 
     #[test]
-    fn test_bybit_order() {
+    fn capabilities_bybit_order_without_execution() {
         let message = r#"{"topic":"order","id":"100467532_BTCUSDT_8883348664","creationTime":1705740966799,"data":[{"category":"linear","symbol":"BTCUSDT","orderId":"6e77763c-5589-41de-b52b-36358a577c6d","orderLinkId":"","blockTradeId":"","side":"Sell","positionIdx":0,"orderStatus":"Filled","cancelType":"UNKNOWN","rejectReason":"EC_NoError","timeInForce":"IOC","isLeverage":"","price":"39484.4","qty":"0.001","avgPrice":"41562","leavesQty":"0","leavesValue":"0","cumExecQty":"0.001","cumExecValue":"41.562","cumExecFee":"0.0228591","orderType":"Market","stopOrderType":"","orderIv":"","triggerPrice":"","takeProfit":"","stopLoss":"","triggerBy":"","tpTriggerBy":"","slTriggerBy":"","triggerDirection":0,"placeType":"","lastPriceOnCreated":"41562.5","closeOnTrigger":true,"reduceOnly":true,"smpGroup":0,"smpType":"None","smpOrderId":"","slLimitPrice":"0","tpLimitPrice":"0","tpslMode":"UNKNOWN","createType":"CreateByClosing","marketUnit":"","createdTime":"1705740966794","updatedTime":"1705740966797","feeCurrency":""}]}"#;
-        let order = serde_json::from_str::<BybitUserMessage>(message);
-        println!("{:?}", order);
+        let mut value: serde_json::Value = serde_json::from_str(message).unwrap();
+        for (raw, expected) in [("New", OrderStatus::New), ("Cancelled", OrderStatus::Canceled),
+            ("Rejected", OrderStatus::Rejected)] {
+            value["data"][0]["orderStatus"] = raw.into();
+            value["data"][0]["category"] = "spot".into();
+            let BybitUserMessage::order { data, .. } =
+                serde_json::from_value(value.clone()).unwrap() else { panic!("expected order") };
+            let order: Order = (&data[0]).into();
+            assert_eq!(order.status, expected);
+            assert_eq!(order.category, "spot");
+            assert_eq!(order.update_time, data[0].updatedTime * 1000);
+        }
 
         let message = r#"{"topic":"execution","id":"100467532_BTCUSDT_8883610598","creationTime":1705761437507,"data":[{"category":"linear","symbol":"BTCUSDT","closedSize":"0","execFee":"0.02285465","execId":"2800474f-1e3d-571e-9cc8-46e3bcb82699","execPrice":"41553.9","execQty":"0.001","execType":"Trade","execValue":"41.5539","feeRate":"0.00055","tradeIv":"","markIv":"","blockTradeId":"","markPrice":"41547.63","indexPrice":"","underlyingPrice":"","leavesQty":"0","orderId":"e4385ca4-59cf-4ef8-aa34-61b7ad99ae84","orderLinkId":"SkeltonAgentlp9qlB-0001","orderPrice":"43607.8","orderQty":"0.001","orderType":"Market","stopOrderType":"UNKNOWN","side":"Buy","execTime":"1705761437503","isLeverage":"0","isMaker":false,"seq":8883610598,"marketUnit":"","createType":"CreateByUser"}]}"#;
         let execution = serde_json::from_str::<BybitUserMessage>(message);

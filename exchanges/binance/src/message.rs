@@ -388,7 +388,7 @@ impl BinanceOrderResponse {
     pub fn to_order_vec(&self, config: &MarketConfig) -> Vec<Order> {
         let order_side: OrderSide = self.side.as_str().into();
         let order_type: OrderType = self.order_type.as_str().into();
-        let order_status = OrderStatus::from_str(&self.status).unwrap();
+        let order_status = rbot_lib::common::string_to_status(&self.status);
 
         let order_head = Order::new(
             &config.trade_category,
@@ -484,14 +484,14 @@ impl BinanceCancelOrderResponse {
     pub fn to_order(&self, config: &MarketConfig) -> Order {
         let order_side: OrderSide = self.side.as_str().into();
         let order_type: OrderType = self.order_type.as_str().into();
-        let order_status = OrderStatus::from_str(&self.status).unwrap();
+        let order_status = rbot_lib::common::string_to_status(&self.status);
 
         Order::new(
             &config.trade_category,
             &self.symbol,
             msec_to_microsec(self.transactTime),
             &self.orderId.to_string(),
-            &self.clientOrderId,
+            &self.origClientOrderId,
             order_side,
             order_type,
             order_status,
@@ -804,7 +804,11 @@ impl BinanceExecutionReport {
             &self.symbol,
             msec_to_microsec(self.time),
             &self.order_id.to_string(),
-            &self.client_order_id,
+            if self.original_client_order_id.is_empty() {
+                &self.client_order_id
+            } else {
+                &self.original_client_order_id
+            },
             self.order_side,
             self.order_type,
             self.current_order_status,
@@ -1075,7 +1079,7 @@ pub fn binance_order_status_vec_to_orders(
 
 #[pymethods]
 impl BinanceOrderStatus {
-    fn to_order(&self, config: &MarketConfig) -> Order {
+    pub(crate) fn to_order(&self, config: &MarketConfig) -> Order {
         let order_side: OrderSide = self.side.as_str().into();
         let order_type: OrderType = self.order_type.as_str().into();
         let order_status = self.status;
@@ -1096,7 +1100,10 @@ impl BinanceOrderStatus {
         order.remain_size = self.origQty - self.executedQty;
         //order.transaction_id: String,
         order.update_time = msec_to_microsec(self.updateTime);
-        //order.execute_price
+        if self.executedQty > Decimal::ZERO {
+            order.execute_price = self.cummulativeQuoteQty / self.executedQty;
+            order.quote_vol = self.cummulativeQuoteQty;
+        }
         order.execute_size = self.executedQty;
         // order.quote_vol: Decimal,
         //order.commission: Decimal,

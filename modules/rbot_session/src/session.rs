@@ -1,5 +1,6 @@
 // Copyright(c) 2022-2025. yasstake. All rights reserved.
 
+mod lifecycle;
 use std::sync::Mutex;
 use std::{collections::VecDeque, sync::Arc};
 
@@ -65,6 +66,7 @@ pub struct Session {
 
     execute_mode: ExecuteMode,
     // Only orders acknowledged in this session can be matched without a client ID.
+    lifecycle: lifecycle::Lifecycle,
     local_order_ids: std::collections::HashMap<String, String>,
     buy_orders: OrderList,
     sell_orders: OrderList,
@@ -152,12 +154,13 @@ impl Session {
         let config = market.getattr("config")?.extract::<MarketConfig>()?;
 
         let category = config.trade_category.clone();
-        let now_time = NOW() / 1_000_000;
+        let now_time = NOW();
 
         let mut session = Self {
             production: production,
             session_id: Self::int_to_base64(now_time),
             execute_mode: execute_mode,
+            lifecycle: Default::default(),
             local_order_ids: Default::default(),
             buy_orders: OrderList::new(OrderSide::Buy),
             sell_orders: OrderList::new(OrderSide::Sell),
@@ -443,6 +446,9 @@ impl Session {
         let mut accepted = false;
         for order in expired {
             let id = &order.order_id;
+            if self.execute_mode == ExecuteMode::Real && self.cancel_in_flight(id) {
+                continue;
+            }
             Python::attach(|py| {
                 let result = if self.execute_mode == ExecuteMode::Real {
                     self.request_real_cancel(py, id)
@@ -530,41 +536,7 @@ impl Session {
     }
 
     pub fn real_market_order(&mut self, side: String, size: Decimal) -> Result<Vec<Order>, PyErr> {
-        log::debug!("market_order: side={:}, size={}", &side, size);
-
-        let local_id = self.new_order_id();
-
-        let r = Python::attach(|py| {
-            self.check_real_order_permission(py)?;
-            let client_id = self.wire_client_id(py, &local_id)?;
-            let result = self.exchange.call_method1(
-                py,
-                "market_order",
-                (self.market_config.clone(), side, size, client_id),
-            );
-
-            match result {
-                // if success update order list
-                Ok(order) => {
-                    let mut orders: Vec<Order> = order.extract(py)?;
-                    if client_id.is_none() {
-                        self.remember_local_ids(&mut orders, &local_id);
-                    }
-
-                    return Ok(orders);
-                }
-                Err(e) => {
-                    log::error!(
-                        "market_order error: {:?}  / sizeorg={:?}",
-                        e,
-                        size
-                    );
-                    return Err(e);
-                }
-            }
-        });
-
-        r
+        self.submit_real(side, None, self.market_config.round_size(size)?)
     }
 
     pub fn calc_dummy_execute_price_by_slip(&mut self, side: OrderSide) -> Decimal {
@@ -686,58 +658,17 @@ impl Session {
         let size = self.market_config.round_size(size)?;
 
         // first push order to order list
-        let local_id = self.new_order_id();
+        self.submit_real(side, Some(price), size)
+    }
 
-        log::debug!(
-            "limit_order: side={:?}, size={}, price={}",
-            side,
-            size,
-            price
-        );
+    #[getter]
+    pub fn get_pending_order_ids(&self) -> Vec<String> { self.pending_ids() }
 
-        // then call market.limit_order
-        let r = Python::attach(|py| {
-            self.check_real_order_permission(py)?;
-            let client_id = self.wire_client_id(py, &local_id)?;
-            let result = self.exchange.call_method1(
-                py,
-                "limit_order",
-                (self.market_config.clone(), side, price, size, client_id),
-            );
+    #[getter]
+    pub fn get_pending_cancel_ids(&self) -> Vec<String> { self.cancel_ids() }
 
-            match result {
-                // if success update order list
-                Ok(order) => {
-                    let mut orders: Vec<Order> = order.extract(py)?;
-                    if client_id.is_none() {
-                        self.remember_local_ids(&mut orders, &local_id);
-                    }
-
-                    for o in &orders {
-                        if o.order_side == OrderSide::Buy {
-                            self.buy_orders.update_or_insert(&o);
-                        } else if o.order_side == OrderSide::Sell {
-                            self.sell_orders.update_or_insert(&o);
-                        } else {
-                            log::error!("Unknown order side: {:?}", o.order_side);
-                        }
-                    }
-
-                    return Ok(orders);
-                }
-                Err(e) => {
-                    log::error!(
-                        "limit_order error: {:?}  / priceorg={:?}/sizeorg={:?}",
-                        e,
-                        price,
-                        size
-                    );
-                    return Err(e);
-                }
-            }
-        });
-
-        return r;
+    pub fn reconcile_orders(&mut self, py: Python<'_>) -> PyResult<Vec<Order>> {
+        self.reconcile_pending(py, None)
     }
 
     pub fn dummy_limit_order(
@@ -906,12 +837,6 @@ impl Session {
         Ok(())
     }
 
-    fn request_real_cancel(&self, py: Python<'_>, order_id: &str) -> PyResult<Py<PyAny>> {
-        self.check_real_order_permission(py)?;
-        self.exchange.call_method1(py, "cancel_order", (self.market_config.clone(), order_id))
-    }
-
-
     pub fn get_db(
         &self,
         market_config: Option<&MarketConfig>,
@@ -963,8 +888,7 @@ impl Session {
             MarketMessage::Order(order) => {
                 let mut order = order.clone();
                 log::debug!("on_message: order={:?}", order);
-                self.on_order_update(&mut order);
-                new_orders.push(order);
+                if self.on_order_update(&mut order) { new_orders.push(order); }
             }
             MarketMessage::Account(coins) => {
                 log::debug!("on_message: account={:?}", coins);
@@ -1047,47 +971,44 @@ impl Session {
         };
     }
 
-    pub fn on_order_update(&mut self, order: &mut Order) {
+    pub fn on_order_update(&mut self, order: &mut Order) -> bool {
+        self.apply_order_event(order, false)
+    }
+
+    fn apply_order_event(&mut self, order: &mut Order, snapshot: bool) -> bool {
         self.market_config.normalize_order_symbol(order);
-        if order.client_order_id.is_empty() && order.symbol == self.market_config.unified_symbol
-            && order.category == self.market_config.trade_category
-        {
-            if let Some(id) = self.local_order_ids.get(&order.order_id) {
-                order.client_order_id = id.clone();
-                if matches!(order.status, OrderStatus::Filled | OrderStatus::Canceled) {
-                    self.local_order_ids.remove(&order.order_id);
+        if self.execute_mode == ExecuteMode::Real {
+            if order.client_order_id.is_empty() {
+                if let Some(id) = self.local_order_ids.get(&order.order_id) {
+                    order.client_order_id = id.clone();
                 }
             }
-        }
-        if !order.is_my_order(&self.session_name) {
-            log::debug!("on_order_update: skip my order: {:?}", order);
-            return;
+            if !order.client_order_id.starts_with(&format!("{}-", self.session_name))
+                || !self.accept_real_event(order, snapshot) {
+                return false;
+            }
+        } else if !order.is_my_order(&self.session_name) {
+            return false;
         }
 
         self.log_id += 1;
         order.log_id = self.log_id;
         order.update_balance(&self.market_config);
-        self.update_psudo_position(order);
-
-        if order.order_side == OrderSide::Buy {
-            if order.status == OrderStatus::Filled || order.status == OrderStatus::Canceled {
-                self.buy_orders.remove(&order.order_id);
-            } else {
-                self.buy_orders.update_or_insert(order);
-            }
-        } else if order.order_side == OrderSide::Sell {
-            if order.status == OrderStatus::Filled || order.status == OrderStatus::Canceled {
-                self.sell_orders.remove(&order.order_id);
-            } else {
-                self.sell_orders.update_or_insert(order);
-            }
+        // A terminal snapshot can contain a last partial fill missed during disconnection.
+        if self.execute_mode == ExecuteMode::Real && order.status == OrderStatus::Canceled
+            && order.execute_size > Decimal::ZERO {
+            order.status = OrderStatus::PartiallyFilled;
+            self.update_psudo_position(order);
+            order.status = OrderStatus::Canceled;
         } else {
-            log::error!("Unknown order side: {:?}", order.order_side)
+            self.update_psudo_position(order);
         }
+        self.sync_open(order);
 
         if self.log(&order).is_err() {
             log::error!("log order error{:?}", order);
         };
+        true
     }
 
     fn new_order_id(&mut self) -> String {
@@ -1120,21 +1041,10 @@ impl Session {
 
                     for mut order in orders {
                         config.normalize_order_symbol(&mut order);
-                        if order.symbol != config.unified_symbol {
-                            continue;
-                        }
-
-                        if !order.is_my_order(&self.session_name) {
-                            continue;
-                        }
-
-                        log::debug!("OpenOrder {:?}", order);
-                        if order.order_side == OrderSide::Buy {
-                            self.buy_orders.update_or_insert(&order);
-                        } else if order.order_side == OrderSide::Sell {
-                            self.sell_orders.update_or_insert(&order);
-                        } else {
-                            log::error!("Unknown order side: {:?}", order.order_side)
+                        // Establish a baseline without replaying pre-session fills.
+                        if order.client_order_id.starts_with(&format!("{}-", self.session_name))
+                            && self.accept_real_event(&mut order, true) {
+                            self.sync_open(&order);
                         }
                     }
 

@@ -317,7 +317,7 @@ impl RestApi for BybitRestApi {
         order.category = category;
         order.symbol = symbol;
         order.create_time = msec_to_microsec(result.time);
-        order.status = OrderStatus::New;
+        order.status = OrderStatus::PendingNew;
         order.order_id = r.order_id;
         order.client_order_id = r.order_link_id;
         order.order_side = side;
@@ -331,8 +331,6 @@ impl RestApi for BybitRestApi {
         order.remain_size = size;
         order.update_time = msec_to_microsec(result.time);
         order.is_maker = is_maker;
-
-        order.update_balance(&config);
 
         return Ok(vec![order]);
     }
@@ -365,7 +363,7 @@ impl RestApi for BybitRestApi {
         order.category = category;
         order.symbol = config.trade_symbol.clone();
         order.create_time = msec_to_microsec(result.time);
-        order.status = OrderStatus::Canceled;
+        order.status = OrderStatus::PendingCancel;
         order.order_id = r.order_id;
         order.client_order_id = r.order_link_id;
         order.order_side = OrderSide::Unknown;
@@ -373,9 +371,17 @@ impl RestApi for BybitRestApi {
         order.update_time = msec_to_microsec(result.time);
         order.is_maker = true;
 
-        order.update_balance(config);
-
         return Ok(order);
+    }
+
+    async fn send_lookup_order(&self, _: RestDispatch, config: &MarketConfig, id: &str, by_client: bool) -> anyhow::Result<Option<Order>> {
+        let key = if by_client { "orderLinkId" } else { "orderId" };
+        let query = format!("category={}&symbol={}&{}={}", config.trade_category, config.trade_symbol, key, id);
+        let response = Self::get_sign(&self.server_config, "/v5/order/realtime", &query).await?;
+        let snapshot: BybitMultiOrderStatus = serde_json::from_value(response.body)?;
+        let orders: Vec<Order> = snapshot.into();
+        anyhow::ensure!(orders.len() <= 1, "ambiguous Bybit order lookup");
+        Ok(orders.into_iter().next())
     }
 
     async fn send_open_orders(&self, _: RestDispatch, config: &MarketConfig) -> anyhow::Result<Vec<Order>> {

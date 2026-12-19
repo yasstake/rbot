@@ -187,6 +187,14 @@ impl RestApi for BitbankRestApi {
         Ok(order.into())
     }
 
+    async fn send_lookup_order(&self, _: RestDispatch, config: &MarketConfig, id: &str, by_client: bool) -> anyhow::Result<Option<Order>> {
+        anyhow::ensure!(!by_client, "bitbank requires an exchange order ID");
+        let query = format!("pair={}&order_id={}", config.trade_symbol, id.parse::<i64>()?);
+        let response = self.get_sign("/v1/user/spot/order", Some(&query)).await?;
+        let order: BitbankOrder = serde_json::from_value(response.data)?;
+        Ok(Some(order.into()))
+    }
+
     async fn send_open_orders(&self, _: RestDispatch, config: &MarketConfig) -> anyhow::Result<Vec<Order>> {
         let server = &self.server_config;
         let path = "/v1/user/spot/active_orders";

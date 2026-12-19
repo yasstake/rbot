@@ -238,6 +238,27 @@ pub trait RestApi {
     async fn send_cancel_order(&self, _: RestDispatch, _config: &MarketConfig, _order_id: &str) -> anyhow::Result<Order> {
         anyhow::bail!("adapter missing cancel_order implementation")
     }
+    /// Read a specific order, including orders that are no longer open.
+    async fn lookup_order(&self, config: &MarketConfig, id: &str, by_client: bool) -> anyhow::Result<Option<Order>> {
+        let caps = self.capabilities(Some(config));
+        caps.require(Capability::OpenOrders)?;
+        if by_client { caps.require(Capability::ClientOrderId)?; }
+        anyhow::ensure!(!id.is_empty(), "empty order identifier");
+        let encoded = url::form_urlencoded::byte_serialize(id.as_bytes()).collect::<String>();
+        let mut result = self.send_lookup_order(RestDispatch(()), config, &encoded, by_client).await?;
+        if let Some(o) = &mut result {
+            config.normalize_order_symbol(o);
+            let actual = if by_client { &o.client_order_id } else { &o.order_id };
+            anyhow::ensure!(actual == id && o.symbol == config.unified_symbol &&
+                o.category == config.trade_category, "mismatched order lookup");
+        }
+        Ok(result)
+    }
+
+    async fn send_lookup_order(&self, _: RestDispatch, _config: &MarketConfig, _id: &str, _by_client: bool) -> anyhow::Result<Option<Order>> {
+        anyhow::bail!("adapter missing order lookup")
+    }
+
     async fn open_orders(&self, config: &MarketConfig) -> anyhow::Result<Vec<Order>> {
         self.capabilities(Some(config)).require(Capability::OpenOrders)?;
         let mut orders = self.send_open_orders(RestDispatch(()), config).await?;
@@ -336,7 +357,8 @@ pub async fn do_rest_request(
 ) -> anyhow::Result<String> {
     let client = reqwest::Client::new();
 
-    let mut request_builder = client.request(method.clone(), url);
+    let mut request_builder = client.request(method.clone(), url)
+        .timeout(std::time::Duration::from_secs(30));
 
     // make request builder as a common function.
     for (key, value) in headers {

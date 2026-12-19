@@ -59,6 +59,8 @@ pub enum OrderStatus {
     Error, // エラー
     #[strum(ascii_case_insensitive)]
     Unknown, // その他未定義状態
+    PendingNew,
+    PendingCancel,
 }
 
 pub fn orderstatus_deserialize<'de, D>(deserializer: D) -> Result<OrderStatus, D::Error>
@@ -70,6 +72,11 @@ where
 }
 
 pub fn string_to_status(s: &str) -> OrderStatus {
+    match s {
+        "PARTIALLY_FILLED" => return OrderStatus::PartiallyFilled,
+        "EXPIRED" | "EXPIRED_IN_MATCH" => return OrderStatus::Canceled,
+        _ => {}
+    }
     let order_status: OrderStatus = s.parse().unwrap_or(OrderStatus::Unknown);
 
     return order_status;

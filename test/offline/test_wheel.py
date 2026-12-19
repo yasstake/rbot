@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from types import SimpleNamespace
 
-from rbot import MarketCatalog, Binance, Bitbank, Bybit, ExecuteMode, ExchangeConfig, FeeType, MarketConfig, Runner, Session, set_data_root
+from rbot import OrderStatus, MarketCatalog, Binance, Bitbank, Bybit, ExecuteMode, ExchangeConfig, FeeType, MarketConfig, Runner, Session, set_data_root
 
 
 class OfflineSessionTest(unittest.TestCase):
@@ -36,6 +36,17 @@ class OfflineSessionTest(unittest.TestCase):
         self.assertTrue(caps["cancel_order"]["supported"])
         with self.assertRaisesRegex(Exception, "catalog version mismatch"):
             Runner().back_test(exchange=None, market=None, agent=None, catalog_version="other")
+
+    def test_order_lifecycle(self):
+        self.assertEqual(str(OrderStatus.PendingNew), "PendingNew")
+        self.assertEqual(str(OrderStatus.PendingCancel), "PendingCancel")
+        for adapter in (Bybit, Binance, Bitbank):
+            self.assertTrue(hasattr(adapter, "get_order_status"))
+        config = MarketCatalog.market("bitbank", "BTC/JPY")
+        with self.assertRaisesRegex(Exception, "client_order_id"):
+            Bitbank().get_order_status(config, "client-id", True)
+        with self.assertRaisesRegex(Exception, "empty order identifier"):
+            Bitbank().get_order_status(config, "", False)
 
     def test_capabilities(self):
         common = {

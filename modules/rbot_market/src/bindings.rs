@@ -72,6 +72,12 @@ macro_rules! python_exchange {
                 BLOCK_ON(async { OrderInterfaceImpl::cancel_order(self, market_config, order_id).await })
             }
 
+            pub fn get_order_status(&self, market_config: &MarketConfig, id: &str, by_client: bool) -> anyhow::Result<Option<Order>> {
+                BLOCK_ON(async {
+                    rbot_lib::net::RestApi::lookup_order(&self.api, market_config, id, by_client).await
+                })
+            }
+
             pub fn get_open_orders(&self, market_config: &MarketConfig) -> anyhow::Result<Vec<Order>> {
                 BLOCK_ON(async { OrderInterfaceImpl::get_open_orders(self, market_config).await })
             }

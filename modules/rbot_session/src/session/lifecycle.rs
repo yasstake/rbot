@@ -1,0 +1,406 @@
+// Real orders only. One tracker per Session (exchange and CCXT market).
+use super::*;
+use pyo3::exceptions::{PyRuntimeError, PyValueError};
+use std::collections::{HashMap, HashSet};
+
+#[derive(Debug, PartialEq)]
+struct Intent {
+    side: OrderSide,
+    price: Option<Decimal>,
+    size: Decimal,
+}
+
+#[derive(Debug)]
+struct Pending {
+    intent: Intent,
+    wire_id: bool,
+    exchange_id: Option<String>,
+}
+
+#[derive(Debug)]
+struct Progress {
+    status: OrderStatus,
+    filled: Decimal,
+    value: Decimal,
+    fee: Decimal,
+    side: OrderSide,
+}
+
+#[derive(Default, Debug)]
+pub(super) struct Lifecycle {
+    submissions: HashMap<String, Pending>,
+    cancellations: HashSet<String>,
+    // Final REST replies bar retries while we wait for accounting via stream.
+    closed: HashSet<String>,
+    events: HashMap<String, Progress>,
+}
+
+fn terminal(status: OrderStatus) -> bool {
+    matches!(
+        status,
+        OrderStatus::Filled | OrderStatus::Canceled | OrderStatus::Rejected
+    )
+}
+
+impl Session {
+    pub(super) fn submit_real(
+        &mut self,
+        side: String,
+        price: Option<Decimal>,
+        size: Decimal,
+    ) -> PyResult<Vec<Order>> {
+        let intent = Intent {
+            side: OrderSide::from(&side),
+            price,
+            size,
+        };
+        if intent.side == OrderSide::Unknown {
+            return Err(PyValueError::new_err("unknown order side"));
+        }
+        Python::attach(|py| {
+            self.check_real_order_permission(py)?;
+            if let Some((id, _)) = self
+                .lifecycle
+                .submissions
+                .iter()
+                .find(|(_, p)| p.intent == intent)
+            {
+                return Err(PyRuntimeError::new_err(format!(
+                    "order outcome pending: {id}; duplicate blocked"
+                )));
+            }
+            let id = self.new_order_id();
+            let client = self.wire_client_id(py, &id)?;
+            let config = self.market_config.clone();
+            self.lifecycle.submissions.insert(
+                id.clone(),
+                Pending {
+                    intent,
+                    wire_id: client.is_some(),
+                    exchange_id: None,
+                },
+            );
+            let result = match price {
+                Some(p) => {
+                    self.exchange
+                        .call_method1(py, "limit_order", (config, side, p, size, client))
+                }
+                None => {
+                    self.exchange
+                        .call_method1(py, "market_order", (config, side, size, client))
+                }
+            }
+            .and_then(|r| r.extract::<Vec<Order>>(py))
+            .and_then(|mut orders| {
+                for o in &mut orders {
+                    self.market_config.normalize_order_symbol(o);
+                }
+                if orders.is_empty()
+                    || orders.iter().any(|o| {
+                        !self.same_market(o)
+                            || o.order_id.is_empty()
+                            || o.order_id != orders[0].order_id
+                            || (client.is_some() && o.client_order_id != id)
+                            || !matches!(
+                                o.status,
+                                OrderStatus::New
+                                    | OrderStatus::PendingNew
+                                    | OrderStatus::PartiallyFilled
+                                    | OrderStatus::Filled
+                                    | OrderStatus::Rejected
+                                    | OrderStatus::Canceled
+                            )
+                    })
+                {
+                    return Err(PyRuntimeError::new_err(
+                        "missing or mismatched order acknowledgement",
+                    ));
+                }
+                Ok(orders)
+            });
+            let mut orders = match result {
+                Ok(orders) => orders,
+                Err(error) => {
+                    // A read is safe after a lost response. Never retry the POST.
+                    if client.is_some() {
+                        if let Ok(found) = self.reconcile_pending(py, Some((&id, true))) {
+                            if !found.is_empty() {
+                                return Ok(found);
+                            }
+                        }
+                    }
+                    return Err(error);
+                }
+            };
+            if client.is_none() {
+                self.remember_local_ids(&mut orders, &id);
+            }
+            let last = orders.last().unwrap();
+            if last.status == OrderStatus::PendingNew {
+                self.lifecycle.submissions.get_mut(&id).unwrap().exchange_id =
+                    Some(last.order_id.clone());
+            } else {
+                self.lifecycle.submissions.remove(&id);
+                if terminal(last.status) {
+                    self.lifecycle.closed.insert(last.order_id.clone());
+                }
+                self.sync_open(last);
+            }
+            Ok(orders)
+        })
+    }
+
+    fn same_market(&self, order: &Order) -> bool {
+        order.symbol == self.market_config.unified_symbol
+            && order.category == self.market_config.trade_category
+    }
+
+    pub(super) fn sync_open(&mut self, order: &Order) {
+        if terminal(order.status) {
+            self.buy_orders.remove(&order.order_id);
+            self.sell_orders.remove(&order.order_id);
+        } else if matches!(
+            order.status,
+            OrderStatus::New | OrderStatus::PartiallyFilled
+        ) {
+            match order.order_side {
+                OrderSide::Buy => self.buy_orders.update_or_insert(order),
+                OrderSide::Sell => self.sell_orders.update_or_insert(order),
+                _ => {}
+            }
+        }
+    }
+
+    pub(super) fn pending_ids(&self) -> Vec<String> {
+        let mut ids: Vec<_> = self.lifecycle.submissions.keys().cloned().collect();
+        ids.sort();
+        ids
+    }
+
+    pub(super) fn cancel_in_flight(&self, id: &str) -> bool {
+        self.lifecycle.cancellations.contains(id)
+    }
+
+    pub(super) fn cancel_ids(&self) -> Vec<String> {
+        let mut ids: Vec<_> = self.lifecycle.cancellations.iter().cloned().collect();
+        ids.sort();
+        ids
+    }
+
+    // An absent order could be filled, canceled, not yet visible, or on a later page.
+    pub(super) fn reconcile_pending(
+        &mut self,
+        py: Python<'_>,
+        only: Option<(&str, bool)>,
+    ) -> PyResult<Vec<Order>> {
+        self.check_real_order_permission(py)?;
+        let mut found = vec![];
+        if self.lifecycle.submissions.is_empty() && self.lifecycle.cancellations.is_empty() {
+            return Ok(found);
+        }
+        let orders = if self.exchange.bind(py).hasattr("get_order_status")? {
+            let mut snapshots = vec![];
+            let mut queries = self
+                .lifecycle
+                .submissions
+                .iter()
+                .filter(|(id, _)| only.is_none_or(|(key, submit)| submit && key == *id))
+                .filter_map(|(id, p)| match &p.exchange_id {
+                    Some(native) => Some((native, false)),
+                    None if p.wire_id => Some((id, true)),
+                    _ => None,
+                })
+                .collect::<Vec<_>>();
+            queries.extend(
+                self.lifecycle
+                    .cancellations
+                    .iter()
+                    .filter(|id| only.is_none_or(|(key, submit)| !submit && key == *id))
+                    .map(|id| (id, false)),
+            );
+            queries.sort_unstable();
+            queries.dedup();
+            for (key, by_client) in queries {
+                let result = self
+                    .exchange
+                    .call_method1(
+                        py,
+                        "get_order_status",
+                        (self.market_config.clone(), key.as_str(), by_client),
+                    )?
+                    .extract::<Option<Order>>(py)?;
+                if let Some(order) = result {
+                    let actual = if by_client {
+                        &order.client_order_id
+                    } else {
+                        &order.order_id
+                    };
+                    if actual == key {
+                        snapshots.push(order);
+                    }
+                }
+            }
+            snapshots
+        } else {
+            self.exchange
+                .call_method1(py, "get_open_orders", (self.market_config.clone(),))?
+                .extract::<Vec<Order>>(py)?
+        };
+        for mut o in orders {
+            self.market_config.normalize_order_symbol(&mut o);
+            if !self.same_market(&o) || o.order_id.is_empty() {
+                continue;
+            }
+            let id = &o.client_order_id;
+            if only.is_some_and(|(key, submit)| if submit { key != id } else { key != o.order_id })
+            {
+                continue;
+            }
+            let submit = self.lifecycle.submissions.get(id).is_some_and(|p| {
+                p.wire_id && p.exchange_id.as_ref().is_none_or(|v| v == &o.order_id)
+            });
+            let cancel = self.lifecycle.cancellations.contains(&o.order_id);
+            if (submit || cancel) && self.apply_order_event(&mut o, true) {
+                found.push(o);
+            }
+        }
+        Ok(found)
+    }
+
+    pub(super) fn request_real_cancel(&mut self, py: Python<'_>, id: &str) -> PyResult<Py<PyAny>> {
+        self.check_real_order_permission(py)?;
+        if self
+            .lifecycle
+            .events
+            .get(id)
+            .is_some_and(|p| terminal(p.status))
+            || self.lifecycle.closed.contains(id)
+            || !self.lifecycle.cancellations.insert(id.to_owned())
+        {
+            return Err(PyRuntimeError::new_err(
+                "cancel pending or order already closed",
+            ));
+        }
+        let reply =
+            match self
+                .exchange
+                .call_method1(py, "cancel_order", (self.market_config.clone(), id))
+            {
+                Ok(reply) => reply,
+                Err(err) => {
+                    if err.is_instance_of::<PyValueError>(py) {
+                        self.lifecycle.cancellations.remove(id);
+                    } else {
+                        if let Ok(orders) = self.reconcile_pending(py, Some((id, false))) {
+                            if let Some(confirmed) = orders.into_iter().find(|o| terminal(o.status))
+                            {
+                                return Ok(Py::new(py, confirmed)?.into_any());
+                            }
+                        }
+                    }
+                    return Err(err);
+                }
+            };
+        let mut order = reply.extract::<Order>(py)?;
+        self.market_config.normalize_order_symbol(&mut order);
+        if order.order_id != id || !self.same_market(&order) {
+            return Err(PyRuntimeError::new_err("mismatched cancel acknowledgement"));
+        }
+        if terminal(order.status) {
+            self.sync_open(&order);
+            self.lifecycle.cancellations.remove(id);
+            self.lifecycle.closed.insert(id.to_owned());
+            self.lifecycle
+                .submissions
+                .retain(|_, p| p.exchange_id.as_deref() != Some(id));
+        }
+        Ok(reply)
+    }
+
+    // Only accepted updates reach position accounting, logging and agent callbacks.
+    pub(super) fn accept_real_event(&mut self, order: &mut Order, snapshot: bool) -> bool {
+        use OrderStatus::*;
+        if !self.same_market(order)
+            || order.order_id.is_empty()
+            || order.order_side == OrderSide::Unknown
+            || !matches!(
+                order.status,
+                New | PartiallyFilled | Filled | Canceled | Rejected
+            )
+        {
+            return false;
+        }
+        let id = &order.order_id;
+        if let Some(p) = self.lifecycle.submissions.get(&order.client_order_id) {
+            if !p.wire_id
+                || p.exchange_id.as_ref().is_some_and(|v| v != id)
+                || p.intent.side != order.order_side
+            {
+                return false;
+            }
+        }
+        if self.lifecycle.closed.contains(id) && !terminal(order.status) {
+            return false;
+        }
+        let prev = self.lifecycle.events.get(id);
+        // REST lookups and Bybit/Bitbank streams carry cumulative quantities.
+        // Binance executionReport carries the last fill plus total remaining.
+        let cumulative = snapshot
+            || matches!(
+                self.market_config.exchange_name.as_str(),
+                "bybit" | "bitbank"
+            );
+        let filled = if cumulative {
+            order.execute_size
+        } else {
+            order.order_size - order.remain_size
+        };
+        let value = if cumulative {
+            filled * order.execute_price
+        } else {
+            prev.map_or(Decimal::ZERO, |p| p.value) + order.execute_size * order.execute_price
+        };
+        let fee = order.commission;
+        if let Some(p) = prev {
+            if terminal(p.status)
+                || p.side != order.order_side
+                || (order.status == New && p.status != New)
+                || (p.status == order.status && filled <= p.filled)
+                || (!terminal(order.status) && filled < p.filled)
+            {
+                return false;
+            }
+            if cumulative && order.status == Canceled && filled <= p.filled {
+                order.execute_size = Decimal::ZERO;
+                order.quote_vol = Decimal::ZERO;
+                order.commission = Decimal::ZERO;
+            } else if cumulative && matches!(order.status, Filled | PartiallyFilled | Canceled) {
+                let delta = filled - p.filled;
+                if delta <= Decimal::ZERO {
+                    return false;
+                }
+                order.execute_size = delta;
+                order.quote_vol = value - p.value;
+                order.execute_price = order.quote_vol / delta;
+                order.commission -= p.fee;
+            }
+        }
+        self.lifecycle.events.insert(
+            id.clone(),
+            Progress {
+                status: order.status,
+                filled,
+                value,
+                fee,
+                side: order.order_side,
+            },
+        );
+        self.lifecycle.submissions.remove(&order.client_order_id);
+        if terminal(order.status) {
+            self.lifecycle.cancellations.remove(id);
+            self.lifecycle.closed.remove(id);
+            self.local_order_ids.remove(id);
+        }
+        true
+    }
+}

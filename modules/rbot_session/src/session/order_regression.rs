@@ -73,7 +73,10 @@ def cancel_order(config, order_id):
             c"mock_exchange",
         )
         .unwrap();
-        exchange.add("config", MarketConfig::default()).unwrap();
+        let mut config = MarketConfig::default();
+        config.trade_category = "spot".into();
+        config.trade_symbol = "BTCJPY".into();
+        exchange.add("config", config).unwrap();
         let replies = pyo3::types::PyDict::new(py);
         exchange.add("replies", &replies).unwrap();
         let mut session = Session::new(
@@ -103,19 +106,31 @@ def cancel_order(config, order_id):
                 .unwrap(),
             ["error", "timeout"]
         );
-        let mut order = limit("ok", OrderSide::Sell, 102);
+        let mut order = limit("wrong", OrderSide::Sell, 102);
         session.sell_orders.update_or_insert(&order);
-        assert!(!session.expire_order(5));
-        replies.set_item("ok", order.clone()).unwrap();
-        assert!(!session.expire_order(5));
         order.status = OrderStatus::Canceled;
         order.order_id = "other".into();
-        replies.set_item("ok", order.clone()).unwrap();
+        replies.set_item("wrong", order.clone()).unwrap();
         assert!(!session.expire_order(5));
+        session
+            .sell_orders
+            .update_or_insert(&limit("ok", OrderSide::Sell, 103));
         order.order_id = "ok".into();
         replies.set_item("ok", order).unwrap();
         assert!(session.expire_order(5));
+        assert!(session.sell_orders.get_item_by_id("ok").is_none());
         assert_eq!(session.buy_orders.len() + session.sell_orders.len(), 3);
+        assert_eq!(
+            exchange
+                .getattr("calls")
+                .unwrap()
+                .extract::<Vec<String>>()
+                .unwrap()
+                .iter()
+                .filter(|id| id.as_str() == "timeout")
+                .count(),
+            1
+        );
         assert!(session.cancel_order("error").unwrap().is_none(py));
 
         for mode in [ExecuteMode::BackTest, ExecuteMode::Dry] {
@@ -299,7 +314,13 @@ def market_order(config, side, size, client_id):
             true,
         )
         .unwrap();
-        session.real_market_order("Buy".into(), dec!(1)).unwrap();
+        assert!(session.real_market_order("Buy".into(), dec!(1)).is_err());
+        assert_eq!(session.get_pending_order_ids().len(), 1);
+        assert!(session
+            .real_market_order("Buy".into(), dec!(1))
+            .unwrap_err()
+            .to_string()
+            .contains("duplicate blocked"));
         let ack = session
             .real_limit_order("Buy".into(), dec!(100), dec!(1))
             .unwrap();
@@ -315,5 +336,180 @@ def market_order(config, side, size, client_id):
         assert_eq!(reply.client_order_id, ack[0].client_order_id);
         assert!(session.get_buy_orders().is_empty());
         assert!(session.local_order_ids.is_empty());
+    });
+}
+
+fn real_mock<'py>(
+    py: Python<'py>,
+    name: &std::ffi::CStr,
+) -> (Bound<'py, PyModule>, Session, Order) {
+    let ex = PyModule::from_code(
+        py,
+        c"
+production = False
+enable_order_with_my_own_risk = True
+sends = []
+cancels = []
+reads = []
+snapshot = None
+def get_open_orders(config): return []
+def get_order_status(config, key, by_client):
+    reads.append((key, by_client))
+    return snapshot
+def limit_order(config, side, price, size, client_id):
+    sends.append(client_id)
+    if reply is None: raise TimeoutError()
+    return [reply]
+def cancel_order(config, key):
+    cancels.append(key)
+    if cancel is None: raise TimeoutError()
+    return cancel
+",
+        c"life.py",
+        name,
+    )
+    .unwrap();
+    let cfg = rbot_lib::common::get_market_config("bybit", "BTC/USDT").unwrap();
+    ex.add("config", cfg).unwrap();
+    let session = Session::new(&ex, &ex, ExecuteMode::Real, false, Some("agent"), true).unwrap();
+    let mut o = limit("42", OrderSide::Buy, 100);
+    o.symbol = "BTCUSDT".into();
+    o.client_order_id = format!("agent-{}0001", session.session_id);
+    o.status = OrderStatus::PendingNew;
+    ex.add("reply", o.clone()).unwrap();
+    ex.add("cancel", py.None()).unwrap();
+    (ex, session, o)
+}
+
+#[test]
+fn pending_ack_partial_cancel_and_fill_race() {
+    Python::initialize();
+    Python::attach(|py| {
+        let (ex, mut s, mut o) = real_mock(py, c"fill_race");
+        s.real_limit_order("Buy".into(), dec!(100), dec!(1))
+            .unwrap();
+        assert!(s.get_buy_orders().is_empty());
+        assert_eq!(s.get_pending_order_ids(), [o.client_order_id.clone()]);
+        assert!(s
+            .real_limit_order("Buy".into(), dec!(100), dec!(1))
+            .is_err());
+        o.status = OrderStatus::New;
+        let mut wrong = o.clone();
+        wrong.order_id = "wrong".into();
+        assert!(!s.on_order_update(&mut wrong));
+        assert!(s.on_order_update(&mut o));
+        assert!(s.get_pending_order_ids().is_empty());
+        o.status = OrderStatus::PendingCancel;
+        ex.setattr("cancel", o.clone()).unwrap();
+        s.current_timestamp = SEC(10);
+        assert!(!s.expire_order(1));
+        assert!(!s.expire_order(1));
+        assert_eq!(ex.getattr("cancels").unwrap().len().unwrap(), 1);
+        assert_eq!(s.get_pending_cancel_ids(), ["42"]);
+        assert_eq!(s.get_buy_orders().len(), 1);
+        o.status = OrderStatus::PartiallyFilled;
+        o.execute_size = dec!(0.4);
+        o.remain_size = dec!(0.6);
+        o.execute_price = dec!(100);
+        assert!(s.on_order_update(&mut o));
+        assert!(!s.on_order_update(&mut o));
+        o.status = OrderStatus::Filled;
+        o.execute_size = dec!(1);
+        o.execute_price = dec!(103);
+        o.remain_size = dec!(0);
+        let mut duplicate = o.clone();
+        assert!(s.on_order_update(&mut o));
+        assert_eq!(o.execute_size, dec!(0.6));
+        assert_eq!(o.execute_price, dec!(105));
+        assert_eq!(s.psudo_position, dec!(1));
+        assert!(!s.on_order_update(&mut duplicate));
+        duplicate.status = OrderStatus::Canceled;
+        assert!(!s.on_order_update(&mut duplicate));
+        assert!(s.get_buy_orders().is_empty());
+        assert!(s.get_pending_cancel_ids().is_empty());
+    });
+}
+
+#[test]
+fn timeout_reconciles_exact_ids_without_resending() {
+    Python::initialize();
+    Python::attach(|py| {
+        let (ex, mut s, mut o) = real_mock(py, c"timeout_lookup");
+        ex.setattr("reply", py.None()).unwrap();
+        let submit = |s: &mut Session| s.real_limit_order("Buy".into(), dec!(100), dec!(1));
+        assert!(submit(&mut s).is_err());
+        assert!(submit(&mut s).is_err());
+        assert_eq!(ex.getattr("sends").unwrap().len().unwrap(), 1);
+        o.status = OrderStatus::New;
+        let mut other = o.clone();
+        other.client_order_id.push('x');
+        ex.setattr("snapshot", other).unwrap();
+        assert!(s.reconcile_orders(py).unwrap().is_empty());
+        assert_eq!(s.get_pending_order_ids().len(), 1);
+        ex.setattr("snapshot", o.clone()).unwrap();
+        assert_eq!(s.reconcile_orders(py).unwrap().len(), 1);
+        assert!(s.get_pending_order_ids().is_empty());
+        o.status = OrderStatus::Canceled;
+        ex.setattr("snapshot", o).unwrap();
+        let resolved = s.cancel_order("42").unwrap().extract::<Order>(py).unwrap();
+        assert_eq!(resolved.status, OrderStatus::Canceled);
+        assert!(s.get_buy_orders().is_empty());
+        assert!(s.get_pending_cancel_ids().is_empty());
+        assert_eq!(ex.getattr("cancels").unwrap().len().unwrap(), 1);
+    });
+}
+
+#[test]
+fn startup_partial_then_cancel_counts_only_new_fills() {
+    Python::initialize();
+    Python::attach(|py| {
+        let (ex, _, mut o) = real_mock(py, c"partial_start");
+        o.status = OrderStatus::PartiallyFilled;
+        o.execute_size = dec!(0.4);
+        o.remain_size = dec!(0.6);
+        o.execute_price = dec!(100);
+        ex.setattr("existing", o.clone()).unwrap();
+        let lookup = py
+            .eval(c"lambda config: [existing]", Some(&ex.dict()), None)
+            .unwrap();
+        ex.setattr("get_open_orders", lookup).unwrap();
+        let mut s = Session::new(&ex, &ex, ExecuteMode::Real, false, Some("agent"), true).unwrap();
+        assert_eq!(s.get_buy_orders().len(), 1);
+        assert!(!s.on_order_update(&mut o));
+        assert_eq!(s.psudo_position, dec!(0));
+        o.status = OrderStatus::Canceled;
+        o.execute_size = dec!(0.5);
+        o.remain_size = dec!(0.5);
+        o.execute_price = dec!(101);
+        assert!(s.on_order_update(&mut o));
+        assert_eq!(o.execute_size, dec!(0.1));
+        assert_eq!(o.execute_price, dec!(105));
+        assert_eq!(s.psudo_position, dec!(0.1));
+        assert!(s.get_buy_orders().is_empty());
+    });
+}
+
+#[test]
+fn timeout_resolved_immediately_and_rejected_order_cannot_reopen() {
+    Python::initialize();
+    Python::attach(|py| {
+        let (ex, mut s, mut o) = real_mock(py, c"rejection");
+        ex.setattr("reply", py.None()).unwrap();
+        o.status = OrderStatus::New;
+        ex.setattr("snapshot", o.clone()).unwrap();
+        let result = s
+            .real_limit_order("Buy".into(), dec!(100), dec!(1))
+            .unwrap();
+        assert_eq!(result[0].order_id, "42");
+        assert!(s.get_pending_order_ids().is_empty());
+        assert_eq!(s.get_buy_orders().len(), 1);
+        let stale = o.clone();
+        o.status = OrderStatus::Rejected;
+        assert!(s.on_order_update(&mut o));
+        assert!(s.get_buy_orders().is_empty());
+        assert!(s
+            .on_message(&rbot_lib::common::MarketMessage::Order(stale))
+            .is_empty());
+        assert_eq!(ex.getattr("sends").unwrap().len().unwrap(), 1);
     });
 }

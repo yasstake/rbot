@@ -200,7 +200,6 @@ impl BybitPrivateWsClient {
 
         private_ws
             .subscribe(&vec![
-                "execution".to_string(),
                 "order".to_string(),
                 "wallet".to_string(),
             ])
@@ -234,8 +233,7 @@ impl BybitPrivateWsClient {
         let mut s = Box::pin(self.ws.open_stream().await);
 
         stream! {
-            let mut last_orders: Vec<BybitOrderStatus> = vec![];
-            let mut last_executions: Vec<BybitExecution> = vec![];
+
 
 
             while let Some(message) = s.next().await {
@@ -261,40 +259,13 @@ impl BybitPrivateWsClient {
                                         }
                                         BybitUserWsMessage::message(m) => {
                                             match m {
-                                                BybitUserMessage::order {
-                                                    id,
-                                                    creationTime,
-                                                    mut data,
-                                                } => {
-                                                    println!("{}", serde_json::to_string(&data).unwrap().to_string());
-                                                    if last_orders.len() == 0 {
-                                                        last_orders.append(&mut data);
-                                                    }
-                                                    if last_executions.len() != 0 {
-                                                        let order = merge_order_and_execution(&last_orders, &last_executions);
-                                                        last_orders.clear();
-                                                        last_executions.clear();
-
-                                                        yield Ok(MultiMarketMessage::Order(order));
-                                                    }
+                                                BybitUserMessage::order { data, .. } => {
+                                                    // New, cancellation and rejection may have no execution.
+                                                    let orders = data.iter().map(|o| o.into()).collect();
+                                                    yield Ok(MultiMarketMessage::Order(orders));
                                                 }
-                                                BybitUserMessage::execution {
-                                                    id,
-                                                    creationTime,
-                                                    mut data,
-                                                } => {
-                                                    println!("{}", serde_json::to_string(&data).unwrap().to_string());
-                                                    if last_executions.len() == 0 {
-                                                        last_executions.append(&mut data);
-                                                    }
-                                                    if last_orders.len() != 0 {
-                                                        let order = merge_order_and_execution(&last_orders, &last_executions);
-                                                        last_orders.clear();
-                                                        last_executions.clear();
-
-                                                        yield Ok(MultiMarketMessage::Order(order));
-                                                    }
-                                                }
+                                                // The order topic includes cumulative executions.
+                                                BybitUserMessage::execution { .. } => {}
                                                 BybitUserMessage::wallet {
                                                     id,
                                                     creationTime,
