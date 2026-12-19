@@ -157,6 +157,11 @@ async fn refusal_precedes_transport_and_retry() -> anyhow::Result<()> {
         .await
         .unwrap_err()
         .is::<UnsupportedOperation>());
+    let err = probe
+        .new_order(&config, OrderSide::Unknown, dec!(100), dec!(1), OrderType::Limit, None)
+        .await
+        .unwrap_err();
+    assert_eq!(err.to_string(), "unknown order side");
     assert_eq!((probe.sends.get(), probe.connections), (0, 0));
     let caps = probe.capabilities(Some(&config));
     assert_eq!(caps.backfill()?, Klines);

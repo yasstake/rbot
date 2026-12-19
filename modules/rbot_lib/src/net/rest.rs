@@ -209,6 +209,7 @@ pub trait RestApi {
         if client_order_id.is_some() {
             caps.require(Capability::ClientOrderId)?;
         }
+        anyhow::ensure!(side != OrderSide::Unknown, "unknown order side");
         let mut orders = self.send_new_order(RestDispatch(()), config, side, price, size, order_type, client_order_id).await?;
         for order in &mut orders {
             config.normalize_order_symbol(order);

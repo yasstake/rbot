@@ -117,7 +117,7 @@ pub struct BitbankOrder {
     pub remaining_amount: Decimal,
     #[serde(deserialize_with = "string_to_decimal")]
     pub executed_amount: Decimal,
-    #[serde(deserialize_with = "string_to_decimal")]
+    #[serde(default, deserialize_with = "string_to_decimal")]
     pub price: Decimal,
     pub post_only: bool,
     pub user_cancelable: bool,
@@ -167,7 +167,7 @@ impl Into<Order> for BitbankOrder {
             update_time: self.ordered_at * 1000,
             execute_price: self.average_price,
             execute_size: self.executed_amount,
-            quote_vol: self.price * self.start_amount,
+            quote_vol: self.average_price * self.executed_amount,
             commission: dec![0.0],
             commission_asset: "".to_string(),
             is_maker: order_type.is_maker(),

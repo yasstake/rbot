@@ -319,12 +319,9 @@ impl RestApi for BinanceRestApi {
 
         let df = df.clone();
 
-        let timestamp = df.select_at_idx(4).unwrap().i64()? * 1_000;
-        let timestamp = timestamp.cast(&DataType::Int64)?;
-
-        let timestamp = timestamp.clone();
-        let mut timestamp = Series::from(timestamp.clone());
-        timestamp.rename(KEY::timestamp.into());
+        let times = df.select_at_idx(4).context("missing trade timestamp")?.i64()?;
+        let timestamp = Series::new(KEY::timestamp.into(),
+            times.iter().map(|t| t.map(archive_micros)).collect::<Vec<_>>());
 
         let id_org = df.select_at_idx(0).unwrap();
         let id_org = id_org.cast(&DataType::String)?;        
@@ -333,20 +330,8 @@ impl RestApi for BinanceRestApi {
         
         let side = df.select_at_idx(5).unwrap().clone();
 
-        let side_vec: Vec<String> = side.bool()?.iter().map(|order_side| {
-            match order_side {
-                Some(true) => {
-                    "Buy".to_string()
-                },
-                Some(false) => {
-                    "Sell".to_string()
-                }
-                _ => {
-                    log::error!("unknown side in log");
-                    "Unknown".to_string()
-                }
-            } 
-        }).collect();
+        let side_vec: Vec<String> = side.bool()?.iter()
+            .map(|maker| crate::message::taker_side(maker).to_string()).collect();
         let side = Series::new(KEY::order_side.into(), side_vec);
 
         let mut price = df.select_at_idx(1).unwrap().clone();
@@ -421,6 +406,7 @@ impl BinanceRestApi {
         let body = Self::sign_with_timestamp(&api_secret, body);
 
         log::debug!("path{} / body: {}", path, body);
+        headers.push(("Content-Type", "application/x-www-form-urlencoded"));
         let message = rest_post(&server.get_public_api(), path, headers, &body)
             .await
             .with_context(|| format!("post_sign error {}/{}", server.get_public_api(), path))?;
@@ -753,4 +739,19 @@ mod binance_api_test {
 
         assert!(url != "");
     }
+}
+
+// Binance spot archives switched from milliseconds to microseconds in 2025.
+fn archive_micros(timestamp: i64) -> i64 {
+    if (0..1_000_000_000_000_000).contains(&timestamp) {
+        timestamp * 1_000
+    } else {
+        timestamp
+    }
+}
+
+#[test]
+fn capabilities_binance_archive_time() {
+    assert_eq!(archive_micros(1_735_689_599_999), 1_735_689_599_999_000);
+    assert_eq!(archive_micros(1_735_689_600_000_123), 1_735_689_600_000_123);
 }

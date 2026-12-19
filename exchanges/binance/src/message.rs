@@ -122,11 +122,7 @@ impl BinanceTradeMessage {
             time: msec_to_microsec(self.time),
             price: self.price,
             size: self.size,
-            order_side: if self.is_buyer_maker.unwrap() {
-                OrderSide::Buy
-            } else {
-                OrderSide::Sell
-            },
+            order_side: taker_side(self.is_buyer_maker),
             status: LogStatus::UnFix,
             id: self.id.to_string(),
         };
@@ -168,11 +164,7 @@ impl BinanceWsTradeMessage {
             time: msec_to_microsec(self.time),
             price: Decimal::from_str(&self.p).unwrap(), // self.p.parse::<f64>().unwrap(),
             size: Decimal::from_str(&self.q).unwrap(),  // parse::<f64>().unwrap(),
-            order_side: if self.m {
-                OrderSide::Buy
-            } else {
-                OrderSide::Sell
-            },
+            order_side: taker_side(Some(self.m)),
             status: LogStatus::UnFix,
             id: self.t.to_string(),
         };
@@ -1365,4 +1357,27 @@ mod binance_message_test {
 
         println!("{:?}", account_update);
     }
+}
+
+pub(crate) fn taker_side(buyer_is_maker: Option<bool>) -> OrderSide {
+    match buyer_is_maker {
+        Some(true) => OrderSide::Sell,
+        Some(false) => OrderSide::Buy,
+        None => OrderSide::Unknown,
+    }
+}
+
+#[test]
+fn capabilities_binance_taker_side() {
+    for (maker, side) in [(true, OrderSide::Sell), (false, OrderSide::Buy)] {
+        let rest: BinanceTradeMessage = serde_json::from_value(serde_json::json!({
+            "id":1,"price":"2","qty":"1","quoteQty":"2","time":1,"isBuyerMaker":maker
+        })).unwrap();
+        let ws: BinanceWsTradeMessage = serde_json::from_value(serde_json::json!({
+            "E":1,"T":1,"t":1,"s":"BTCUSDT","p":"2","q":"1","m":maker
+        })).unwrap();
+        assert_eq!(rest.to_trade().order_side, side);
+        assert_eq!(ws.to_trade().order_side, side);
+    }
+    assert_eq!(taker_side(None), OrderSide::Unknown);
 }
