@@ -837,6 +837,7 @@ mod test_exchange_ws {
         )
     }
 
+    #[ignore = "requires network access to a live exchange"]
     #[tokio::test]
     async fn simple_connect() {
         init_log();
@@ -871,6 +872,7 @@ mod test_exchange_ws {
         }
     }
 
+    #[ignore = "requires network access to a live exchange"]
     #[tokio::test]
     async fn test_auto_connect_client() {
         init_log();
@@ -906,6 +908,7 @@ mod test_exchange_ws {
         }
     }
 
+    #[ignore = "never finishes: streams until killed"]
     #[tokio::test]
     async fn test_auto_connect_client_stream() {
         init_log();
@@ -946,6 +949,7 @@ mod test_exchange_ws {
         }
     }
 
+    #[ignore = "requires network access to a live exchange"]
     #[tokio::test]
     async fn test_websocket_client() {
         init_log();
@@ -1071,6 +1075,7 @@ mod test_exchange_ws {
         println!("{}", message);
     }
 
+    #[ignore = "requires network access to a live exchange"]
     #[tokio::test]
     async fn test_auto_connect_client() {
         init_debug_log();
@@ -1099,6 +1104,7 @@ mod test_exchange_ws {
     }
 
     /*
+        #[ignore = "requires network access to a live exchange"]
         #[tokio::test]
         async fn test_websocket_client() {
             init_debug_log();

@@ -11,6 +11,7 @@ use crate::BitbankRestApi;
 
 const PUBNUB_SUB_KEY: &str = "sub-c-ecebae8e-dd60-11e6-b6b1-02ee2ddab7fe";
 
+#[ignore = "requires network access to a live exchange"]
 #[tokio::test]
 async fn test_main() -> Result<(), Box<dyn std::error::Error>> {
     init_debug_log();
@@ -85,6 +86,7 @@ async fn test_main() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
+#[ignore = "requires network access to a live exchange"]
 #[tokio::test]
 async fn test_main2() -> Result<(), Box<dyn std::error::Error>> {
     init_debug_log();
@@ -161,6 +163,7 @@ async fn test_main2() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
+#[ignore = "requires network access to a live exchange"]
 #[tokio::test]
 async fn test_main3() -> Result<(), Box<dyn std::error::Error>> {
     use futures::StreamExt;

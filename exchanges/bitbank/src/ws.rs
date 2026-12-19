@@ -234,6 +234,7 @@ mod tests {
 
     use super::*;
 
+    #[ignore = "requires network access to a live exchange"]
     #[tokio::test]
     async fn test_public_ws_client() -> anyhow::Result<()> {
         init_debug_log();

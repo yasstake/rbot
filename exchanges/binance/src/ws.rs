@@ -275,6 +275,7 @@ mod tests {
         }
     }
 
+    #[ignore = "requires exchange API keys and network access"]
     #[tokio::test]
     async fn test_binance_private_ws_client() {
         init_debug_log();

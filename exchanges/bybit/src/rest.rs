@@ -620,6 +620,7 @@ mod bybit_rest_test {
     use rbot_lib::common::{init_debug_log, time_string, HHMM};
     use rust_decimal_macros::dec;
 
+    #[ignore = "requires network access to a live exchange"]
     #[tokio::test]
     async fn get_board_snapshot_test() -> anyhow::Result<()> {
         let server_config = BybitServerConfig::new(false);
@@ -633,6 +634,7 @@ mod bybit_rest_test {
         Ok(())
     }
 
+    #[ignore = "requires network access to a live exchange"]
     #[tokio::test]
     async fn test_recent_trades() {
         let server_config = BybitServerConfig::new(false);
@@ -644,6 +646,7 @@ mod bybit_rest_test {
         println!("{:?}", r);
     }
 
+    #[ignore = "requires network access to a live exchange"]
     #[tokio::test]
     async fn test_trade_kline() -> anyhow::Result<()> {
         init_debug_log();
@@ -668,6 +671,7 @@ mod bybit_rest_test {
         Ok(())
     }
 
+    #[ignore = "requires network access to a live exchange"]
     #[tokio::test]
     async fn test_klines() -> anyhow::Result<()>{
         init_debug_log();
@@ -710,6 +714,7 @@ mod bybit_rest_test {
 
 
 
+    #[ignore = "requires exchange API keys and network access"]
     #[tokio::test]
     async fn test_new_limit_order() {
         let server_config = BybitServerConfig::new(false);
@@ -731,6 +736,7 @@ mod bybit_rest_test {
         println!("{:?}", r);
     }
 
+    #[ignore = "requires exchange API keys and network access"]
     #[tokio::test]
     async fn test_new_market_order() {
         let server_config = BybitServerConfig::new(false);
@@ -752,6 +758,7 @@ mod bybit_rest_test {
         println!("{:?}", r);
     }
 
+    #[ignore = "requires exchange API keys and network access"]
     #[tokio::test]
     async fn test_cancel_order() {
         let server_config = BybitServerConfig::new(false);
@@ -778,6 +785,7 @@ mod bybit_rest_test {
         println!("{:?}", r);
     }
 
+    #[ignore = "requires exchange API keys and network access"]
     #[tokio::test]
     async fn test_open_orders() {
         init_debug_log();
@@ -792,6 +800,7 @@ mod bybit_rest_test {
         println!("{:?}", r);
     }
 
+    #[ignore = "requires exchange API keys and network access"]
     #[tokio::test]
     async fn test_get_account() {
         init_debug_log();

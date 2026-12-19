@@ -463,6 +463,7 @@ mod binance_api_test {
     use rbot_lib::common::{init_debug_log, init_log, DAYS};
     use rust_decimal_macros::dec;
 
+    #[ignore = "requires network access to a live exchange"]
     #[tokio::test]
     async fn test_board_snapshot() -> anyhow::Result<()> {
         let server = BinanceServerConfig::new(false);
@@ -475,6 +476,7 @@ mod binance_api_test {
         Ok(())
     }
 
+    #[ignore = "requires network access to a live exchange"]
     #[tokio::test]
     async fn test_recent_trades() -> anyhow::Result<()> {
         let server = BinanceServerConfig::new(false);
@@ -487,6 +489,7 @@ mod binance_api_test {
         Ok(())
     }
 
+    #[ignore = "requires network access to a live exchange"]
     #[tokio::test]
     async fn test_trades() -> anyhow::Result<()> {
         let server = BinanceServerConfig::new(false);
@@ -514,6 +517,7 @@ mod binance_api_test {
         assert!(api.get_klines(&config, 0, 0, &RestPage::New).await.is_err());
     }
 
+    #[ignore = "requires exchange API keys and network access"]
     #[tokio::test]
     async fn test_new_order_limit() {
         let server = BinanceServerConfig::new(false);
@@ -533,6 +537,7 @@ mod binance_api_test {
         println!("result: {:?}", result);
     }
 
+    #[ignore = "requires exchange API keys and network access"]
     #[tokio::test]
     async fn test_new_order_market() {
         let server = BinanceServerConfig::new(false);
@@ -566,6 +571,7 @@ mod binance_api_test {
         println!("result: {:?}", result);
     }
 
+    #[ignore = "requires exchange API keys and network access"]
     #[tokio::test]
     async fn test_get_account() -> anyhow::Result<()> {
         let server = BinanceServerConfig::new(false);

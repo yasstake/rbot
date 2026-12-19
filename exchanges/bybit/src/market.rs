@@ -156,6 +156,7 @@ mod bybit_test {
         assert_eq!(bybit.get_enable_order_feature(), true);
     }
 
+    #[ignore = "requires exchange API keys and network access"]
     #[test]
     fn test_limit_order() {
         init_debug_log();
@@ -172,6 +173,7 @@ mod bybit_test {
         assert!(rec.is_ok()); // first enable flag.
     }
 
+    #[ignore = "requires exchange API keys and network access"]
     #[test]
     fn test_market_order() {
         let mut bybit = Bybit::new(false);
@@ -189,6 +191,7 @@ mod bybit_test {
         assert!(rec.is_ok()); // first enable flag.
     }
 
+    #[ignore = "requires exchange API keys and network access"]
     #[test]
     fn test_cancel_order() -> anyhow::Result<()> {
         let mut bybit = Bybit::new(false);
@@ -205,6 +208,7 @@ mod bybit_test {
         Ok(())
     }
 
+    #[ignore = "requires exchange API keys and network access"]
     #[test]
     fn test_get_open_orders() -> anyhow::Result<()> {
         let mut bybit = Bybit::new(false);
@@ -216,6 +220,7 @@ mod bybit_test {
         Ok(())
     }
 
+    #[ignore = "requires exchange API keys and network access"]
     #[test]
     fn test_get_account() {
         let mut bybit = Bybit::new(false);

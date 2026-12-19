@@ -219,6 +219,7 @@ mod bybit_ws_test {
         }
     }
 
+    #[ignore = "requires exchange API keys and network access"]
     #[tokio::test]
     async fn test_bybit_user_ws() {
         init_debug_log();
