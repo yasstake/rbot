@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from types import SimpleNamespace
 
-from rbot import Binance, Bitbank, Bybit, ExecuteMode, ExchangeConfig, FeeType, MarketConfig, Runner, Session, set_data_root
+from rbot import MarketCatalog, Binance, Bitbank, Bybit, ExecuteMode, ExchangeConfig, FeeType, MarketConfig, Runner, Session, set_data_root
 
 
 class OfflineSessionTest(unittest.TestCase):
@@ -15,6 +15,27 @@ class OfflineSessionTest(unittest.TestCase):
             "BTC", "JPY", "JPY", "JPY",
             0.01, 0.01, 0.1, 0.001, 0.001, FeeType.Home,
         )
+
+    def test_embedded_catalog(self):
+        version = MarketCatalog.version()
+        self.assertRegex(version, r"^[0-9a-f]{64}$")
+        for name in ("binance", "bitbank", "bybit"):
+            status = MarketCatalog.status(name)
+            self.assertEqual(status["source"], "embedded")
+            self.assertEqual(status["version"], version)
+            self.assertEqual(status["active"], len(MarketCatalog.symbols(name)))
+            self.assertEqual(status["total"], len(MarketCatalog.symbols(name, active_only=False)))
+        self.assertIn("BTC/USDT:USDT", MarketCatalog.symbols("bybit", "swap"))
+        self.assertEqual(MarketCatalog.market("bitbank", "BCH/JPY").trade_symbol,
+                         MarketCatalog.market("bitbank", "BCC/JPY").trade_symbol)
+        self.assertTrue(MarketCatalog.market("bitbank", "BTC/JPY").active)
+        retired = set(MarketCatalog.symbols("bybit", "spot", False)) - set(MarketCatalog.symbols("bybit"))
+        caps = Bybit().capabilities(sorted(retired)[0])
+        self.assertFalse(caps["market_order"]["supported"])
+        self.assertIn("inactive", caps["limit_order"]["reason"])
+        self.assertTrue(caps["cancel_order"]["supported"])
+        with self.assertRaisesRegex(Exception, "catalog version mismatch"):
+            Runner().back_test(exchange=None, market=None, agent=None, catalog_version="other")
 
     def test_capabilities(self):
         common = {

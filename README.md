@@ -7,6 +7,8 @@ The feature is;
 * TICK BASED backtesting.
 * Written in Rust and Provided as Python plugin. So you can write your own bot in Python with super efficent Rust back end.
 
+[銘柄情報の確認と埋め込み JSON の更新手順](doc/market-catalog.md)
+
 ## For 0.4.0 Beta release (This is beta release)
 
 ### Change:

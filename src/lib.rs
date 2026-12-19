@@ -1,5 +1,6 @@
 // Copyright (C) @yasstake
 // All rights reserved. Absolutely NO warranty.
+mod catalog;
 use pyo3::{pymodule, types::{PyModule, PyModuleMethods}, wrap_pyfunction, Bound, PyResult};
 use rbot_lib::{common::{
     get_orderbook, get_orderbook_list, init_debug_log, init_log, time_string, AccountCoins, AccountPair,
@@ -46,6 +47,7 @@ fn rbot(m: &Bound<'_, PyModule>) -> PyResult<()> {
 
 
     // classes
+    m.add_class::<catalog::MarketCatalog>()?;
     m.add_class::<ExchangeConfig>()?;
     m.add_class::<MarketConfig>()?;
     m.add_class::<OrderStatus>()?;

@@ -117,6 +117,11 @@ pub struct Session {
 
 #[pymethods]
 impl Session {
+    #[getter]
+    pub fn get_catalog_version(&self) -> &'static str {
+        rbot_lib::common::catalog_version()
+    }
+
     #[new]
     #[pyo3(signature = (exchange, market, execute_mode, client_mode=false, session_name=None, log_memory=true))]
     pub fn new(

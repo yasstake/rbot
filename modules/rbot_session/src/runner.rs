@@ -114,7 +114,7 @@ impl Runner {
         self.last_print_real_time = 0;
     }
 
-    #[pyo3(signature = (*, exchange, market, agent, start_time=0, end_time=0, execute_time=0, verbose=false, log_memory=true, log_file=None))]
+    #[pyo3(signature = (*, exchange, market, agent, start_time=0, end_time=0, execute_time=0, verbose=false, log_memory=true, log_file=None, catalog_version=None))]
     pub fn back_test(
         &mut self,
         exchange: &Bound<PyAny>,
@@ -126,7 +126,12 @@ impl Runner {
         verbose: bool,
         log_memory: bool,
         log_file: Option<String>,
+        catalog_version: Option<&str>,
     ) -> anyhow::Result<Py<Session>> {
+        if let Some(expected) = catalog_version {
+            let actual = rbot_lib::common::catalog_version();
+            anyhow::ensure!(expected == actual, "catalog version mismatch (expected {expected}, embedded {actual})");
+        }
         self.execute_time = execute_time;
         self.print_interval = SEC(60 * 60);
         self.verbose = verbose;
