@@ -837,26 +837,57 @@ fn shared_snapshot_replay_rejects_stale_duplicate_and_cross_market_orders() {
 
 #[test]
 fn restart_restores_partial_fill_and_pending_cancel() {
+    // The worker exits with SQLite and the lease still open, without running Drop.
+    let worker = std::env::var_os("RBOT_TEST_CRASH_DIR");
+    let tmp = if worker.is_none() {
+        Some(tempfile::tempdir().unwrap())
+    } else {
+        None
+    };
+    let root = tmp
+        .as_ref()
+        .map(|t| t.path().to_owned())
+        .unwrap_or_else(|| std::path::PathBuf::from(worker.as_ref().unwrap()));
+    if worker.is_none() {
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "session::order_regression::restart_restores_partial_fill_and_pending_cancel",
+            ])
+            .env("RBOT_TEST_CRASH_DIR", &root)
+            .status()
+            .unwrap();
+        assert_eq!(status.code(), Some(73));
+    }
     Python::initialize();
     Python::attach(|py| {
-        let (ex, mut s, mut o) = real_mock(py, c"recover_cancel");
-        let dir = s.recovery.directory.take().unwrap();
-        s.real_limit_order("Buy".into(), dec!(100), dec!(1))
-            .unwrap();
+        let (ex, mut initial, mut o) = real_mock(py, c"recover_cancel");
         o.status = OrderStatus::PartiallyFilled;
         o.execute_size = dec!(0.4);
         o.remain_size = dec!(0.6);
         o.execute_price = dec!(100);
         o.fee_detail.insert("USDT".into(), dec!(0.04));
-        assert!(s.on_order_update(&mut o.clone()));
-        s.cancel_order("42").unwrap();
-        drop(s);
+        if worker.is_some() {
+            initial.recovery = Default::default();
+            initial.open_recovery(&root).unwrap();
+            initial
+                .real_limit_order("Buy".into(), dec!(100), dec!(1))
+                .unwrap();
+            assert!(initial.on_order_update(&mut o.clone()));
+            initial.cancel_order("42").unwrap();
+            assert_eq!(ex.getattr("sends").unwrap().len().unwrap(), 1);
+            assert_eq!(ex.getattr("cancels").unwrap().len().unwrap(), 1);
+            std::fs::write(root.join("client"), &o.client_order_id).unwrap();
+            std::process::exit(73);
+        }
+        drop(initial);
+        o.client_order_id = std::fs::read_to_string(root.join("client")).unwrap();
         let restart = || {
             let mut s =
                 Session::new(&ex, &ex, ExecuteMode::BackTest, false, Some("agent"), true).unwrap();
             s.execute_mode = ExecuteMode::Real;
             s.live_market = Some(ex.clone().into_any().unbind());
-            s.open_recovery(dir.path()).unwrap();
+            s.open_recovery(&root).unwrap();
             s.load_order_list().unwrap();
             s.verify_startup(py).unwrap();
             s
@@ -884,8 +915,8 @@ fn restart_restores_partial_fill_and_pending_cancel() {
         assert_eq!(s.psudo_position, dec!(0.5));
         assert_eq!(s.fees_by_currency["USDT"], dec!(0.05));
         assert_eq!(s.total_profit, dec!(-0.05));
-        assert_eq!(ex.getattr("sends").unwrap().len().unwrap(), 1);
-        assert_eq!(ex.getattr("cancels").unwrap().len().unwrap(), 1);
+        assert_eq!(ex.getattr("sends").unwrap().len().unwrap(), 0);
+        assert_eq!(ex.getattr("cancels").unwrap().len().unwrap(), 0);
     });
 }
 
@@ -912,5 +943,23 @@ fn failed_journal_blocks_dispatch() {
         assert!(s.cancel_order("42").unwrap().is_none(py));
         assert_eq!(ex.getattr("sends").unwrap().len().unwrap(), 0);
         assert_eq!(ex.getattr("cancels").unwrap().len().unwrap(), 0);
+    });
+}
+
+#[test]
+fn binance_cancel_after_replayed_partial_does_not_repeat_last_fill() {
+    Python::initialize();
+    Python::attach(|py| {
+        let (_, mut s, mut o) = real_mock(py, c"binance_cancel_replay");
+        s.market_config = rbot_lib::common::get_market_config("binance", "BTC/USDT").unwrap();
+        o.status = OrderStatus::PartiallyFilled;
+        o.execute_price = dec!(100);
+        o.execute_size = dec!(0.4);
+        o.remain_size = dec!(0.6);
+        assert!(s.apply_order_event(&mut o.clone(), true));
+        o.status = OrderStatus::Canceled;
+        assert!(s.on_order_update(&mut o));
+        assert_eq!(o.execute_size, dec!(0));
+        assert_eq!(s.psudo_position, dec!(0.4));
     });
 }

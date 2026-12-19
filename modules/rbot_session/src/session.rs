@@ -676,6 +676,19 @@ impl Session {
     #[getter]
     pub fn get_pending_cancel_ids(&self) -> Vec<String> { self.cancel_ids() }
 
+    #[getter]
+    pub fn get_order_recovery(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
+        self.recovery_report(py)
+    }
+
+    #[pyo3(signature = (order_id, action, evidence, *, exchange_id=None))]
+    pub fn resolve_pending_order(
+        &mut self, py: Python<'_>, order_id: &str, action: &str, evidence: &str,
+        exchange_id: Option<&str>,
+    ) -> PyResult<()> {
+        self.resolve_manually(py, order_id, action, evidence, exchange_id)
+    }
+
     pub fn reconcile_orders(&mut self, py: Python<'_>) -> PyResult<Vec<Order>> {
         self.reconcile_pending(py, None)
     }

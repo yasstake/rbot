@@ -48,6 +48,32 @@ Realでは送信前にSQLiteの書き込みを確定し、取引所の応答・�
 - 復旧時は未約定一覧と注文IDを照合します。照合済みの建玉、平均価格、損益、通貨別手数料と重複判定用の履歴を引き継ぎます。注文ログは起動ごとに新しくなります。導入前の保留注文は復元できないので、初回起動前に取引所で確認してください。
 - DBが破損した場合は同じ口座のバックアップを復元し、取引所の注文履歴と照合してください。DBやロックファイルを削除して注文制限を回避しないでください。
 
+### 保留を確認する
+
+```python
+print(session.order_recovery)
+updates = session.reconcile_orders()
+print([(o.order_id, o.status) for o in updates])
+print(session.order_recovery)
+```
+
+`pending` はIDと理由の組の一覧です。`submission_unknown` と `pending_new` は発注の結果待ち、`missing_exchange_id` は取引所ID不明、`pending_cancel` は取消結果待ち、`unverified_order` は復元後の照合待ちです。前の3種はローカルID、後の2種は取引所IDを示します。`last_checked_us` は保留分の一括照合が最後に完了した時刻（Unixマイクロ秒、未実施は None）です。個々の注文が確定したことを示す値ではありません。
+
+`blocked` は復旧処理による新規発注停止を示します。通常の発注許可や接続状態の検査は別に適用されます。`journal_failed` が真なら記録に失敗しています。手動解除せず、ディスク・権限を確認し、保存済み状態から再起動してください。送信直後の書き込み失敗では取引所がすでに受け付けている可能性があります。
+
+### 手動で照合する
+
+取引所の注文・約定履歴を別途確認し、根拠を管理記録に残した場合だけ `session.resolve_pending_order(order_id, action, evidence, exchange_id=...)` を呼びます。結果不明のまま解除すると重複注文や計上漏れの原因になります。自動で呼び出さないでください。
+
+| action | 確認事項と動作 |
+|---|---|
+| `not_accepted` | 取引所IDがなく、発注が受理されていないことを確認済み。ローカルIDを指定して保留を解除 |
+| `link` | Bitbankなどの顧客指定ID非対応時に、ローカルIDと確認済みの取引所ID（`exchange_id`）を指定。IDで照会し、市場・方向・注文種別・数量・指値が一致する場合だけ対応付ける |
+| `cancel_failed` | 取消が不成立と確認済み。取引所IDで取消保留を解除し、再照合までは新規注文を停止 |
+| `closed_no_new_fills` | 取消待ちまたは未確認の注文が終了し、未計上の約定がないことを確認済み。取引所IDで一覧から外す。約定や手数料は作成しない |
+
+`evidence` は `case-123` 形式の管理番号（数字1〜18桁）です。SQLiteの `history` 表に時刻、操作、ID、管理番号を保存します。認証情報や照会応答の本文は入力しないでください。これらの手動操作は取引所への発注や取消を行いません。
+
 ## 残高と手数料
 
 Bybit UNIFIED の[残高照会](https://bybit-exchange.github.io/docs/v5/account/wallet-balance)と[口座通知](https://bybit-exchange.github.io/docs/v5/websocket/private/wallet)には同じ計算を使います。

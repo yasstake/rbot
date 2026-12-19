@@ -53,3 +53,4 @@ jobs:
           maturin build --frozen --interpreter python --out dist
           python -m pip install --no-index --no-deps dist/*.whl
           python -I test/offline/test_wheel.py
+          python -I test/offline/test_recovery.py
