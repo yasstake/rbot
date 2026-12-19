@@ -1,6 +1,7 @@
 """Opt-in local strategy validation and stored research results."""
 import hashlib
 import json
+import os
 import re
 import sqlite3
 import subprocess
@@ -25,9 +26,14 @@ REQUIRED = set(LIMITS) | {"strategy","symbol","start","split","end","dataset_id"
 def validate_strategy_plan(plan: Dict[str, Any]) -> Dict[str, Any]:
     """Check spot_breakout_v1. UTC dates start < split < end. capital and quantity
     are positive decimal strings. Integer lookback/hold_hours, hours_utc (list),
-    min_buy_pct, fee_bps, slippage_bps, min_trades, max_drawdown_pct."""
+    min_buy_pct (inclusive), optional max_buy_pct (exclusive), fee_bps, slippage_bps, min_trades, max_drawdown_pct."""
     errors = ["missing:"+key for key in sorted(REQUIRED-plan.keys())]
-    if plan.keys()-REQUIRED or plan.get("strategy") != ENGINE:
+    if "max_buy_pct" in plan:
+        upper = plan["max_buy_pct"]
+        lower = plan.get("min_buy_pct")
+        if type(upper) is not int or type(lower) is not int or not lower < upper <= 100:
+            errors.append("invalid:max_buy_pct")
+    if plan.keys()-REQUIRED-{"max_buy_pct"} or plan.get("strategy") != ENGINE:
         errors.append("UNSUPPORTED_PLAN")
     for key,(low,high) in LIMITS.items():
         value = plan.get(key)
@@ -75,10 +81,12 @@ def evaluate_strategy_plan(plan: Dict[str, Any]) -> Dict[str, Any]:
         if db.execute("SELECT count(*) FROM runs").fetchone()[0] >= 100:
             return dict(schema_version=1,status="inconclusive",reason="RUN_LIMIT")
         with tempfile.TemporaryDirectory() as tmp:
-            env = dict(HOME=tmp, POLARS_MAX_THREADS="2", RAYON_NUM_THREADS="2", RBOT_PUBLIC_ONLY="1", RBOT_DB_ROOT=str(database().parent.parent))
+            # Only the local server operator can enable longer jobs.
+            extended = os.getenv("RBOT_AI_LONG_REPLAY") == "1"
+            env = dict(HOME=tmp, RBOT_AI_LONG_REPLAY="1" if extended else "0", POLARS_MAX_THREADS="2", RAYON_NUM_THREADS="2", RBOT_PUBLIC_ONLY="1", RBOT_DB_ROOT=str(database().parent.parent))
             try:
                 proc = subprocess.run([sys.executable,"-I","-m","rbot.ai.worker"],input=raw,
-                                      cwd=tmp,env=env,capture_output=True,text=True,timeout=180)
+                                      cwd=tmp,env=env,capture_output=True,text=True,timeout=720 if extended else 180)
             except subprocess.TimeoutExpired:
                 return dict(schema_version=1,status="inconclusive",reason="TIME_LIMIT")
             if proc.returncode:

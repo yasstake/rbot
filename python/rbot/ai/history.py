@@ -96,7 +96,7 @@ def get_data_coverage(symbol: str, start: str, end: str) -> Dict[str, Any]:
 
 def ticks(symbol, start, end, dataset_id, partial=False, full=False, window=None):
     import pyarrow.parquet as pq
-    import pyarrow.compute as pc
+    from bisect import bisect_left
     info = get_data_coverage(symbol, start, end)
     if dataset_id != info["dataset_id"]:
         raise ValueError("STALE_DATASET")
@@ -123,8 +123,11 @@ def ticks(symbol, start, end, dataset_id, partial=False, full=False, window=None
                     break
                 if times[-1].as_py() < window[0]:
                     continue
-                batch = batch.filter(pc.and_(pc.greater_equal(times, window[0]),
-                                             pc.less(times, window[1])))
+                # Verified timestamps are sorted. Slicing also supports Polars
+                # string_view columns, for which Arrow filter lacks a take kernel.
+                lo = bisect_left(times, window[0], key=lambda v: v.as_py())
+                hi = bisect_left(times, window[1], lo=lo, key=lambda v: v.as_py())
+                batch = batch.slice(lo, hi-lo)
             yield from zip(*(col.to_pylist() for col in batch.columns))
 
 

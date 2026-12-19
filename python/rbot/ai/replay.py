@@ -110,7 +110,8 @@ class Replay:
                                   prior_high=str(max(self.highs)), buy_size=str(self.buy),
                                   total_size=str(self.total))
                     accepted = (hour % 24 in self.plan["hours_utc"] and
-                                self.buy*100 >= self.plan["min_buy_pct"]*self.total)
+                                self.plan["min_buy_pct"]*self.total <= self.buy*100
+                                < self.plan.get("max_buy_pct",101)*self.total)
                 self.highs.append(self.high)
             else:
                 self.highs.clear()

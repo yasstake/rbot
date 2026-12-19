@@ -49,6 +49,8 @@ class Local(unittest.TestCase):
                     min_trades=1, max_drawdown_pct=20)
         self.assertFalse(validate_strategy_plan(dict(plan,split=plan["start"]))["valid"])
         self.assertFalse(validate_strategy_plan(dict(plan,short=True))["valid"])
+        self.assertFalse(validate_strategy_plan(dict(plan,max_buy_pct=30))["valid"])
+        self.assertTrue(validate_strategy_plan(dict(plan,max_buy_pct=55))["valid"])
         result = evaluate_strategy_plan(plan)
         self.assertEqual(result["status"], "rejected", result)
         self.assertEqual(evaluate_strategy_plan(plan),result)
@@ -61,6 +63,8 @@ class Local(unittest.TestCase):
         self.assertEqual(blocked["results"]["evaluate"]["candidate"]["order_count"],0)
         self.assertEqual(compare_runs(run,blocked["run_id"])["first_order_difference"],["1",None])
         self.assertIsNone(compare_runs(run,run)["first_order_difference"])
+        capped = evaluate_strategy_plan(dict(plan,max_buy_pct=33))
+        self.assertEqual(capped["results"]["evaluate"]["candidate"]["order_count"],0)
 
     def test_observer(self):
         seen = []
@@ -87,6 +91,23 @@ class Local(unittest.TestCase):
         self.assertEqual([a["items"][0]["side"],b["items"][0]["side"]],["Buy","Sell"])
         flow = analyze_tick_flow(**query,bucket_us=3600_000000)["items"][0]
         self.assertEqual((flow["count"],flow["delta"],flow["largest"]["trade_id"]),(2,"-1.0","1"))
+
+    @unittest.skipUnless(hasattr(pa, "string_view"), "Arrow string_view required")
+    def test_polars_string_view_ticks(self):
+        from rbot.ai.flow import get_ticks
+        table = pq.read_table(self.path)
+        for name in ("id", "order_side"):
+            column = table.schema.get_field_index(name)
+            table = table.set_column(column, name, table[name].cast(pa.string_view()))
+        pq.write_table(table, self.path)
+        self.path.with_suffix(".parquet.binance-spot-v2.sha256").write_text(
+            hashlib.sha256(self.path.read_bytes()).hexdigest())
+        info = index_history(**DATES)
+        _, stop = interval(DATES["start"], DATES["end"])
+        begin = stop-DAY+3600_000000
+        data = get_ticks(**DATES, dataset_id=info["dataset_id"],
+                         from_us=begin+1, to_us=begin+3600_000001)
+        self.assertEqual([t["trade_id"] for t in data["items"]], ["50","51"])
 
     def test_cross_day_gap(self):
         table = pq.read_table(self.path)
