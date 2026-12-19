@@ -2,6 +2,7 @@
 
 mod lifecycle;
 mod journal;
+mod recovery;
 use std::sync::Mutex;
 use std::{collections::VecDeque, sync::Arc};
 
@@ -66,7 +67,7 @@ pub struct Session {
     session_id: String,
 
     execute_mode: ExecuteMode,
-    // Only orders acknowledged in this session can be matched without a client ID.
+    recovery: recovery::Recovery,
     lifecycle: lifecycle::Lifecycle,
     local_order_ids: std::collections::HashMap<String, String>,
     buy_orders: OrderList,
@@ -140,6 +141,7 @@ impl Session {
 
         let session_name = match session_name {
             Some(name) => name.to_string(),
+            None if execute_mode == ExecuteMode::Real => "default".to_owned(),
             None => {
                 let now = NOW();
                 format!(
@@ -168,6 +170,7 @@ impl Session {
             production: production,
             session_id: Self::int_to_base64(now_time),
             execute_mode: execute_mode,
+            recovery: Default::default(),
             lifecycle: Default::default(),
             local_order_ids: Default::default(),
             buy_orders: OrderList::new(OrderSide::Buy),
@@ -217,7 +220,16 @@ impl Session {
             log: Logger::new(log_memory),
         };
 
-        session.load_order_list()?;
+        if session.execute_mode == ExecuteMode::Real {
+            session.start_recovery()?;
+            if let Err(e) = session.load_order_list() {
+                if !session.has_unresolved() {
+                    return Err(e);
+                }
+                log::warn!("Open order lookup failed; checking saved order IDs individually");
+            }
+            session.verify_startup(exchange.py())?;
+        }
         Ok(session)
     }
 
@@ -1018,6 +1030,9 @@ impl Session {
             self.update_psudo_position(order);
         }
         self.sync_open(order);
+        if self.checkpoint("order_event", &order.order_id).is_err() {
+            return false;
+        }
 
         if self.log(&order).is_err() {
             log::error!("log order error{:?}", order);
@@ -1061,6 +1076,11 @@ impl Session {
 
                     for mut order in orders {
                         config.normalize_order_symbol(&mut order);
+                        if self.local_order_ids.contains_key(&order.order_id)
+                            || self.pending_ids().contains(&order.client_order_id) {
+                            self.apply_order_event(&mut order, true);
+                            continue;
+                        }
                         // Establish a baseline without replaying pre-session fills.
                         if order.client_order_id.starts_with(&format!("{}-", self.session_name))
                             && self.accept_real_event(&mut order, true) {
