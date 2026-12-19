@@ -1,6 +1,7 @@
 // Copyright(c) 2022-2025. yasstake. All rights reserved.
 
 mod lifecycle;
+mod journal;
 use std::sync::Mutex;
 use std::{collections::VecDeque, sync::Arc};
 

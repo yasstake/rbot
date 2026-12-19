@@ -4782,12 +4782,14 @@ dependencies = [
  "rbot_lib",
  "rbot_market",
  "rbot_server",
+ "rusqlite",
  "rust_decimal",
  "rust_decimal_macros",
  "serde",
  "serde_derive",
  "serde_json",
  "serde_with",
+ "tempfile",
  "tokio",
 ]
 
