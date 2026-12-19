@@ -1,38 +1,23 @@
-use std::time::Duration;
-
 use futures::Stream;
+#[cfg(test)]
 use futures::StreamExt;
-use rbot_lib::net::ReceiveMessage;
-use rbot_lib::net::WebSocketClient;
-// use serde::{Deserialize as _, Serialize as _};
-use tokio::task::JoinHandle;
 
-use async_stream::stream;
+use rbot_lib::net::WebSocketClient;
 
 use rbot_lib::{
-    common::{MarketConfig, MultiMarketMessage, ExchangeConfig, NOW},
+    common::{ExchangeConfig, MarketConfig, MultiMarketMessage, NOW},
     net::{AutoConnectClient, WsOpMessage},
 };
-use tokio::time::sleep;
 
-use crate::BinanceRestApi;
+use crate::BinancePublicWsMessage;
 use crate::BinanceUserWsMessage;
 use crate::BinanceWsRawMessage;
-use crate::BinancePublicWsMessage;
+use rbot_lib::net::SubscriptionAck;
 use serde_derive::{Deserialize, Serialize};
 
 use anyhow::anyhow;
 
-/// https://binance-docs.github.io/apidocs/spot/en/#listen-key-spot
-/// Ping/Keep-alive a ListenKey (USER_STREAM)
-/// PUT /api/v3/userDataStream
-/// Keepalived a user data stream to prevent a time out.
-/// User data streams will close after 60 minutes.
-/// It's recommended to send a ping about every 30 minutes.
-
-// const KEY_EXTEND_INTERVAL: MicroSec = 5 * 60 * MICRO_SECOND; // 30 min
-
-pub const PING_INTERVAL_SEC: i64 = 60 * 3; // every 3 min
+pub const PING_INTERVAL_SEC: i64 = 20;
 pub const SWITCH_INTERVAL_SEC: i64 = 60 * 60 * 12; // 12 hours
 const SYNC_WAIT_RECORDS_FOR_PUBLIC: i64 = 3; // no overlap
 const SYNC_WAIT_RECORDS_FOR_PRIVATE: i64 = 0; // no overlap
@@ -45,6 +30,30 @@ pub struct BinanceWsOpMessage {
 }
 
 impl WsOpMessage for BinanceWsOpMessage {
+    fn acknowledge(request: &str, reply: &str) -> anyhow::Result<SubscriptionAck> {
+        let request: serde_json::Value = serde_json::from_str(request)?;
+        let msg: serde_json::Value = serde_json::from_str(reply)?;
+        if msg.get("e").is_some() || msg.get("event").is_some() {
+            return Ok(SubscriptionAck::Data);
+        }
+        anyhow::ensure!(
+            msg["id"] == request["id"] && msg.get("error").is_none(),
+            "Binance subscription rejected or mismatched"
+        );
+        if request["method"] == "SUBSCRIBE" {
+            anyhow::ensure!(
+                msg.get("result").is_some_and(|v| v.is_null()),
+                "Binance stream subscription rejected"
+            );
+            return Ok(SubscriptionAck::Accepted(None));
+        }
+        anyhow::ensure!(msg["status"] == 200, "Binance user subscription rejected");
+        let id = msg["result"]["subscriptionId"]
+            .as_u64()
+            .ok_or_else(|| anyhow!("missing subscription ID"))?;
+        Ok(SubscriptionAck::Accepted(Some(id)))
+    }
+
     fn new() -> Self {
         BinanceWsOpMessage {
             method: "SUBSCRIBE".to_string(),
@@ -73,7 +82,6 @@ impl WsOpMessage for BinanceWsOpMessage {
 
 pub struct BinancePublicWsClient {
     ws: AutoConnectClient<BinanceWsOpMessage>,
-    _handler: Option<JoinHandle<()>>,
 }
 
 impl WebSocketClient for BinancePublicWsClient {
@@ -90,192 +98,142 @@ impl WebSocketClient for BinancePublicWsClient {
             false,
         );
 
-        public_ws.subscribe(&vec![
-            format!("{}@trade", config.trade_symbol.to_lowercase()),
-            format!("{}@depth@100ms",  config.trade_symbol.to_lowercase())
-        ]).await;
+        public_ws
+            .subscribe(&vec![
+                format!("{}@trade", config.trade_symbol.to_lowercase()),
+                format!("{}@depth@100ms", config.trade_symbol.to_lowercase()),
+            ])
+            .await;
 
-        Self {
-            ws: public_ws,
-            _handler: None,
-        }
+        Self { ws: public_ws }
     }
 
     async fn open_stream<'a>(
         &'a mut self,
     ) -> impl Stream<Item = Result<MultiMarketMessage, String>> + 'a + Send {
-        let mut s = Box::pin(self.ws.open_stream().await);
-
-        stream! {
-            while let Some(message) = s.next().await {
-                match message {
-                    Ok(m) => {
-                        if let ReceiveMessage::Text(m) = m {
-                            match Self::parse_message(m) {
-                                Err(e) => {
-                                    println!("Parse Error: {:?}", e);
-                                    continue;
-                                }
-                                Ok(m) => {
-                                    let market_message = Self::convert_ws_message(m);
-
-                                    match market_message
-                                    {
-                                        Err(e) => {
-                                            println!("Convert Error: {:?}", e);
-                                            continue;
-                                        }
-                                        Ok(m) => {
-                                            yield Ok(m);
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    Err(e) => {
-                        println!("Receive Error: {:?}", e);
-                    }
-                }
-            }
-        }
+        self.ws.events(|text| {
+            let raw: BinanceWsRawMessage = serde_json::from_str(text)?;
+            let message: BinancePublicWsMessage = raw.into();
+            Ok(Some(message.into()))
+        })
     }
 }
 
-impl BinancePublicWsClient{
-    fn parse_message(message: String) -> anyhow::Result<BinancePublicWsMessage> {
-        let m = serde_json::from_str::<BinanceWsRawMessage>(&message);
-
-        if m.is_err() {
-            log::warn!("Error in serde_json::from_str: {:?}", message);
-            return Err(anyhow!("Error in serde_json::from_str: {:?}", message));
-        }
-
-        let m = m.unwrap();
-
-        Ok(m.into())
-    }
-
-    // TODO: implement
-    fn convert_ws_message(message: BinancePublicWsMessage) -> anyhow::Result<MultiMarketMessage> {
-        Ok(message.into())
+impl BinancePublicWsClient {
+    pub async fn connect(&mut self) -> anyhow::Result<()> {
+        self.ws.start_managed().await
     }
 }
 
 pub struct BinancePrivateWsClient {
     ws: AutoConnectClient<BinanceWsOpMessage>,
-    #[allow(dead_code)]
-    server: ExchangeConfig,
-    _handler: Option<JoinHandle<()>>,
-    listen_key: String,
-    key_update_handler: Option<JoinHandle<()>>,
-    api: BinanceRestApi,
+}
+
+fn signed_subscription(key: &str, secret: &str, timestamp: i64) -> String {
+    let payload = format!("apiKey={key}&timestamp={timestamp}");
+    let signature = rbot_lib::common::hmac_sign(secret, &payload);
+    serde_json::json!({
+        "id": timestamp, "method": "userDataStream.subscribe.signature",
+        "params": { "apiKey": key, "timestamp": timestamp, "signature": signature }
+    })
+    .to_string()
+}
+
+fn subscribe_user(server: &ExchangeConfig) -> String {
+    signed_subscription(
+        &server.get_api_key().extract(),
+        &server.get_api_secret().extract(),
+        NOW() / 1000,
+    )
 }
 
 impl BinancePrivateWsClient {
     pub async fn new(server: &ExchangeConfig) -> Self {
-        let api = BinanceRestApi::new(server);
-
-        let listen_key = api.create_listen_key().await.unwrap();
-        let url = api.make_connect_url(&listen_key);
-
-        let private_ws = AutoConnectClient::new(
+        let ws = AutoConnectClient::new(
             server,
             &MarketConfig::default(),
-            &url,
-            PING_INTERVAL_SEC,
+            &server.get_private_ws_server(),
+            20,
             SWITCH_INTERVAL_SEC,
             SYNC_WAIT_RECORDS_FOR_PRIVATE,
-            None,
+            Some(subscribe_user),
             None,
             false,
         );
-
-        Self {
-            server: server.clone(),
-            ws: private_ws,
-            _handler: None,
-            listen_key: listen_key,
-            key_update_handler: None,
-            api: BinanceRestApi::new(server)
-        }
+        Self { ws }
     }
 
-    pub async fn connect(&mut self) {
-        self.ws.connect().await;
+    pub async fn connect(&mut self) -> anyhow::Result<()> {
+        self.ws.start_managed().await
+    }
 
-        let key = self.listen_key.clone();
-        let api = self.api.clone();
-
-        let handler = tokio::task::spawn(async move {
-            loop {
-                sleep(Duration::from_secs(60 * 60)).await;
-                let r = api.extend_listen_key(&key).await;
-                log::info!("Extend listen key");
-                if r.is_err() {
-                    log::error!("Failed to extend listen key: {:?}", r);
-                }
+    fn event(text: &str, id: u64) -> anyhow::Result<Option<MultiMarketMessage>> {
+        let mut envelope: serde_json::Value = serde_json::from_str(text)?;
+        anyhow::ensure!(
+            envelope["subscriptionId"].as_u64() == Some(id),
+            "unexpected Binance subscription ID"
+        );
+        let event = envelope["event"].take();
+        match event["e"].as_str() {
+            Some("eventStreamTerminated" | "serverShutdown") => {
+                anyhow::bail!("Binance subscription ended")
             }
-        });
-
-        self.key_update_handler = Some(handler);
-    }
-
-    pub async fn open_stream<'a>(
-        &'a mut self,
-    ) -> impl Stream<Item = Result<MultiMarketMessage, String>> + 'a {
-        let mut s = Box::pin(self.ws.open_stream().await);
-
-        stream! {
-            while let Some(message) = s.next().await {
-                match message {
-                    Ok(m) => {
-                        if let ReceiveMessage::Text(m) = m {
-                            match Self::parse_message(m) {
-                                Err(e) => {
-                                    println!("Parse Error: {:?}", e);
-                                    continue;
-                                }
-                                Ok(m) => {
-                                    let market_message = Self::convert_ws_message(m);
-
-                                    match market_message
-                                    {
-                                        Err(e) => {
-                                            println!("Convert Error: {:?}", e);
-                                            continue;
-                                        }
-                                        Ok(m) => {
-                                            yield Ok(m);
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    Err(e) => {
-                        println!("Receive Error: {:?}", e);
-                    }
-                }
+            Some("executionReport" | "outboundAccountPosition" | "balanceUpdate") => {
+                let msg: BinanceUserWsMessage = serde_json::from_value(event)?;
+                Ok(Some(msg.convert_multimarketmessage("spot")))
             }
+            Some(_) => Ok(None),
+            None => anyhow::bail!("missing Binance event"),
         }
     }
 
-    fn parse_message(message: String) -> anyhow::Result<BinanceUserWsMessage> {
-        let m = serde_json::from_str::<BinanceUserWsMessage>(&message);
-
-        if m.is_err() {
-            log::warn!("Error in serde_json::from_str: {:?}", message);
-            return Err(anyhow!("Error in serde_json::from_str: {:?}", message));
-        }
-
-        Ok(m.unwrap())
+    pub async fn open_stream(
+        &mut self,
+    ) -> impl Stream<Item = Result<MultiMarketMessage, String>> + Send + '_ {
+        let id = self.ws.subscription_id();
+        self.ws.events(move |text| {
+            Self::event(
+                text,
+                id.ok_or_else(|| anyhow!("Binance subscription not confirmed"))?,
+            )
+        })
     }
+}
 
-    fn convert_ws_message(message: BinanceUserWsMessage) -> anyhow::Result<MultiMarketMessage> {
-        Ok(message.convert_multimarketmessage("SPOT"))
+#[test]
+fn capabilities_binance_subscription() {
+    let request = signed_subscription("key", "secret", 123);
+    let json: serde_json::Value = serde_json::from_str(&request).unwrap();
+    assert_eq!(json["method"], "userDataStream.subscribe.signature");
+    assert_eq!(
+        json["params"]["signature"],
+        rbot_lib::common::hmac_sign("secret", "apiKey=key&timestamp=123")
+    );
+    let ack = BinanceWsOpMessage::acknowledge(
+        &request,
+        r#"{"id":123,"status":200,"result":{"subscriptionId":0}}"#,
+    )
+    .unwrap();
+    assert!(matches!(ack, SubscriptionAck::Accepted(Some(0))));
+    for reply in [
+        r#"{"id":123,"status":401}"#,
+        r#"{"id":124,"status":200,"result":{"subscriptionId":1}}"#,
+        r#"{"id":123,"status":200,"result":{}}"#,
+    ] {
+        assert!(BinanceWsOpMessage::acknowledge(&request, reply).is_err());
     }
-
+    let event =
+        r#"{"subscriptionId":0,"event":{"e":"outboundAccountPosition","E":1,"u":1,"B":[]}}"#;
+    assert!(matches!(
+        BinancePrivateWsClient::event(event, 0),
+        Ok(Some(MultiMarketMessage::Account(_)))
+    ));
+    assert!(BinancePrivateWsClient::event(event, 1).is_err());
+    assert!(BinancePrivateWsClient::event(
+        r#"{"subscriptionId":0,"event":{"e":"eventStreamTerminated"}}"#,
+        0
+    )
+    .is_err());
 }
 
 #[cfg(test)]
@@ -318,26 +276,13 @@ mod tests {
     }
 
     #[tokio::test]
-
-    async fn test_make_connect_url() {
-        let server = BinanceServerConfig::new(false);
-        let api = BinanceRestApi::new(&server);
-        let _config = BinanceConfig::BTCUSDT();
-
-        let key = api.create_listen_key().await.unwrap();
-        let url = api.make_connect_url(&key);
-
-        println!("URL: {:?}", url);
-    }
-
-    #[tokio::test]
     async fn test_binance_private_ws_client() {
         init_debug_log();
 
         let server = BinanceServerConfig::new(false);
         let mut client = BinancePrivateWsClient::new(&server).await;
 
-        client.connect().await;
+        client.connect().await.unwrap();
 
         let stream = client.open_stream().await;
 

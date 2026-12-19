@@ -1,38 +1,12 @@
-#![allow(unused)]
-use std::pin::Pin;
-
-use async_stream::stream;
+use crate::message::{BybitPublicWsMessage, BybitUserMessage, BybitUserWsMessage};
 use futures::Stream;
-use futures::StreamExt;
-use rbot_lib::common::AccountCoins;
-use rbot_lib::common::AccountPair;
-use rbot_lib::common::ControlMessage;
-use rbot_lib::common::MarketMessage;
-use rbot_lib::common::Order;
-use rbot_lib::common::MARKET_HUB;
-use rbot_lib::net::BroadcastMessage;
-use rbot_lib::net::ReceiveMessage;
-use rbot_lib::net::WebSocketClient;
-use serde_derive::Deserialize;
-use serde_derive::Serialize;
+use rbot_lib::{
+    common::{hmac_sign, AccountCoins, ExchangeConfig, MarketConfig, MultiMarketMessage, NOW},
+    net::{AutoConnectClient, SubscriptionAck, WebSocketClient, WsOpMessage},
+};
+use serde_derive::{Deserialize, Serialize};
 
-use rbot_lib::common::{hmac_sign, MarketConfig, MultiMarketMessage, ExchangeConfig, NOW};
-
-use rbot_lib::net::{AutoConnectClient, WsOpMessage};
-use tokio::task::JoinHandle;
-
-use crate::message::convert_coin_to_account_status;
-use crate::message::merge_order_and_execution;
-use crate::message::BybitExecution;
-use crate::message::BybitOrderStatus;
-use crate::message::BybitPublicWsMessage;
-use crate::message::BybitUserMessage;
-use crate::message::BybitUserWsMessage;
-use crate::BybitConfig;
-
-use super::config::BybitServerConfig;
-
-const PING_INTERVAL_SEC: i64 = 30; // 30 sec
+const PING_INTERVAL_SEC: i64 = 20;
 const SWITCH_INTERVAL_SEC: i64 = 60 * 3; // 3min for test
 const SYNC_WAIT_RECORDS: i64 = 0; // no overlap
 
@@ -44,6 +18,25 @@ pub struct BybitWsOpMessage {
 }
 
 impl WsOpMessage for BybitWsOpMessage {
+    fn acknowledge(request: &str, reply: &str) -> anyhow::Result<SubscriptionAck> {
+        let request: serde_json::Value = serde_json::from_str(request)?;
+        let msg: serde_json::Value = serde_json::from_str(reply)?;
+        if msg.get("topic").is_some() {
+            return Ok(SubscriptionAck::Data);
+        }
+        if msg["op"] == "pong" || msg["op"] == "ping" {
+            return Ok(SubscriptionAck::Ignore);
+        }
+        anyhow::ensure!(
+            msg["op"] == request["op"] && msg["success"] == true,
+            "Bybit authentication or subscription rejected"
+        );
+        if let Some(id) = request.get("req_id") {
+            anyhow::ensure!(msg.get("req_id") == Some(id), "Bybit request ID mismatch");
+        }
+        Ok(SubscriptionAck::Accepted(None))
+    }
+
     fn new() -> Self {
         BybitWsOpMessage {
             op: "subscribe".to_string(),
@@ -58,17 +51,13 @@ impl WsOpMessage for BybitWsOpMessage {
     }
 
     fn make_message(&self) -> Vec<String> {
-        let mut messages: Vec<String> = vec![];
-        for arg in &self.args {
-            let m = BybitWsOpMessage {
-                op: "subscribe".to_string(),
-                args: vec![arg.clone()],
-                id: NOW() % 1000,
-            };
-            messages.push(m.to_string());
+        if self.args.is_empty() {
+            return vec![];
         }
-
-        messages
+        vec![
+            serde_json::json!({"op":"subscribe", "req_id":NOW().to_string(), "args":self.args})
+                .to_string(),
+        ]
     }
 
     fn get_ping_message() -> String {
@@ -82,7 +71,6 @@ impl WsOpMessage for BybitWsOpMessage {
 
 pub struct BybitPublicWsClient {
     ws: AutoConnectClient<BybitWsOpMessage>,
-    handler: Option<tokio::task::JoinHandle<()>>,
 }
 
 impl WebSocketClient for BybitPublicWsClient {
@@ -99,82 +87,37 @@ impl WebSocketClient for BybitPublicWsClient {
             false,
         );
 
-        public_ws.subscribe(&vec![
-            format!("publicTrade.{}", &config.trade_symbol),
-            format!("orderbook.200.{}", &config.trade_symbol)
-        ]).await;
+        public_ws
+            .subscribe(&vec![
+                format!("publicTrade.{}", &config.trade_symbol),
+                format!("orderbook.200.{}", &config.trade_symbol),
+            ])
+            .await;
 
-        Self {
-            ws: public_ws,
-            handler: None,
-        }
+        Self { ws: public_ws }
     }
 
     async fn open_stream<'a>(
         &'a mut self,
     ) -> impl Stream<Item = Result<MultiMarketMessage, String>> + 'a + Send {
-        self.ws.connect().await;
-        
-        let mut s = Box::pin(self.ws.open_stream().await);
-
-        stream! {
-            while let Some(message) = s.next().await {
-                match message {
-                    Ok(m) => {
-                        if let ReceiveMessage::Text(m) = m {
-                            match Self::parse_message(m) {
-                                Err(e) => {
-                                    println!("Parse Error: {:?}", e);
-                                    continue;
-                                }
-                                Ok(m) => {
-                                    let market_message = Self::convert_ws_message(m);
-
-                                    match market_message
-                                    {
-                                        Err(e) => {
-                                            println!("Convert Error: {:?}", e);
-                                            continue;
-                                        }
-                                        Ok(m) => {
-                                            yield Ok(m);
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    Err(e) => {
-                            println!("Receive Error: {:?}", e);
-                    }
-                }
-            }
-        }
+        self.ws.events(|text| {
+            let message: BybitPublicWsMessage = serde_json::from_str(text)?;
+            Ok(Some(message.into()))
+        })
     }
 }
-    
+
 impl BybitPublicWsClient {
+    pub async fn connect(&mut self) -> anyhow::Result<()> {
+        self.ws.start_managed().await
+    }
+
     fn public_url(server: &ExchangeConfig, config: &MarketConfig) -> String {
         format!(
             "{}/{}",
             server.get_public_ws_server(),
             config.trade_category
         )
-    }
-
-    fn parse_message(message: String) -> Result<BybitPublicWsMessage, String> {
-        let m = serde_json::from_str::<BybitPublicWsMessage>(&message);
-
-        if m.is_err() {
-            log::warn!("Error in serde_json::from_str: {:?}", message);
-            return Err(format!("Error in serde_json::from_str: {:?}", message));
-        }
-
-        Ok(m.unwrap())
-    }
-
-    fn convert_ws_message(message: BybitPublicWsMessage) -> Result<MultiMarketMessage, String> {
-        Ok(message.into())
     }
 }
 
@@ -184,7 +127,7 @@ pub struct BybitPrivateWsClient {
 
 impl BybitPrivateWsClient {
     pub async fn new(server: &ExchangeConfig) -> Self {
-        let dummy_config = BybitConfig::BTCUSDT();
+        let dummy_config = MarketConfig::default();
 
         let mut private_ws = AutoConnectClient::new(
             server,
@@ -199,10 +142,7 @@ impl BybitPrivateWsClient {
         );
 
         private_ws
-            .subscribe(&vec![
-                "order".to_string(),
-                "wallet".to_string(),
-            ])
+            .subscribe(&vec!["order".to_string(), "wallet".to_string()])
             .await;
 
         Self { ws: private_ws }
@@ -214,102 +154,35 @@ impl BybitPrivateWsClient {
         let time_stamp = (NOW() / 1_000) + 1_000 * 10; // 10 seconds in the future
         let sign = hmac_sign(&secret_key, &format!("GET/realtime{}", time_stamp));
 
-        let message = BybitWsOpMessage {
-            op: "auth".to_string(),
-            args: vec![api_key.to_string(), time_stamp.to_string(), sign],
-            id: NOW() % 1_000,
-        };
-
-        message.to_string()
+        serde_json::json!({"op":"auth","args":[api_key,time_stamp,sign]}).to_string()
     }
 
-    pub async fn connect(&mut self) {
-        self.ws.connect().await
+    pub async fn connect(&mut self) -> anyhow::Result<()> {
+        self.ws.start_managed().await
     }
 
     pub async fn open_stream<'a>(
         &'a mut self,
     ) -> impl Stream<Item = Result<MultiMarketMessage, String>> + 'a {
-        let mut s = Box::pin(self.ws.open_stream().await);
-
-        stream! {
-
-
-
-            while let Some(message) = s.next().await {
-                match message {
-                    Ok(m) => {
-                        if let ReceiveMessage::Text(m) = m {
-                            let m = Self::parse_message(m);
-
-                            match m {
-                                Err(e) => {
-                                    println!("Parse Error: {:?}", e);
-                                    continue;
-                                }
-                                Ok(m) => {
-                                    match m {
-                                        BybitUserWsMessage::status(s) => {
-                                            let control: ControlMessage = s.into();
-                                            log::debug!("status message: {:?}", control);
-                                            yield Ok(MultiMarketMessage::Control(control));
-                                        }
-                                        BybitUserWsMessage::pong(p) => {
-                                            log::debug!("pong message: {:?}", p);
-                                        }
-                                        BybitUserWsMessage::message(m) => {
-                                            match m {
-                                                BybitUserMessage::order { data, .. } => {
-                                                    // New, cancellation and rejection may have no execution.
-                                                    let orders = data.iter().map(|o| o.into()).collect();
-                                                    yield Ok(MultiMarketMessage::Order(orders));
-                                                }
-                                                // The order topic includes cumulative executions.
-                                                BybitUserMessage::execution { .. } => {}
-                                                BybitUserMessage::wallet {
-                                                    id,
-                                                    creationTime,
-                                                    data,
-                                                } => {
-                                                    let mut coins = AccountCoins::new();
-                                                    for account in data {
-                                                        let mut account_coins: AccountCoins = account.into();
-                                                        coins.append(account_coins);
-                                                    }
-                                                    yield Ok(MultiMarketMessage::Account(coins));
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    Err(e) => {
-                        println!("Data Receive Error: {:?}", e);
-                        continue;
-                    }
+        self.ws.events(|text| {
+            let event: BybitUserWsMessage = serde_json::from_str(text)?;
+            let message = match event {
+                BybitUserWsMessage::status(s) => MultiMarketMessage::Control(s.into()),
+                BybitUserWsMessage::pong(_) => return Ok(None),
+                BybitUserWsMessage::message(BybitUserMessage::order { data, .. }) => {
+                    MultiMarketMessage::Order(data.iter().map(|o| o.into()).collect())
                 }
-            }
-        }
-    }
-
-    fn parse_message(message: String) -> Result<BybitUserWsMessage, String> {
-        let m = serde_json::from_str::<BybitUserWsMessage>(&message);
-
-        if m.is_err() {
-            log::warn!("Error in serde_json::from_str: {:?}", message);
-            return Err(format!("Error in serde_json::from_str: {:?}", message));
-        }
-
-        Ok(m.unwrap())
-    }
-
-    fn merge_order_and_execution(
-        orders: &Vec<BybitOrderStatus>,
-        executions: &Vec<BybitExecution>,
-    ) -> Vec<Order> {
-        merge_order_and_execution(orders, executions)
+                BybitUserWsMessage::message(BybitUserMessage::execution { .. }) => return Ok(None),
+                BybitUserWsMessage::message(BybitUserMessage::wallet { data, .. }) => {
+                    let mut coins = AccountCoins::new();
+                    for account in data {
+                        coins.append(account.into());
+                    }
+                    MultiMarketMessage::Account(coins)
+                }
+            };
+            Ok(Some(message))
+        })
     }
 }
 
@@ -354,7 +227,7 @@ mod bybit_ws_test {
 
         let mut ws = BybitPrivateWsClient::new(&server).await;
 
-        ws.connect().await;
+        ws.connect().await.unwrap();
 
         let mut stream = Box::pin(ws.open_stream().await);
 
@@ -367,4 +240,22 @@ mod bybit_ws_test {
             }
         }
     }
+}
+#[test]
+fn capabilities_bybit_subscription() {
+    let request = r#"{"op":"subscribe","req_id":"1"}"#;
+    assert!(BybitWsOpMessage::acknowledge(
+        request,
+        r#"{"op":"subscribe","req_id":"1","success":true}"#
+    )
+    .is_ok());
+    assert!(BybitWsOpMessage::acknowledge(
+        request,
+        r#"{"op":"subscribe","req_id":"2","success":true}"#
+    )
+    .is_err());
+    assert!(
+        BybitWsOpMessage::acknowledge(r#"{"op":"auth"}"#, r#"{"op":"auth","success":false}"#)
+            .is_err()
+    );
 }

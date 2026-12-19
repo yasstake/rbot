@@ -14,8 +14,15 @@ fn simulated_events_respect_mode_and_order_permission() {
 production = False
 enable_order_with_my_own_risk = False
 events = []
-def open_market_stream(): events.append('market')
-def open_user_stream(): events.append('user')
+market_stream_ready = user_stream_ready = False
+def open_market_stream():
+    global market_stream_ready
+    events.append('market')
+    market_stream_ready = True
+def open_user_stream():
+    global user_stream_ready
+    events.append('user')
+    user_stream_ready = True
 def download(*args, **kwargs): events.append('download')
 def get_open_orders(config): return []
 def limit_order(*args): events.append('limit'); return []

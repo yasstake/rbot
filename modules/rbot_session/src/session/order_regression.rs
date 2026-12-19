@@ -59,6 +59,7 @@ fn expiry_requires_cancel_acknowledgement() {
             py,
             c"
 production = False
+market_stream_ready = user_stream_ready = True
 enable_order_with_my_own_risk = True
 calls = []
 def cancel_order(config, order_id):
@@ -285,6 +286,7 @@ fn capabilities_session_matches_only_acknowledged_orders() {
             py,
             c"
 production = False
+market_stream_ready = user_stream_ready = True
 enable_order_with_my_own_risk = True
 def get_open_orders(config): return []
 def capabilities(config): return {'client_order_id': {'supported': False}}
@@ -347,6 +349,7 @@ fn real_mock<'py>(
         py,
         c"
 production = False
+market_stream_ready = user_stream_ready = True
 enable_order_with_my_own_risk = True
 sends = []
 cancels = []
@@ -511,5 +514,30 @@ fn timeout_resolved_immediately_and_rejected_order_cannot_reopen() {
             .on_message(&rbot_lib::common::MarketMessage::Order(stale))
             .is_empty());
         assert_eq!(ex.getattr("sends").unwrap().len().unwrap(), 1);
+    });
+}
+
+#[test]
+fn disconnected_stream_blocks_new_order_but_not_cancel() {
+    Python::initialize();
+    Python::attach(|py| {
+        let (ex, mut session, _) = real_mock(py, c"offline_stream_gate");
+        for property in ["market_stream_ready", "user_stream_ready"] {
+            ex.setattr(property, false).unwrap();
+            let err = session
+                .real_limit_order("Buy".into(), dec!(100), dec!(1))
+                .unwrap_err();
+            assert!(err.to_string().contains(property));
+            assert!(session.real_market_order("Buy".into(), dec!(1)).is_err());
+            assert!(session.get_pending_order_ids().is_empty());
+            ex.setattr(property, true).unwrap();
+        }
+        assert_eq!(ex.getattr("sends").unwrap().len().unwrap(), 0);
+        session
+            .real_limit_order("Buy".into(), dec!(100), dec!(1))
+            .unwrap();
+        ex.setattr("user_stream_ready", false).unwrap();
+        session.cancel_order("42").unwrap();
+        assert_eq!(ex.getattr("cancels").unwrap().len().unwrap(), 1);
     });
 }

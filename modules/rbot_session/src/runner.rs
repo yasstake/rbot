@@ -251,6 +251,7 @@ impl Runner {
         let agent_id = self.agent_id.clone();
 
         if client {
+            Session::require_streams(exchange, market)?;
             let receiver =
                 UdpReceiver::open_channel(&exchange_name, &category, &symbol, &agent_id)?;
 
@@ -333,6 +334,7 @@ impl Runner {
 
             if self.execute_mode == ExecuteMode::Real {
                 exchange.call_method0("open_user_stream")?;
+                Session::require_streams(exchange, market)?;
 
                 if self.verbose {
                     println!("--- open user stream ---");
@@ -644,7 +646,28 @@ impl Runner {
             flush_log();
         }
 
-        // TODO: retrive session id.
+        // Subscribe before REST synchronization and on_init, including orders without client IDs.
+        let private = if self.execute_mode == ExecuteMode::Real && exchange.hasattr("_user_feed")? {
+            let feed = exchange.getattr("_user_feed")?;
+            let feed = feed.extract::<pyo3::PyRef<'_, rbot_lib::common::UserFeed>>().map_err(PyErr::from)?;
+            Some(feed.subscribe(&self.config))
+        } else {
+            None
+        };
+        let receive = || {
+            let Some(feed) = &private else { return receiver.recv(); };
+            loop {
+                crossbeam_channel::select! {
+                    recv(feed.receiver) -> event => return event,
+                    recv(receiver) -> event => match event? {
+                        // Only this exchange instance may supply private events.
+                        MarketMessage::Order(_) | MarketMessage::Account(_) => continue,
+                        public => return Ok(public),
+                    }
+                }
+            }
+        };
+
         let py_session = self.create_session(exchange, market, client_mode, log_memory, log_file)?;
 
         self.call_agent_on_init(&agent, &py_session)?;
@@ -652,7 +675,7 @@ impl Runner {
 
         // warm up loop
         let mut warm_up_step: i64 = 1;
-        while let Ok(message) = receiver.recv() {
+        while let Ok(message) = receive() {
             self.execute_message_update_session(&py_session, &message)?;
 
             log::debug!("warm up loop {:?}:{:?}", warm_up_step, message);
@@ -672,7 +695,7 @@ impl Runner {
         let mut remain_time: i64 = 0;
         let loop_start_time = NOW();
 
-        while let Ok(message) = receiver.recv() {
+        while let Ok(message) = receive() {
             //------- MAIN LOOP ---------
             self.execute_message(&py_session, agent, &message, interval_sec)?;
             self.loop_count += 1;

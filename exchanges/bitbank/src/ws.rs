@@ -1,21 +1,21 @@
 use async_stream::stream;
 use futures::{Stream, StreamExt};
-use pubnub::{subscribe::{EventEmitter, EventSubscriber, SubscriptionParams, Update}, Keyset, PubNubClient, PubNubClientBuilder};
+use pubnub::{
+    subscribe::{EventEmitter, EventSubscriber, SubscriptionParams, Update},
+    Keyset, PubNubClientBuilder,
+};
 use serde::{Deserialize, Serialize};
-use tokio::task::JoinHandle;
-
 
 use rbot_lib::{
-    common::{ExchangeConfig, MarketConfig, MultiMarketMessage, Trade, BoardTransfer, ControlMessage},
-    net::{AutoConnectClient, ReceiveMessage, WsOpMessage, WebSocketClient},
+    common::{ExchangeConfig, MarketConfig, MultiMarketMessage},
+    net::{AutoConnectClient, WebSocketClient, WsOpMessage},
 };
 
-use crate::{BitbankPrivateStreamKey, BitbankPrivateWsMessage, BitbankPublicWsMessage, BitbankRestApi };
+use crate::{BitbankPrivateWsMessage, BitbankPublicWsMessage, BitbankRestApi};
 
 const PING_INTERVAL_SEC: i64 = 15;
 const SWITCH_INTERVAL_SEC: i64 = 60 * 60;
 const SYNC_WAIT_RECORDS: i64 = 100;
-const SYNC_WAIT_RECORDS_FOR_PRIVATE: i64 = 100;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct BitbankWsOpMessage {
@@ -29,6 +29,10 @@ fn public_rooms(config: &MarketConfig) -> Vec<String> {
 }
 
 impl WsOpMessage for BitbankWsOpMessage {
+    fn event_room(text: &str) -> anyhow::Result<String> {
+        Ok(BitbankPublicWsMessage::from_str(text)?.room_name)
+    }
+
     fn new() -> Self {
         Self { rooms: Vec::new() }
     }
@@ -38,7 +42,8 @@ impl WsOpMessage for BitbankWsOpMessage {
     }
 
     fn make_message(&self) -> Vec<String> {
-        self.rooms.iter()
+        self.rooms
+            .iter()
             .map(|room| format!("42{}", serde_json::json!(["join-room", room])))
             .collect()
     }
@@ -51,10 +56,13 @@ impl WsOpMessage for BitbankWsOpMessage {
 pub struct BitbankPublicWsClient {
     ws: AutoConnectClient<BitbankWsOpMessage>,
     config: MarketConfig,
-    _handler: Option<JoinHandle<()>>,
 }
 
 impl BitbankPublicWsClient {
+    pub async fn connect(&mut self) -> anyhow::Result<()> {
+        self.ws.start_managed().await
+    }
+
     pub async fn new(server: &ExchangeConfig, config: &MarketConfig) -> Self {
         let url = server.get_public_ws_server();
 
@@ -76,7 +84,6 @@ impl BitbankPublicWsClient {
         Self {
             ws: public_ws,
             config: config.clone(),
-            _handler: None,
         }
     }
 
@@ -84,24 +91,18 @@ impl BitbankPublicWsClient {
         &'a mut self,
     ) -> impl Stream<Item = Result<MultiMarketMessage, String>> + 'a + Send {
         let rooms = public_rooms(&self.config);
-        let mut incoming = Box::pin(self.ws.open_stream().await);
-        stream! {
-            while let Some(message) = incoming.next().await {
-                match message {
-                    Ok(ReceiveMessage::Text(text)) => {
-                        yield parse_public_event(&rooms, &text).map_err(|err| err.to_string());
-                    }
-                    Ok(_) => {}
-                    Err(err) => yield Err(err),
-                }
-            }
-        }
+        self.ws
+            .events(move |text| parse_public_event(&rooms, text).map(Some))
     }
 }
 
 fn parse_public_event(rooms: &[String], text: &str) -> anyhow::Result<MultiMarketMessage> {
     let message = BitbankPublicWsMessage::from_str(text)?;
-    anyhow::ensure!(rooms.contains(&message.room_name), "unexpected Bitbank room {}", message.room_name);
+    anyhow::ensure!(
+        rooms.contains(&message.room_name),
+        "unexpected Bitbank room {}",
+        message.room_name
+    );
     Ok(message.into())
 }
 
@@ -120,28 +121,27 @@ impl WebSocketClient for BitbankPublicWsClient {
 const PUBNUB_SUB_KEY: &str = "sub-c-ecebae8e-dd60-11e6-b6b1-02ee2ddab7fe";
 
 pub struct BitbankPrivateStreamClient {
-    _system_handler: Option<JoinHandle<()>>,
+    server: ExchangeConfig,
+    incoming: Option<futures::stream::BoxStream<'static, Result<MultiMarketMessage, String>>>,
 }
 
 impl BitbankPrivateStreamClient {
     pub async fn new(server: &ExchangeConfig) -> Self {
         Self {
-            _system_handler: None,
+            server: server.clone(),
+            incoming: None,
         }
     }
 
-    pub async fn open_stream<'a>(
-        &'a mut self,
-    ) -> impl Stream<Item = Result<MultiMarketMessage, String>> + 'a + Send {
-        let server = match ExchangeConfig::open("bitbank", true) {
-            Ok(s) => s,
-            Err(e) => return futures::stream::once(async move { Err(format!("Failed to open config: {}", e)) }).boxed(),
-        };
-
-        let keys = BitbankRestApi::new(&server)
+    pub async fn connect(&mut self) -> anyhow::Result<()> {
+        use pubnub::subscribe::ConnectionStatus;
+        let keys = BitbankRestApi::new(&self.server)
             .get_private_stream_key()
-            .await.unwrap();
-
+            .await?;
+        anyhow::ensure!(
+            !keys.pubnub_channel.is_empty() && !keys.pubnub_token.is_empty(),
+            "missing PubNub subscription credentials"
+        );
         let pubnub = PubNubClientBuilder::with_reqwest_transport()
             .with_keyset(Keyset {
                 subscribe_key: PUBNUB_SUB_KEY,
@@ -149,50 +149,58 @@ impl BitbankPrivateStreamClient {
                 secret_key: None,
             })
             .with_user_id(&keys.pubnub_channel)
-            .build().unwrap();
-
+            .build()
+            .map_err(|_| anyhow::anyhow!("PubNub client initialization failed"))?;
         pubnub.set_token(keys.pubnub_token);
-
-        let subscription = pubnub.subscription(
-            SubscriptionParams{
-                channels: Some(&[&keys.pubnub_channel]),
-                channel_groups: None,
-                options: None,
-            }
-        );
-
+        let subscription = pubnub.subscription(SubscriptionParams {
+            channels: Some(&[&keys.pubnub_channel]),
+            channel_groups: None,
+            options: None,
+        });
+        let mut status = pubnub.status_stream();
+        let mut events = subscription.stream();
         subscription.subscribe();
-        
-        tokio::spawn(
-            pubnub
-                .status_stream()
-                .for_each(|status| async move { 
-                    println!("\nStatus: {:?}", status) 
-                }),
-        );
-
-        Box::pin(stream! {
-            while let Some(message) = subscription.stream().next().await {
-                match message {
-                    Update::Message(message) => {
-                        if let Ok(utf8_message) = String::from_utf8(message.data.clone()) {
-                            println!("\nmessage: {:?}", utf8_message);
-                            match Self::parse_message(utf8_message) {
-                                Ok(parsed) => match Self::convert_ws_message(parsed) {
-                                    Ok(converted) => yield Ok(converted),
-                                    Err(e) => yield Err(format!("Failed to convert message: {}", e)),
-                                },
-                                Err(e) => yield Err(format!("Failed to parse message: {}", e)),
-                            }
+        loop {
+            match status.next().await {
+                Some(ConnectionStatus::Connected | ConnectionStatus::Reconnected) => break,
+                Some(ConnectionStatus::SubscriptionChanged { .. }) => continue,
+                _ => anyhow::bail!("Bitbank private subscription failed"),
+            }
+        }
+        self.incoming = Some(Box::pin(stream! {
+            let _subscription = subscription;
+            let _client = pubnub;
+            loop {
+                tokio::select! {
+                    biased;
+                    state = status.next() => match state {
+                        Some(ConnectionStatus::Connected | ConnectionStatus::Reconnected | ConnectionStatus::SubscriptionChanged { .. }) => {}
+                        _ => { yield Err("Bitbank private stream disconnected".into()); break; }
+                    },
+                    event = events.next() => match event {
+                        Some(Update::Message(m)) => {
+                            let parsed = String::from_utf8(m.data.clone()).map_err(anyhow::Error::from)
+                                .and_then(Self::parse_message).and_then(Self::convert_ws_message);
+                            yield parsed.map_err(|_| "invalid Bitbank private event".to_string());
                         }
-                    }
-                    Update::Signal(message) => {
-                    }
-                    _ => {
+                        Some(_) => {}
+                        None => break,
                     }
                 }
             }
-        })
+        }));
+        Ok(())
+    }
+
+    pub async fn open_stream(
+        &mut self,
+    ) -> futures::stream::BoxStream<'static, Result<MultiMarketMessage, String>> {
+        if self.incoming.is_none() {
+            if let Err(err) = self.connect().await {
+                return futures::stream::once(async move { Err(err.to_string()) }).boxed();
+            }
+        }
+        self.incoming.take().expect("connected PubNub subscription")
     }
 }
 
@@ -220,7 +228,6 @@ impl WebSocketClient for BitbankPrivateStreamClient {
     }
 }
 
-
 #[cfg(test)]
 mod tests {
     use rbot_lib::common::init_debug_log;
@@ -239,7 +246,6 @@ mod tests {
         let stream = client.open_stream().await;
         let mut stream = Box::pin(stream);
 
-
         for _i in 0..10 {
             let message = stream.next().await;
             println!("{:?}", message.unwrap());
@@ -253,10 +259,13 @@ fn capabilities_bitbank_rooms() -> anyhow::Result<()> {
     let rooms = public_rooms(&config);
     let mut op = BitbankWsOpMessage::new();
     op.add_params(&rooms);
-    assert_eq!(op.make_message(), [
-        r#"42["join-room","depth_diff_btc_jpy"]"#,
-        r#"42["join-room","transactions_btc_jpy"]"#,
-    ]);
+    assert_eq!(
+        op.make_message(),
+        [
+            r#"42["join-room","depth_diff_btc_jpy"]"#,
+            r#"42["join-room","transactions_btc_jpy"]"#,
+        ]
+    );
     let event = r#"["message",{"room_name":"depth_diff_btc_jpy","message":{"data":{"a":[],"b":[["100","1"]],"t":1570080270100,"s":"123"}}}]"#;
     let MultiMarketMessage::Orderbook(board) = parse_public_event(&rooms, event)? else {
         panic!("expected order book")

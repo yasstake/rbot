@@ -26,13 +26,13 @@ impl BinanceServerConfig {
         let public_ws_server = if production {
             "wss://stream.binance.com:9443/ws"            
         } else {
-            "wss://testnet.binance.vision/ws"
+            "wss://stream.testnet.binance.vision/ws"
         };
 
         let private_ws_server = if production {
-            "wss://stream.binance.com:9443"            
+            "wss://ws-api.binance.com:443/ws-api/v3"
         } else {
-            "wss://testnet.binance.vision"
+            "wss://ws-api.testnet.binance.vision/ws-api/v3"
         };
 
         ExchangeConfig::new(

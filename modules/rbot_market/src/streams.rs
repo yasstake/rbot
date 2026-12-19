@@ -35,42 +35,145 @@ pub async fn publish_market_stream(
                 board.write().unwrap().update(&update);
             }
             Ok(MultiMarketMessage::Control(control)) if !control.status => {
-                log::error!("Market stream: {control:?}");
+                log::error!("Market subscription rejected");
+                break;
             }
-            Err(err) => log::error!("Market stream: {err}"),
+            Err(err) => {
+                log::error!("Market stream: {err}");
+                break;
+            }
             _ => {}
         }
     }
 }
 
 pub async fn publish_user_stream(
-    exchange: String,
+    feed: rbot_lib::common::UserFeed,
     stream: impl Stream<Item = Result<MultiMarketMessage, String>>,
 ) {
-    let hub = MARKET_HUB.open_channel();
     tokio::pin!(stream);
     while let Some(message) = stream.next().await {
         match message {
             Ok(MultiMarketMessage::Order(orders)) => {
                 for order in orders {
-                    let _ = hub.send(BroadcastMessage {
-                        exchange: exchange.clone(),
-                        category: order.category.clone(),
-                        symbol: order.symbol.clone(),
-                        msg: MarketMessage::Order(order),
-                    });
+                    feed.publish(MarketMessage::Order(order));
                 }
             }
             Ok(MultiMarketMessage::Account(account)) => {
-                let _ = hub.send(BroadcastMessage {
-                    exchange: exchange.clone(),
-                    category: String::new(),
-                    symbol: String::new(),
-                    msg: MarketMessage::Account(account),
-                });
+                feed.publish(MarketMessage::Account(account))
             }
-            Err(err) => log::error!("User stream: {err}"),
+            Ok(MultiMarketMessage::Control(control)) if !control.status => break,
+            Err(_) => {
+                log::error!("User stream interrupted");
+                break;
+            }
             _ => {}
         }
     }
+}
+
+use std::{
+    future::Future,
+    sync::atomic::{AtomicBool, Ordering},
+    time::Duration,
+};
+
+/// Owns one feed. A successful connect includes authentication and subscriptions.
+pub struct ManagedStream {
+    ready: Arc<AtomicBool>,
+    task: tokio::task::JoinHandle<()>,
+}
+
+impl Drop for ManagedStream {
+    fn drop(&mut self) {
+        self.ready.store(false, Ordering::Release);
+        self.task.abort();
+    }
+}
+
+impl ManagedStream {
+    pub fn ready(&self) -> bool {
+        !self.task.is_finished() && self.ready.load(Ordering::Acquire)
+    }
+
+    pub fn running(slot: &Option<Self>) -> anyhow::Result<bool> {
+        match slot {
+            Some(feed) if feed.ready() => Ok(true),
+            Some(feed) if !feed.task.is_finished() => anyhow::bail!("stream reconnecting"),
+            _ => Ok(false),
+        }
+    }
+
+    pub async fn start<C, F, T, P, R>(connect: C, publish: P) -> anyhow::Result<Self>
+    where
+        C: Fn() -> F + Send + 'static,
+        F: Future<Output = anyhow::Result<T>> + Send,
+        T: Send + 'static,
+        P: Fn(T) -> R + Send + 'static,
+        R: Future<Output = ()> + Send,
+    {
+        use tokio::time::{sleep, timeout};
+        const DEADLINE: Duration = Duration::from_secs(30);
+        let mut client = timeout(DEADLINE, connect())
+            .await
+            .map_err(|_| anyhow::anyhow!("stream subscription timed out"))??;
+        let ready = Arc::new(AtomicBool::new(true));
+        let state = ready.clone();
+        let task = tokio::spawn(async move {
+            let mut delay = 1;
+            loop {
+                let started = tokio::time::Instant::now();
+                publish(client).await;
+                state.store(false, Ordering::Release);
+                if started.elapsed() >= Duration::from_secs(60) {
+                    delay = 1;
+                }
+                loop {
+                    log::warn!("Stream offline. Retrying in {delay}s");
+                    sleep(Duration::from_secs(delay)).await;
+                    delay = (delay * 2).min(30);
+                    if let Ok(Ok(connected)) = timeout(DEADLINE, connect()).await {
+                        client = connected;
+                        state.store(true, Ordering::Release);
+                        break;
+                    }
+                }
+            }
+        });
+        Ok(Self { ready, task })
+    }
+}
+
+#[macro_export]
+macro_rules! managed_user_stream {
+    ($owner:expr, $client:ty) => {{
+        if !$crate::ManagedStream::running(&$owner.user_handler)? {
+            let server = $owner.server_config.clone();
+            anyhow::ensure!(
+                !server.get_api_key().is_empty() && !server.get_api_secret().is_empty(),
+                "missing private stream credentials"
+            );
+            let feed = $owner.user_feed.clone();
+            $owner.user_handler = Some(
+                $crate::ManagedStream::start(
+                    move || {
+                        let server = server.clone();
+                        async move {
+                            let mut ws = <$client>::new(&server).await;
+                            ws.connect().await?;
+                            Ok(ws)
+                        }
+                    },
+                    move |mut ws| {
+                        let feed = feed.clone();
+                        async move {
+                            $crate::publish_user_stream(feed, ws.open_stream().await).await;
+                        }
+                    },
+                )
+                .await?,
+            );
+        }
+        Ok(())
+    }};
 }

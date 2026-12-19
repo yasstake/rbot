@@ -158,7 +158,14 @@ async fn refusal_precedes_transport_and_retry() -> anyhow::Result<()> {
         .unwrap_err()
         .is::<UnsupportedOperation>());
     let err = probe
-        .new_order(&config, OrderSide::Unknown, dec!(100), dec!(1), OrderType::Limit, None)
+        .new_order(
+            &config,
+            OrderSide::Unknown,
+            dec!(100),
+            dec!(1),
+            OrderType::Limit,
+            None,
+        )
         .await
         .unwrap_err();
     assert_eq!(err.to_string(), "unknown order side");
@@ -172,5 +179,62 @@ async fn refusal_precedes_transport_and_retry() -> anyhow::Result<()> {
     probe.stream = true;
     probe.async_start_user_stream().await?;
     assert_eq!((probe.sends.get(), probe.connections), (1, 1));
+    Ok(())
+}
+
+#[tokio::test]
+async fn subscription_failure_does_not_start_publisher() {
+    let result = rbot_market::ManagedStream::start(
+        || async { anyhow::bail!("subscription refused") },
+        |_: ()| async { panic!("unconfirmed feed was published") },
+    )
+    .await;
+    assert!(matches!(result, Err(err) if err.to_string() == "subscription refused"));
+}
+
+#[tokio::test]
+async fn disconnected_feed_waits_for_another_ack() -> anyhow::Result<()> {
+    use std::{sync::Arc, time::Duration};
+    use tokio::sync::{Notify, Semaphore};
+    let permits = Arc::new(Semaphore::new(1));
+    let disconnect = Arc::new(Notify::new());
+    let feed = rbot_market::ManagedStream::start(
+        {
+            let permits = permits.clone();
+            move || {
+                let permits = permits.clone();
+                async move {
+                    permits.acquire().await?.forget();
+                    Ok(())
+                }
+            }
+        },
+        {
+            let disconnect = disconnect.clone();
+            move |_| {
+                let disconnect = disconnect.clone();
+                async move { disconnect.notified().await }
+            }
+        },
+    )
+    .await?;
+    assert!(feed.ready());
+    disconnect.notify_one();
+    tokio::time::timeout(Duration::from_secs(2), async {
+        while feed.ready() {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await?;
+    let slot = Some(feed);
+    assert!(rbot_market::ManagedStream::running(&slot).is_err());
+    permits.add_permits(1);
+    tokio::time::timeout(Duration::from_secs(4), async {
+        while !slot.as_ref().unwrap().ready() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await?;
+    assert!(rbot_market::ManagedStream::running(&slot)?);
     Ok(())
 }

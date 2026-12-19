@@ -87,6 +87,16 @@ macro_rules! python_exchange {
                 BLOCK_ON(async { OrderInterfaceImpl::get_account(self).await })
             }
 
+            #[getter]
+            fn _user_feed(&self) -> rbot_lib::common::UserFeed {
+                self.user_feed.clone()
+            }
+
+            #[getter]
+            pub fn user_stream_ready(&self) -> bool {
+                self.user_handler.as_ref().is_some_and($crate::ManagedStream::ready)
+            }
+
             pub fn open_user_stream(&mut self) -> anyhow::Result<()> {
                 BLOCK_ON(async { OrderInterfaceImpl::async_start_user_stream(self).await })
             }
@@ -268,6 +278,11 @@ macro_rules! python_market {
                 MarketImpl::open_backtest_channel(self, time_from, time_to)
             }
 
+            #[getter]
+            fn market_stream_ready(&self) -> bool {
+                self.public_handler.as_ref().is_some_and($crate::ManagedStream::ready)
+            }
+
             fn open_market_stream(&mut self) -> anyhow::Result<()> {
                 BLOCK_ON(async {
                     self.async_start_market_stream().await
@@ -358,7 +373,7 @@ macro_rules! market_adapter {
 
             async fn connect_market_stream(&mut self, _: $crate::StreamDispatch) -> anyhow::Result<()>
             {
-                if self.public_handler.as_ref().is_some_and(|task| !task.is_finished()) {
+                if $crate::ManagedStream::running(&self.public_handler)? {
                     log::info!("market stream is already running.");
                     return Ok(());
                 }
@@ -373,7 +388,7 @@ macro_rules! market_adapter {
                 let server_config = self.server_config.clone();
                 let config = self.config.clone();
 
-                let mut public_ws = $ws::new(&server_config, &config).await;
+
                 if rbot_lib::net::RestApi::capabilities(&self.api, Some(&config)).support(rbot_lib::net::Capability::BoardSnapshot)
                     == rbot_lib::net::Support::Supported
                 {
@@ -381,11 +396,24 @@ macro_rules! market_adapter {
                         log::warn!("Initial board snapshot failed: {err}");
                     }
                 }
-                self.public_handler = Some(tokio::task::spawn(async move {
-                    $crate::publish_market_stream(
-                        config, db_channel, orderbook, public_ws.open_stream().await,
-                    ).await;
-                }));
+                let market = config.clone();
+                self.public_handler = Some($crate::ManagedStream::start(
+                    move || {
+                        let server = server_config.clone();
+                        let config = market.clone();
+                        async move {
+                            let mut ws = $ws::new(&server, &config).await;
+                            ws.connect().await?;
+                            Ok(ws)
+                        }
+                    },
+                    move |mut ws| {
+                        let (config, db, board) = (config.clone(), db_channel.clone(), orderbook.clone());
+                        async move {
+                            $crate::publish_market_stream(config, db, board, ws.open_stream().await).await;
+                        }
+                    },
+                ).await?);
 
                 Ok(())
             }

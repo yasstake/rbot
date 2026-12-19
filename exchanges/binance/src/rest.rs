@@ -13,7 +13,7 @@ use rbot_lib::{
     common::{
         flush_log, hmac_sign, split_yyyymmdd, AccountCoins, BoardTransfer, Kline, LogStatus,
         MarketConfig, MicroSec, Order, OrderSide, OrderType, ExchangeConfig, Trade, NOW,
-    }, db::KEY, net::{rest_delete, rest_get, rest_post, rest_put, RestApi, RestPage}
+    }, db::KEY, net::{rest_delete, rest_get, rest_post, RestApi, RestPage}
 };
 use rust_decimal::Decimal;
 use serde_json::Value;
@@ -432,33 +432,6 @@ impl BinanceRestApi {
         return format!("{}&signature={}", message, sign);
     }
 
-    async fn post_key(&self, path: &str, body: &str) -> anyhow::Result<Value> {
-        let server = &self.server_config;
-        let api_key = server.get_api_key().extract();
-
-        let mut headers: Vec<(&str, &str)> = vec![];
-        headers.push(("X-MBX-APIKEY", &api_key));
-        let result = rest_post(&server.get_public_api(), path, headers, body)
-            .await
-            .with_context(|| format!("post_key error {}/{}", server.get_public_api(), path))?;
-
-        Self::parse_binance_result(result)
-    }
-
-    async fn put_key(&self, path: &str, body: &str) -> anyhow::Result<Value> {
-        let server = &self.server_config;
-
-        let api_key = server.get_api_key().extract();
-
-        let mut headers: Vec<(&str, &str)> = vec![];
-        headers.push(("X-MBX-APIKEY", &api_key));
-        let result = rest_put(&server.get_public_api(), path, headers, body)
-            .await
-            .with_context(|| format!("post_key error {}/{}", server.get_public_api(), path))?;
-
-        Self::parse_binance_result(result)
-    }
-
     pub async fn delete_sign(&self, path: &str, body: &str) -> anyhow::Result<Value> {
         let server = &self.server_config;
 
@@ -502,37 +475,6 @@ impl BinanceRestApi {
         }
 
         Ok(v)
-    }
-
-    pub async fn create_listen_key(&self) -> anyhow::Result<String> {
-        let message = self
-            .post_key("/api/v3/userDataStream", "")
-            .await
-            .with_context(|| format!("create_listen_key error"))?;
-
-        if message.get("listenKey").is_some() {
-            let listen_key = message.get("listenKey").unwrap().as_str().unwrap();
-            return Ok(listen_key.to_string());
-        } else {
-            let err_message = format!("listenKey is not found {}", message);
-            return Err(anyhow!(err_message));
-        }
-    }
-
-    pub async fn extend_listen_key(&self, key: &str) -> anyhow::Result<()> {
-        let path = format!("/api/v3/userDataStream?listenKey={}", key);
-        let _message = self
-            .put_key(path.as_str(), "")
-            .await
-            .with_context(|| format!("extend_listen_key error"))?;
-
-        Ok(())
-    }
-
-    pub fn make_connect_url(&self, key: &str) -> String {
-        let server = &self.server_config;
-
-        format!("{}/ws/{}", server.get_public_ws_server(), key)
     }
 
     pub async fn get_historical_trades(
@@ -695,22 +637,6 @@ mod binance_api_test {
 
         Ok(())
     }
-
-    /*
-    #[tokio::test]
-    async fn test_crate_listen_key() -> anyhow::Result<()> {
-        let server = BinanceServerConfig::new(false);
-        let config = BinanceConfig::BTCUSDT();
-        let api = BinanceRestApi::new(&server);
-
-        init_debug_log();
-
-        let result = api.create_listen_key().await?;
-        println!("result: {:?}", result);
-
-        Ok(())
-    }
-    */
     #[tokio::test]
     async fn test_get_historical_trades() {
         let server = BinanceServerConfig::new(false);

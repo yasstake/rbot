@@ -16,7 +16,7 @@ use rbot_lib::db::TradeDataFrame;
 use rbot_lib::net::WebSocketClient as _;
 use rust_decimal::Decimal;
 // Copyright(c) 2022-2024. yasstake. All rights reserved.
-use tokio::task::JoinHandle;
+
 
 // use rbot_market::OrderInterface;
 use rbot_market::{generate_market_config, MarketImpl};
@@ -39,7 +39,8 @@ pub struct Binance {
     production: bool,
     enable_order: bool,
     server_config: ExchangeConfig,
-    user_handler: Option<JoinHandle<()>>,
+    user_handler: Option<rbot_market::ManagedStream>,
+    user_feed: rbot_lib::common::UserFeed,
     api: BinanceRestApi,
 }
 
@@ -56,6 +57,7 @@ rbot_market::python_exchange! { Binance,
             enable_order: false,
             server_config: server_config,
             user_handler: None,
+            user_feed: Default::default(),
             api: api,
         }
     }
@@ -98,17 +100,7 @@ impl OrderInterfaceImpl<BinanceRestApi> for Binance {
     }
 
     async fn connect_user_stream(&mut self, _: rbot_market::StreamDispatch) -> anyhow::Result<()> {
-        let exchange_name = BINANCE.to_string();
-        let server_config = self.server_config.clone();
-
-        self.user_handler = Some(tokio::task::spawn(async move {
-            let mut ws = BinancePrivateWsClient::new(&server_config).await;
-            ws.connect().await;
-
-            rbot_market::publish_user_stream(exchange_name, ws.open_stream().await).await;
-        }));
-
-        Ok(())
+        rbot_market::managed_user_stream!(self, BinancePrivateWsClient)
     }
     
 }
@@ -120,7 +112,7 @@ pub struct BinanceMarket {
     api: BinanceRestApi,
     pub db: Arc<Mutex<TradeDataFrame>>,
     pub board: Arc<RwLock<OrderBook>>,
-    pub public_handler: Option<tokio::task::JoinHandle<()>>,
+    pub public_handler: Option<rbot_market::ManagedStream>,
 }
 
 rbot_market::python_market! { BinanceMarket, BinancePublicWsClient,

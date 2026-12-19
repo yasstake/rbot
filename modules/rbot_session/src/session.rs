@@ -73,6 +73,7 @@ pub struct Session {
     real_account: AccountCoins,
     psudo_account: AccountCoins,
     exchange: Py<PyAny>,
+    live_market: Option<Py<PyAny>>,
     current_timestamp: MicroSec,
     current_clock_time: MicroSec,
     pub session_name: String,
@@ -150,6 +151,12 @@ impl Session {
             }
         };
 
+        let live_market = if execute_mode == ExecuteMode::Real {
+            Self::require_streams(exchange, market)?;
+            Some(market.clone().unbind())
+        } else {
+            None
+        };
         let production = exchange.getattr("production")?.extract::<bool>()?;
         let config = market.getattr("config")?.extract::<MarketConfig>()?;
 
@@ -167,6 +174,7 @@ impl Session {
             real_account: AccountCoins::default(),
             psudo_account: AccountCoins::default(),
             exchange: exchange.extract()?,
+            live_market,
             current_timestamp: 0,
             current_clock_time: 0,
             session_name,
@@ -824,6 +832,17 @@ impl Session {
                 order.client_order_id = id.to_owned();
             }
         }
+    }
+
+    pub(crate) fn require_streams(exchange: &Bound<PyAny>, market: &Bound<PyAny>) -> PyResult<()> {
+        for (object, property) in [(market, "market_stream_ready"), (exchange, "user_stream_ready")] {
+            if !object.hasattr(property)? || !object.getattr(property)?.extract::<bool>()? {
+                return Err(pyo3::exceptions::PyRuntimeError::new_err(format!(
+                    "Real mode requires confirmed subscriptions: {property} is not true"
+                )));
+            }
+        }
+        Ok(())
     }
 
     fn check_real_order_permission(&self, py: Python<'_>) -> PyResult<()> {

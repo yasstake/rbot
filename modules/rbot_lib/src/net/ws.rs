@@ -1,7 +1,6 @@
 // Copyright(c) 2022-2023. yasstake. All rights reserved.
 
 use async_stream::stream;
-use core::panic;
 use futures::stream::SplitSink;
 use futures::stream::SplitStream;
 use futures::SinkExt;
@@ -32,7 +31,20 @@ pub trait WebSocketClient {
     ) -> impl Stream<Item = Result<MultiMarketMessage, String>> + Send + 'a;
 }
 
+pub enum SubscriptionAck {
+    Accepted(Option<u64>),
+    Data,
+    Ignore,
+}
+
 pub trait WsOpMessage {
+    fn acknowledge(_request: &str, _reply: &str) -> anyhow::Result<SubscriptionAck> {
+        anyhow::bail!("subscription validation is not implemented")
+    }
+    fn event_room(_text: &str) -> anyhow::Result<String> {
+        anyhow::bail!("room validation is not implemented")
+    }
+
     fn new() -> Self;
     fn add_params(&mut self, params: &Vec<String>);
     fn to_string(&self) -> String;
@@ -63,7 +75,15 @@ pub struct SimpleWebsocket<U> {
     url_generator: Option<fn(&ExchangeConfig, &MarketConfig) -> String>,
     ping_interval_sec: i64,
     ping_thread: Option<tokio::task::JoinHandle<()>>,
-    socket_io_client: bool
+    socket_io_client: bool,
+    buffered: std::collections::VecDeque<ReceiveMessage>,
+    subscription_id: Option<u64>,
+}
+
+impl<U> Drop for SimpleWebsocket<U> {
+    fn drop(&mut self) {
+        if let Some(task) = self.ping_thread.take() { task.abort(); }
+    }
 }
 
 impl<U> SimpleWebsocket<U>
@@ -92,6 +112,8 @@ where
             url_generator, // url generator  for reconnect(auth url, if this parameter is set url parameter is ignores)
             ping_interval_sec,
             ping_thread: None,
+            buffered: Default::default(),
+            subscription_id: None,
             socket_io_client,
         }
     }
@@ -103,63 +125,74 @@ where
             self.url.clone()
         };
 
-        let client = connect_async(url).await;
-        if client.is_err() {
-            log::error!("Can't connect to {}", self.url);
-            panic!("Can't connect to {}", self.url);
-        }
-
-        log::debug!("Connected to the server");
-
-        let (socket, response) = client.unwrap();
-
-        log::debug!("Connected to the server");
-        log::debug!("Response HTTP code: {}", response.status());
-        log::debug!("Response contains the following headers:");
-
-        for (ref header, _value) in response.headers() {
-            log::debug!("* {}", header);
-        }
-
+        let (socket, _) = connect_async(url).await?;
         let (write_stream, read_stream) = socket.split();
         self.write_sream = Some(Arc::new(Mutex::new(write_stream)));
         self.read_stream = Some(read_stream);
         log::debug!("setup split stream");
 
-        // self.connection = Some(socket);
-
-        if self.init_fn.is_some() {
-            let message = (self.init_fn.as_ref().unwrap())(&self.server);
-            log::debug!("init message: {}", message);
-            self.send_text(message).await;
-
-            // receive accept message
-            let accept = self.receive_text().await;
-            log::debug!("accept message: {:?}", accept);
+        if let Some(auth) = self.init_fn {
+            self.request_ack(auth(&self.server)).await?;
         }
-
-        // skip control message if socket_io_client is true
+        let messages = self.subscribe_message.read().await.make_message();
         if self.socket_io_client {
-            let m = self.receive_text().await;
-            log::debug!("accept message: {:?}", m);
-        }
-
-        let message = self.subscribe_message.read().await.make_message();
-        if message.len() > 0 {
-            for m in message {
-                self.send_text(m).await;
-                // Socket.IO room joins have no separate acknowledgement. The
-                // next packet can already be a trade or a depth update.
-                if !self.socket_io_client {
-                    let res = self.receive_text().await;
-                    log::debug!("response message: {:?}", res);
-                }
+            let packet = self.next_text().await?;
+            anyhow::ensure!(packet.starts_with("40"), "Socket.IO namespace rejected");
+            let mut rooms = std::collections::HashSet::new();
+            for message in messages {
+                let join: serde_json::Value = serde_json::from_str(message.trim_start_matches("42"))?;
+                rooms.insert(join[1].as_str().ok_or_else(|| anyhow::anyhow!("missing room"))?.to_owned());
+                self.write_request(message).await?;
+            }
+            // Socket.IO provides no room acknowledgement. Keep the first events for replay.
+            while !rooms.is_empty() {
+                let text = self.next_text().await?;
+                rooms.remove(&U::event_room(&text)?);
+                self.buffer(text)?;
+            }
+        } else {
+            for request in messages {
+                if !request.is_empty() { self.request_ack(request).await?; }
             }
         }
-
         self.ping_thread = Some(self.spawn_ping_task());
 
         Ok(())
+    }
+
+    async fn write_request(&mut self, text: String) -> anyhow::Result<()> {
+        let sink = self.write_sream.as_ref().ok_or_else(|| anyhow::anyhow!("socket closed"))?;
+        sink.lock().await.send(Message::Text(text.into())).await?;
+        Ok(())
+    }
+
+    fn buffer(&mut self, text: String) -> anyhow::Result<()> {
+        anyhow::ensure!(self.buffered.len() < 4096, "subscription backlog limit");
+        self.buffered.push_back(ReceiveMessage::Text(text));
+        Ok(())
+    }
+
+    async fn next_text(&mut self) -> anyhow::Result<String> {
+        loop {
+            if let ReceiveMessage::Text(text) = self.read_frame().await.map_err(anyhow::Error::msg)? {
+                return Ok(text);
+            }
+        }
+    }
+
+    async fn request_ack(&mut self, request: String) -> anyhow::Result<()> {
+        self.write_request(request.clone()).await?;
+        loop {
+            let reply = self.next_text().await?;
+            match U::acknowledge(&request, &reply)? {
+                SubscriptionAck::Data => self.buffer(reply)?,
+                SubscriptionAck::Ignore => {}
+                SubscriptionAck::Accepted(id) => {
+                    self.subscription_id = id;
+                    return Ok(());
+                }
+            }
+        }
     }
 
     pub fn spawn_ping_task(&mut self) -> tokio::task::JoinHandle<()> {
@@ -216,7 +249,7 @@ where
         >,
         message: Message,
     ) {
-        log::debug!("Sent message {:?}", message);
+
         let mut write_stream = write_stream.lock().await;
         let result = write_stream.send(message).await;
         match result {
@@ -254,8 +287,7 @@ where
 
     pub async fn close(&mut self) {
         log::debug!(">>>Close connection<<<");
-        self.ping_thread.as_mut().unwrap().abort();
-        self.ping_thread = None;
+        if let Some(task) = self.ping_thread.take() { task.abort(); }
 
         self.send_message(Message::Close(None)).await;
 
@@ -274,8 +306,13 @@ where
     }
 
     pub async fn receive_text(&mut self) -> Result<ReceiveMessage, String> {
+        if let Some(message) = self.buffered.pop_front() { return Ok(message); }
+        self.read_frame().await
+    }
+
+    async fn read_frame(&mut self) -> Result<ReceiveMessage, String> {
         loop {
-            let message = self.read_stream.as_mut().unwrap().next().await;
+            let message = self.read_stream.as_mut().ok_or("socket closed")?.next().await;
 
             if message.is_none() {
                 log::error!("No message");
@@ -344,6 +381,7 @@ pub struct AutoConnectClient<U> {
     config: MarketConfig,
     client: Option<SimpleWebsocket<U>>,
     next_client: Option<SimpleWebsocket<U>>,
+    managed: bool,
     pub url: String,
     subscribe_message: Arc<RwLock<U>>,
     last_message: String,
@@ -376,6 +414,7 @@ where
         AutoConnectClient {
             client: None,
             next_client: None,
+            managed: false,
             url: url.to_string(),
             subscribe_message: Arc::new(RwLock::new(U::new())),
             last_message: "".to_string(),
@@ -393,8 +432,16 @@ where
         }
     }
 
-    pub async fn connect(&mut self) {
-        log::debug!("connect: {}", self.url);
+    pub async fn start_managed(&mut self) -> anyhow::Result<()> {
+        self.managed = true;
+        self.connect().await
+    }
+
+    pub fn subscription_id(&self) -> Option<u64> {
+        self.client.as_ref().and_then(|c| c.subscription_id)
+    }
+
+    pub async fn connect(&mut self) -> anyhow::Result<()> {
 
         self.client = Some(SimpleWebsocket::new(
             &self.server,
@@ -406,8 +453,12 @@ where
             self.url_generator,
             self.socket_io_client,
         ));
-        self.client.as_mut().unwrap().connect().await;
+        if let Err(err) = self.client.as_mut().unwrap().connect().await {
+            self.client = None;
+            return Err(err);
+        }
         self.last_connect_time = NOW();
+        Ok(())
     }
 
     pub async fn connect_next(&mut self, url: Option<String>) {
@@ -425,7 +476,9 @@ where
             self.url_generator,
             self.socket_io_client,
         ));
-        self.next_client.as_mut().unwrap().connect().await;
+        if self.next_client.as_mut().unwrap().connect().await.is_err() {
+            self.next_client = None;
+        }
         self.last_connect_time = NOW();
     }
 
@@ -458,6 +511,25 @@ where
         }
     }
 
+    /// Terminate the current subscription on transport or decoding failure.
+    /// The owner must re-authenticate before publishing from a new socket.
+    pub fn events<'a, F>(&'a mut self, decode: F) -> impl Stream<Item = Result<MultiMarketMessage, String>> + 'a
+    where F: Fn(&str) -> anyhow::Result<Option<MultiMarketMessage>> + 'a {
+        stream! {
+            loop {
+                match self.receive_text().await {
+                    Ok(ReceiveMessage::Text(text)) => match decode(&text) {
+                        Ok(Some(message)) => yield Ok(message),
+                        Ok(None) => {}
+                        Err(_) => { yield Err("invalid stream event".into()); break; }
+                    },
+                    Ok(_) => {}
+                    Err(err) => { yield Err(err); break; }
+                }
+            }
+        }
+    }
+
     pub async fn open_stream<'a>(
         &'a mut self,
     ) -> impl Stream<Item = Result<ReceiveMessage, String>> + 'a {
@@ -470,10 +542,15 @@ where
     }
 
     pub async fn receive_text(&mut self) -> Result<ReceiveMessage, String> {
+        if self.managed {
+            let socket = self.client.as_mut().ok_or("socket closed")?;
+            return tokio::time::timeout(Duration::from_secs(65), socket.receive_text()).await
+                .map_err(|_| "WebSocket heartbeat timeout".to_string())?;
+        }
         let client = self.client.as_mut();
         if client.is_none() {
             log::info!("Try reconnect");
-            self.connect().await;
+            self.connect().await.map_err(|e| e.to_string())?;
         }
 
         let now = NOW();
@@ -585,7 +662,7 @@ where
         let mut websocket = self.client.as_mut();
         if websocket.is_none() {
             log::warn!("No websocket, try reconnect");
-            self.connect().await;
+            self.connect().await.map_err(|e| e.to_string())?;
             websocket = self.client.as_mut();
         }
 
@@ -673,7 +750,43 @@ mod test_exchange_ws {
         id: i64,
     }
 
+    #[tokio::test]
+    async fn capabilities_ws_ack_buffers_early_events() -> anyhow::Result<()> {
+        use futures::SinkExt;
+        use super::{Message, ReceiveMessage};
+        use tokio::time::{timeout, Duration};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+        let url = format!("ws://{}", listener.local_addr()?);
+        let server = tokio::spawn(async move {
+            let (socket, _) = listener.accept().await.unwrap();
+            let mut ws = tokio_tungstenite::accept_async(socket).await.unwrap();
+            let request = ws.next().await.unwrap().unwrap();
+            assert!(request.to_text().unwrap().contains("subscribe"));
+            ws.send(Message::Text("early".into())).await.unwrap();
+            ws.send(Message::Text("ack".into())).await.unwrap();
+            ws.close(None).await.unwrap();
+        });
+        let mut ws = AutoConnectClient::<TestWsOpMessage>::new(
+            &TestServerConfig::new(), &MarketConfig::default(), &url, 20, 60, 0, None, None, false,
+        );
+        ws.subscribe(&vec!["trades".into()]).await;
+        timeout(Duration::from_secs(3), ws.start_managed()).await??;
+        assert_eq!(ws.subscription_id(), Some(7));
+        assert_eq!(ws.receive_text().await, Ok(ReceiveMessage::Text("early".into())));
+        assert!(timeout(Duration::from_secs(3), ws.receive_text()).await?.is_err());
+        server.await?;
+        Ok(())
+    }
+
     impl WsOpMessage for TestWsOpMessage {
+        fn acknowledge(_: &str, text: &str) -> anyhow::Result<super::SubscriptionAck> {
+            match text {
+                "early" => Ok(super::SubscriptionAck::Data),
+                "ack" => Ok(super::SubscriptionAck::Accepted(Some(7))),
+                _ => anyhow::bail!("unexpected subscription response"),
+            }
+        }
         fn new() -> Self {
             TestWsOpMessage {
                 op: "subscribe".to_string(),

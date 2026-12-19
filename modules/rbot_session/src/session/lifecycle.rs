@@ -59,6 +59,11 @@ impl Session {
         }
         Python::attach(|py| {
             self.check_real_order_permission(py)?;
+            let market = self
+                .live_market
+                .as_ref()
+                .ok_or_else(|| PyRuntimeError::new_err("missing live market"))?;
+            Self::require_streams(self.exchange.bind(py), market.bind(py))?;
             if let Some((id, _)) = self
                 .lifecycle
                 .submissions

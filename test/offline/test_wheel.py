@@ -104,6 +104,11 @@ class OfflineSessionTest(unittest.TestCase):
                     exchange = adapter()
                     market = exchange.open_market(symbol)
                     self.assertEqual(market.config.unified_symbol, symbol)
+                    self.assertIsNotNone(exchange._user_feed)
+                    self.assertFalse(exchange.user_stream_ready)
+                    self.assertFalse(market.market_stream_ready)
+                    with self.assertRaisesRegex(RuntimeError, "market_stream_ready"):
+                        Session(exchange, market, ExecuteMode.Real)
                     for method, signature in [
                         (exchange.limit_order, "(market_config, side, price, size, client_order_id=None)"),
                         (exchange.market_order, "(market_config, side, size, client_order_id=None)"),
@@ -142,9 +147,13 @@ class OfflineSessionTest(unittest.TestCase):
         def unavailable(config):
             raise TimeoutError("offline sync failure")
 
-        exchange = SimpleNamespace(production=False, get_open_orders=unavailable)
+        exchange = SimpleNamespace(production=False, get_open_orders=unavailable, user_stream_ready=False)
+        market = SimpleNamespace(config=self.config, market_stream_ready=True)
+        with self.assertRaisesRegex(RuntimeError, "user_stream_ready"):
+            Session(exchange, market, ExecuteMode.Real)
+        exchange.user_stream_ready = True
         with self.assertRaisesRegex(TimeoutError, "offline sync failure"):
-            Session(exchange, SimpleNamespace(config=self.config), ExecuteMode.Real)
+            Session(exchange, market, ExecuteMode.Real)
 
     def test_simulated_limit_orders(self):
         exchange = SimpleNamespace(production=False)

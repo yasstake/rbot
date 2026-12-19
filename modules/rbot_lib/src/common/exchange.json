@@ -33131,7 +33131,7 @@
             "private_api": "https://api.binance.com/api/v3",
             "historical_web_base": "https://data.binance.vision",
             "public_ws_server": "wss://stream.binance.com:9443/ws",
-            "private_ws_server": "wss://stream.binance.com:9443"
+            "private_ws_server": "wss://ws-api.binance.com:443/ws-api/v3"
         },
         "testnet": {
             "exchange_name": "binance",
@@ -33139,8 +33139,8 @@
             "public_api": "https://testnet.binance.vision/api/v3",
             "private_api": "https://testnet.binance.vision/api/v3",
             "historical_web_base": "https://data.binance.vision",
-            "public_ws_server": "wss://stream.binance.vision:9443/ws",
-            "private_ws_server": "wss://stream.binance.vision:9443"
+            "public_ws_server": "wss://stream.testnet.binance.vision/ws",
+            "private_ws_server": "wss://ws-api.testnet.binance.vision/ws-api/v3"
         },
         "markets": [
             {

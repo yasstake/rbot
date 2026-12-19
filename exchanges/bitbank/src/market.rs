@@ -16,7 +16,7 @@ use rbot_lib::db::TradeDataFrame;
 use rbot_market::{generate_market_config, MarketImpl};
 use rbot_market::OrderInterfaceImpl;
 use rust_decimal::Decimal;
-use tokio::task::JoinHandle;
+
 
 use crate::{BitbankPrivateStreamClient, BitbankPublicWsClient, BitbankRestApi, BITBANK_BOARD_DEPTH};
 
@@ -30,7 +30,8 @@ pub struct Bitbank {
     enable_order: bool,
     server_config: ExchangeConfig,
     #[allow(dead_code)]
-    user_handler: Option<JoinHandle<()>>,
+    user_handler: Option<rbot_market::ManagedStream>,
+    user_feed: rbot_lib::common::UserFeed,
     api: BitbankRestApi,
 }
 
@@ -43,7 +44,7 @@ rbot_market::python_exchange! { Bitbank,
             production,
             "https://public.bitbank.cc",
             "https://api.bitbank.cc",
-            "wss://stream.bitbank.cc/socket.io/?EIO=3&transport=websocket", // Bitbank doesn't have public websocket
+            "wss://stream.bitbank.cc/socket.io/?EIO=4&transport=websocket",
             "", // Bitbank doesn't have private websocket
             "",
         );
@@ -55,6 +56,7 @@ rbot_market::python_exchange! { Bitbank,
             enable_order: false,
             server_config,
             user_handler: None,
+            user_feed: Default::default(),
             api,
         }
     }
@@ -92,16 +94,7 @@ impl OrderInterfaceImpl<BitbankRestApi> for Bitbank {
     }
 
     async fn connect_user_stream(&mut self, _: rbot_market::StreamDispatch) -> anyhow::Result<()> {
-        let exchange_name = BITBANK.to_string();
-        let server_config = self.server_config.clone();
-
-        self.user_handler = Some(tokio::task::spawn(async move {
-            let mut ws = BitbankPrivateStreamClient::new(&server_config).await;
-
-            rbot_market::publish_user_stream(exchange_name, ws.open_stream().await).await;
-        }));
-
-        Ok(())
+        rbot_market::managed_user_stream!(self, BitbankPrivateStreamClient)
     }
 }
 
@@ -113,7 +106,7 @@ pub struct BitbankMarket {
     api: BitbankRestApi,
     pub db: Arc<Mutex<TradeDataFrame>>,
     pub board: Arc<RwLock<OrderBook>>,
-    pub public_handler: Option<tokio::task::JoinHandle<()>>,
+    pub public_handler: Option<rbot_market::ManagedStream>,
 }
 
 rbot_market::python_market! { BitbankMarket, BitbankPublicWsClient,
