@@ -1,4 +1,4 @@
-"""Binance spot, completed UTC days only."""
+"""Indexed trade archives, completed UTC days only."""
 from typing import Any, Dict, Optional
 import hashlib
 import io
@@ -11,9 +11,8 @@ from pathlib import Path
 from statistics import median
 
 from rbot import Binance, MarketCatalog, get_data_root
-from . import page
-
-DAY = 86400_000000
+from . import VENUES, page
+from .venues import DAY, index_day
 
 
 def interval(start, end):
@@ -26,52 +25,68 @@ def interval(start, end):
     return (first-epoch).days * DAY, (stop-epoch).days * DAY
 
 
-def archive(symbol):
-    if symbol not in MarketCatalog.symbols("binance", "spot", False):
-        raise ValueError("UNKNOWN_SYMBOL")
-    name = MarketCatalog.market("binance", symbol).trade_symbol
-    folder = Path(get_data_root()) / "BINANCE" / "spot" / name / "PRODUCTION" / "ARCHIVE"
+def archive(symbol, exchange="binance"):
+    category = "swap" if ":" in symbol else "spot"
+    if (exchange not in VENUES or (category == "swap" and exchange != "bybit")
+            or symbol not in MarketCatalog.symbols(exchange, category, False)):
+        raise ValueError("UNKNOWN_MARKET")
+    name = MarketCatalog.market(exchange, symbol).trade_symbol
+    kind = "linear" if category == "swap" else "spot"
+    folder = Path(get_data_root()) / exchange.upper() / kind / name / "PRODUCTION" / "ARCHIVE"
     return folder, name
 
 
-def sync(symbol: str, start: str, end: str, max_bytes: int = 10_000_000_000):
-    """CLI only. Fetch missing/invalid completed days, preserving unverified files."""
-    return _index(symbol, start, end, max_bytes)
+def sync(symbol: str, start: str, end: str, max_bytes: int = 10_000_000_000,
+         exchange: str = "binance"):
+    """CLI only. Download missing public archives and index existing files."""
+    return _index(symbol, start, end, max_bytes, exchange)
 
 
-def index_history(symbol: str, start: str, end: str):
+def index_history(symbol: str, start: str, end: str, exchange: str = "binance"):
     """Verify existing archives and build local indexes without downloading."""
-    return _index(symbol, start, end, None)
+    return _index(symbol, start, end, None, exchange)
 
 
-def _index(symbol, start, end, max_bytes):
+def _index(symbol, start, end, max_bytes, exchange):
     first, stop = interval(start, end)
-    folder, name = archive(symbol)
-    market = Binance(production=True).open_market(symbol)
+    folder, name = archive(symbol, exchange)
+    folder.mkdir(parents=True, exist_ok=True)
+    market = Binance(production=True).open_market(symbol) if exchange == "binance" else None
     for t in range(first, stop, DAY):
-        report = market.verify_data(t, t+DAY)[0]
-        if max_bytes is not None and report["status"] in ("missing", "invalid"):
+        key = datetime.fromtimestamp(t//1_000_000, timezone.utc).strftime("%Y%m%d")
+        path = folder / (name + "-" + key + ".parquet")
+        if market is not None:
+            report = market.verify_data(t, t+DAY)[0]
+            needs_download = report["status"] in ("missing", "invalid")
+        else:
+            needs_download = not path.exists()
+        if max_bytes is not None and needs_download:
             if sum(p.stat().st_size for p in folder.iterdir()) >= max_bytes:
                 raise ValueError("ARCHIVE_BUDGET_REACHED")
-            market.repair_data(t, t+DAY)
-            report = market.verify_data(t, t+DAY)[0]
-        path = folder / (name + "-" + report["date"] + ".parquet")
-        record = dict(status=report["status"], checked_at=datetime.now(timezone.utc).isoformat())
-        if record["status"] == "ok":
-            import pyarrow.parquet as pq
-            ids = pq.read_table(path, columns=["id"]).column("id")
-            record.update(first_id=ids[0].as_py(), last_id=ids[-1].as_py(),
-                          count=len(ids), sha256=path.with_suffix(".parquet.binance-spot-v2.sha256").read_text().strip())
+            if market is not None:
+                market.repair_data(t, t+DAY)
+                report = market.verify_data(t, t+DAY)[0]
+        if market is None:
+            record = index_day(path, t, exchange, name, ":" not in symbol, max_bytes is not None)
+        else:
+            record = dict(status=report["status"])
+            if record["status"] == "ok":
+                import pyarrow.parquet as pq
+                ids = pq.read_table(path, columns=["id"]).column("id")
+                record.update(first_id=ids[0].as_py(), last_id=ids[-1].as_py(),
+                              count=len(ids), sha256=path.with_suffix(".parquet.binance-spot-v2.sha256").read_text().strip())
+        record["checked_at"] = datetime.now(timezone.utc).isoformat()
         tmp = path.with_suffix(".index.%d" % os.getpid())
         tmp.write_text(json.dumps(record))
         tmp.replace(path.with_suffix(".index.json"))
-    return get_data_coverage(symbol, start, end)
+    return get_data_coverage(symbol, start, end, exchange)
 
 
-def get_data_coverage(symbol: str, start: str, end: str) -> Dict[str, Any]:
-    """Inspect indexed Binance spot days. ISO dates [start,end) UTC. No download."""
+def get_data_coverage(symbol: str, start: str, end: str, exchange: str = "binance") -> Dict[str, Any]:
+    """Inspect indexed UTC days [start,end) without downloading. Use exchange binance,
+    bitbank or bybit with a unified symbol (BTC/USDT:USDT for Bybit linear)."""
     first, stop = interval(start, end)
-    folder, name = archive(symbol)
+    folder, name = archive(symbol, exchange)
     days = []
     for t in range(first, stop, DAY):
         key = datetime.fromtimestamp(t//1000000, timezone.utc).strftime("%Y%m%d")
@@ -84,53 +99,90 @@ def get_data_coverage(symbol: str, start: str, end: str) -> Dict[str, Any]:
                 row["status"] = "missing"
             elif path.stat().st_mtime_ns > index.stat().st_mtime_ns:
                 row["status"] = "changed"
-        if (days and days[-1]["status"] == "ok" and row["status"] == "ok"
+        if (exchange == "binance" and days and days[-1]["status"] == "ok" and row["status"] == "ok"
                 and int(row["first_id"]) != int(days[-1]["last_id"])+1):
             row["status"] = "cross_day_id_gap"
         days.append(dict(date=key, **row))
     identity = [symbol, [(r["date"], r["status"], r.get("sha256")) for r in days]]
-    return dict(schema_version=1, symbol=symbol, start=start, end=end, days=days,
+    # Preserve previously issued Binance dataset IDs.
+    if exchange != "binance":
+        identity.insert(0, exchange)
+    return dict(schema_version=1, exchange=exchange, symbol=symbol, start=start, end=end, days=days,
+                id_continuity_checked=exchange == "binance",
                 verified_days=sum(r["status"] == "ok" for r in days),
                 dataset_id=hashlib.sha256(json.dumps(identity).encode()).hexdigest())
 
 
-def ticks(symbol, start, end, dataset_id, partial=False, full=False, window=None, id_range=None):
+def _read_day(folder, name, row):
     import pyarrow.parquet as pq
+    data = (folder / (name + "-" + row["date"] + ".parquet")).read_bytes()
+    if hashlib.sha256(data).hexdigest() != row["sha256"]:
+        raise ValueError("STALE_DATASET")
+    return pq.ParquetFile(io.BytesIO(data))
+
+
+def _position(info, folder, name, trade_id):
+    """Locate an opaque trade ID by row, retaining the fast Binance path."""
+    import pyarrow as pa
+    import pyarrow.compute as pc
+    offset = 0
+    for row in info["days"]:
+        if info["exchange"] == "binance":
+            if not trade_id.isascii() or not trade_id.isdecimal() or len(trade_id) > 20:
+                raise ValueError("INVALID_TRADE_ID")
+            relative = int(trade_id) - int(row["first_id"])
+            if 0 <= relative < row["count"]:
+                return offset + relative
+        elif not (info["exchange"] == "bybit" and ":" not in info["symbol"]
+                  and not trade_id.startswith(row["date"] + ":")):
+            ids = _read_day(folder, name, row).read(columns=["id"]).column(0)
+            index = pc.index(ids.cast(pa.string()), trade_id).as_py()
+            if index >= 0:
+                return offset + index
+        offset += row["count"]
+    raise ValueError("NOT_FOUND")
+
+
+def ticks(symbol, start, end, dataset_id, partial=False, full=False, window=None,
+          context=None, exchange="binance"):
     from bisect import bisect_left
-    info = get_data_coverage(symbol, start, end)
+    info = get_data_coverage(symbol, start, end, exchange)
     if dataset_id != info["dataset_id"]:
         raise ValueError("STALE_DATASET")
     if not partial and len(info["days"]) != info["verified_days"]:
         raise ValueError("INCOMPLETE_DATA")
-    folder, name = archive(symbol)
+    folder, name = archive(symbol, exchange)
     columns = ["timestamp", "price", "size"]
     if full:
         columns.extend(["order_side", "id"])
     first, _ = interval(start, end)
+    if context:
+        trade_id, before, after = context
+        center = _position(info, folder, name, trade_id)
+        lower, upper = center-before, center+after+1
+        offset = 0
     for index, row in enumerate(info["days"]):
         if window and (first+(index+1)*DAY <= window[0] or first+index*DAY >= window[1]):
             continue
         if row["status"] != "ok":
             continue
-        if id_range and (int(row["last_id"]) < id_range[0] or int(row["first_id"]) >= id_range[1]):
-            continue
-        data = (folder / (name + "-" + row["date"] + ".parquet")).read_bytes()
-        if hashlib.sha256(data).hexdigest() != row["sha256"]:
-            raise ValueError("STALE_DATASET")
-        source = pq.ParquetFile(io.BytesIO(data))
-        if id_range:
-            # Verification guarantees consecutive IDs within each indexed day.
-            batch_id = int(row["first_id"])
+        if context:
+            if offset >= upper:
+                break
+            if offset + row["count"] <= lower:
+                offset += row["count"]
+                continue
+        source = _read_day(folder, name, row)
         for batch in source.iter_batches(columns=columns):
-            if id_range:
-                lower = max(0, id_range[0] - batch_id)
-                upper = min(len(batch), id_range[1] - batch_id)
-                batch_id += len(batch)
-                if upper <= 0:
+            if context:
+                lo = max(0, lower-offset)
+                hi = min(len(batch), upper-offset)
+                offset += len(batch)
+                if hi <= 0:
                     break
-                if upper <= lower:
+                if hi <= lo:
                     continue
-                batch = batch.slice(lower, upper-lower)
+                batch = batch.slice(lo, hi-lo)
             if window:
                 times = batch.column(0)
                 if times[0].as_py() >= window[1]:
@@ -170,14 +222,14 @@ def _bars_us(stream, width, origin):
 
 
 def get_ohlcv(symbol: str, start: str, end: str, dataset_id: str, seconds: int = 3600,
-              offset: int = 0, limit: int = 50) -> Dict[str, Any]:
+              offset: int = 0, limit: int = 50, exchange: str = "binance") -> Dict[str, Any]:
     """OHLCV for any positive integer seconds, aligned to start at UTC midnight. Empty intervals omitted."""
     from itertools import islice
     page([], offset, limit)
     first, stop = interval(start, end)
-    stream = bars(ticks(symbol, start, end, dataset_id), seconds, first)
+    stream = bars(ticks(symbol, start, end, dataset_id, exchange=exchange), seconds, first)
     rows = list(islice(stream, offset, offset+limit+1))
-    return dict(schema_version=1, dataset_id=dataset_id, seconds=seconds, symbol=symbol,
+    return dict(schema_version=1, exchange=exchange, dataset_id=dataset_id, seconds=seconds, symbol=symbol,
                 items=[dict({k: v if k == "timestamp" else str(v) for k,v in r.items()},
                             complete=r["timestamp"]+seconds*1000000 <= stop)
                        for r in rows[:limit]],
@@ -186,7 +238,7 @@ def get_ohlcv(symbol: str, start: str, end: str, dataset_id: str, seconds: int =
 
 def get_ohlc(symbol: str, start: str, end: str, dataset_id: str, interval_us: int,
              from_us: Optional[int] = None, to_us: Optional[int] = None,
-             limit: int = 50) -> Dict[str, Any]:
+             limit: int = 50, exchange: str = "binance") -> Dict[str, Any]:
     """Build OHLC directly from trades. Any positive microsecond interval (90s=90000000).
     Anchor at from_us, defaulting to UTC start. End exclusive. Skip empty bars.
     Resume with next_from_us and the same to_us. A clipped final bar has complete=false."""
@@ -197,7 +249,7 @@ def get_ohlc(symbol: str, start: str, end: str, dataset_id: str, interval_us: in
         raise ValueError("INVALID_WINDOW")
     if not 1 <= limit <= 200:
         raise ValueError("INVALID_PAGE")
-    stream = ticks(symbol, start, end, dataset_id, window=(begin, until))
+    stream = ticks(symbol, start, end, dataset_id, window=(begin, until), exchange=exchange)
     rows = []
     cursor = None
     for bar in _bars_us(stream, interval_us, begin):
@@ -209,20 +261,20 @@ def get_ohlc(symbol: str, start: str, end: str, dataset_id: str, interval_us: in
         rows.append(dict(from_us=t, to_us=min(close_at, until), complete=close_at <= until,
                          open=str(bar["open"]), high=str(bar["high"]),
                          low=str(bar["low"]), close=str(bar["close"])))
-    return dict(schema_version=1, dataset_id=dataset_id, symbol=symbol,
+    return dict(schema_version=1, exchange=exchange, dataset_id=dataset_id, symbol=symbol,
                 interval_us=interval_us, items=rows, next_from_us=cursor)
 
 
 def analyze_market(symbol: str, start: str, end: str, dataset_id: str,
                    timezone_name: str = "UTC", partial: bool = False,
-                   price_step: int = 0) -> Dict[str, Any]:
+                   price_step: int = 0, exchange: str = "binance") -> Dict[str, Any]:
     """Hourly volume and range by weekday/weekend, or volume by price bin if step > 0."""
     from zoneinfo import ZoneInfo
     if timezone_name not in ("UTC", "Asia/Tokyo") or price_step < 0:
         raise ValueError("INVALID_GROUP")
     zone = ZoneInfo(timezone_name)
-    info = get_data_coverage(symbol, start, end)
-    stream = ticks(symbol, start, end, dataset_id, partial)
+    info = get_data_coverage(symbol, start, end, exchange)
+    stream = ticks(symbol, start, end, dataset_id, partial, exchange=exchange)
     rows = []
     if price_step:
         volumes = defaultdict(float)
@@ -242,7 +294,7 @@ def analyze_market(symbol: str, start: str, end: str, dataset_id: str,
             rows.append(dict(weekend=weekend, hour=hour, count=len(group),
                              mean_volume=str(sum(values)/len(values)), median_volume=str(median(values)),
                              mean_range_ratio=str(sum(ranges)/len(ranges))))
-    return dict(schema_version=1, dataset_id=dataset_id, start=start, end=end,
+    return dict(schema_version=1, exchange=exchange, dataset_id=dataset_id, start=start, end=end,
                 symbol=symbol, volume_unit=symbol.split("/")[0], timezone=timezone_name,
                 price_step=price_step, items=rows,
                 excluded=[r for r in info["days"] if r["status"] != "ok"])

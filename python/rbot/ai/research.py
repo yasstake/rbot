@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any, Dict
 
 from rbot import get_data_root, MarketCatalog
-from . import page
+from . import VENUES, page
 from .history import get_data_coverage, interval
 
 ENGINE = "spot_breakout_v1"
@@ -24,7 +24,8 @@ REQUIRED = set(LIMITS) | {"strategy","symbol","start","split","end","dataset_id"
 
 
 def validate_strategy_plan(plan: Dict[str, Any]) -> Dict[str, Any]:
-    """Check spot_breakout_v1. UTC dates start < split < end. capital and quantity
+    """Check spot_breakout_v1. Optional exchange: binance, bybit or bitbank spot.
+    UTC dates start < split < end. capital and quantity
     are positive decimal strings. Integer lookback/hold_hours, hours_utc (list),
     min_buy_pct (inclusive), optional max_buy_pct (exclusive), fee_bps, slippage_bps, min_trades, max_drawdown_pct."""
     errors = ["missing:"+key for key in sorted(REQUIRED-plan.keys())]
@@ -33,7 +34,10 @@ def validate_strategy_plan(plan: Dict[str, Any]) -> Dict[str, Any]:
         lower = plan.get("min_buy_pct")
         if type(upper) is not int or type(lower) is not int or not lower < upper <= 100:
             errors.append("invalid:max_buy_pct")
-    if plan.keys()-REQUIRED-{"max_buy_pct"} or plan.get("strategy") != ENGINE:
+    venue = plan.get("exchange", "binance")
+    if not isinstance(venue, str) or venue not in VENUES or ":" in str(plan.get("symbol")):
+        errors.append("UNSUPPORTED_SPOT_MARKET")
+    if plan.keys()-REQUIRED-{"max_buy_pct", "exchange"} or plan.get("strategy") != ENGINE:
         errors.append("UNSUPPORTED_PLAN")
     for key,(low,high) in LIMITS.items():
         value = plan.get(key)
@@ -51,7 +55,7 @@ def validate_strategy_plan(plan: Dict[str, Any]) -> Dict[str, Any]:
         try:
             interval(plan["start"],plan["split"])
             interval(plan["split"],plan["end"])
-            info = get_data_coverage(plan["symbol"],plan["start"],plan["end"])
+            info = get_data_coverage(plan["symbol"],plan["start"],plan["end"],venue)
             if info["verified_days"] != len(info["days"]) or info["dataset_id"] != plan["dataset_id"]:
                 errors.append("INCOMPLETE_OR_STALE")
         except (ValueError,TypeError):
@@ -68,6 +72,9 @@ def evaluate_strategy_plan(plan: Dict[str, Any]) -> Dict[str, Any]:
     check = validate_strategy_plan(plan)
     if not check["valid"]:
         return dict(**check,status="not_evaluated")
+    venue = plan.get("exchange", "binance")
+    if venue == "binance":
+        plan = {k:v for k,v in plan.items() if k != "exchange"}
     raw = json.dumps(plan,sort_keys=True)
     run = hashlib.sha256((MarketCatalog.version()+raw).encode()).hexdigest()
     with sqlite3.connect(database()) as db:
@@ -76,8 +83,9 @@ def evaluate_strategy_plan(plan: Dict[str, Any]) -> Dict[str, Any]:
         saved = db.execute("SELECT report FROM runs WHERE id=?",(run,)).fetchone()
         if saved:
             return summary(json.loads(saved[0]))
-        reused = db.execute("SELECT 1 FROM runs WHERE symbol=? AND start<? AND end>?",
-                            (plan["symbol"],plan["end"],plan["split"])).fetchone()
+        reused = db.execute("SELECT 1 FROM runs WHERE symbol=? AND start<? AND end>? "
+                            "AND coalesce(json_extract(report, '$.plan.exchange'), 'binance')=?",
+                            (plan["symbol"],plan["end"],plan["split"],venue)).fetchone()
         if db.execute("SELECT count(*) FROM runs").fetchone()[0] >= 100:
             return dict(schema_version=1,status="inconclusive",reason="RUN_LIMIT")
         with tempfile.TemporaryDirectory() as tmp:
@@ -102,7 +110,7 @@ def evaluate_strategy_plan(plan: Dict[str, Any]) -> Dict[str, Any]:
             status = "historical_criteria_met"
         else:
             status = "rejected"
-        report = dict(schema_version=1,run_id=run,plan=plan,status=status,results=results,
+        report = dict(schema_version=1,exchange=venue,run_id=run,plan=plan,status=status,results=results,
                       catalog_version=MarketCatalog.version(),
                       model="simulated prints, capped by tick size; no book or queue")
         db.execute("INSERT INTO runs VALUES(?,?,?,?,?)",
@@ -134,9 +142,9 @@ def list_runs(offset: int=0,limit: int=50) -> Dict[str, Any]:
     if not database().exists():
         return page([],offset,limit)
     with sqlite3.connect(database().as_uri()+"?mode=ro",uri=True) as db:
-        rows = db.execute("SELECT id,symbol,start,end FROM runs ORDER BY rowid DESC LIMIT ? OFFSET ?",
+        rows = db.execute("SELECT id,symbol,start,end,coalesce(json_extract(report, '$.plan.exchange'), 'binance') FROM runs ORDER BY rowid DESC LIMIT ? OFFSET ?",
                           (limit+1,offset)).fetchall()
-    result = page([dict(run_id=i,symbol=s,start=a,end=b) for i,s,a,b in rows],0,limit)
+    result = page([dict(run_id=i,symbol=s,start=a,end=b,exchange=e) for i,s,a,b,e in rows],0,limit)
     if result["next_offset"]:
         result["next_offset"] += offset
     return result
@@ -151,7 +159,7 @@ def trace_order(run_id: str,order_id: str,variant: str="candidate",period: str="
     for order in report["results"][period][variant]["orders"]:
         if order["order_id"] == order_id:
             fills = page(order.pop("fills"),offset,limit)
-            return dict(**fills,order=order,plan=report["plan"])
+            return dict(**fills,order=order,plan=report["plan"],exchange=report["plan"].get("exchange","binance"))
     raise ValueError("NOT_FOUND")
 
 

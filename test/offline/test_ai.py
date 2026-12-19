@@ -182,6 +182,71 @@ class Local(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,"STALE_DATASET"):
             get_ohlcv(**self.query)
 
+    def test_venue_archives(self):
+        import gzip
+        import io
+        from unittest.mock import patch
+        from rbot.ai.flow import get_ticks, get_trade_context
+        from rbot.ai.history import get_ohlc
+        from rbot.ai.research import evaluate_strategy_plan, list_runs
+
+        first, stop = interval(DATES["start"], DATES["end"])
+        markets = [("bitbank", "BTC/JPY"), ("bybit", "BTC/USDT"), ("bybit", "BTC/USDT:USDT")]
+        seen = {self.info["dataset_id"]}
+        for venue, symbol in markets:
+            source = {}
+            for i in range(2):
+                key = f"2025010{3+i}"
+                t = first+i*DAY
+                if venue == "bitbank":
+                    trades = [dict(transaction_id=100*i+9*j, executed_at=t//1000, side=side,
+                                   amount="0.5", price="100") for j,side in enumerate(("buy","sell"))]
+                    source[f"https://public.bitbank.cc/btc_jpy/transactions/{key}"] = json.dumps(
+                        dict(success=1, data=dict(transactions=trades))).encode()
+                elif ":" in symbol:
+                    url = f"https://public.bybit.com/trading/BTCUSDT/BTCUSDT2025-01-0{3+i}.csv.gz"
+                    source[url] = gzip.compress(("timestamp,symbol,side,size,price,trdMatchID\n"
+                        f"{t//1000000}.000003,BTCUSDT,Buy,0.5,100,z-{i}\n"
+                        f"{t//1000000}.000003,BTCUSDT,Sell,0.5,100,a-{i}\n").encode())
+                else:
+                    url = f"https://public.bybit.com/spot/BTCUSDT/BTCUSDT_2025-01-0{3+i}.csv.gz"
+                    source[url] = gzip.compress(("id,timestamp,price,volume,side\n"
+                        f"1,{t//1000},100,0.5,buy\n2,{t//1000},100,0.5,sell\n").encode())
+            args = dict(DATES, exchange=venue, symbol=symbol)
+            with patch("rbot.ai.venues.urlopen", side_effect=lambda url,timeout: io.BytesIO(source[url])) as request:
+                info = sync(**args)
+                self.assertEqual(info["verified_days"], 2, info)
+                self.assertEqual(sync(**args)["dataset_id"], info["dataset_id"])
+                self.assertEqual(request.call_count, 2)
+            self.assertFalse(info["id_continuity_checked"])
+            self.assertNotIn(info["dataset_id"], seen)
+            seen.add(info["dataset_id"])
+            query = dict(**args, dataset_id=info["dataset_id"])
+            with self.assertRaisesRegex(ValueError,"STALE_DATASET"):
+                get_ohlc(**dict(args,dataset_id=self.info["dataset_id"]),interval_us=1)
+            start = first+DAY-1
+            w = dict(**query,from_us=start,to_us=stop-1)
+            a = get_ticks(**w,limit=1)
+            b = get_ticks(**w,after_id=a["next_after_id"])
+            self.assertEqual(b["items"][0]["side"],"Sell")
+            ctx = get_trade_context(**query,trade_id=a["next_after_id"],before=1,after=1)
+            self.assertEqual(ctx["selected_index"],1)
+            self.assertEqual(ctx["items"][0]["trade_id"],info["days"][0]["last_id"])
+            if ":" in symbol:
+                self.assertEqual(a["items"][0]["timestamp_us"],first+DAY+3)
+            elif venue == "bybit":
+                self.assertEqual(a["next_after_id"],"20250104:1")
+            plan = dict(**query,strategy="spot_breakout_v1", split="2025-01-04",
+                        lookback=2,hold_hours=2,hours_utc=[0],min_buy_pct=30,
+                        capital="1000",quantity="1",fee_bps=2,slippage_bps=1,
+                        min_trades=1,max_drawdown_pct=20)
+            result = evaluate_strategy_plan(plan)
+            if ":" in symbol:
+                self.assertIn("UNSUPPORTED_SPOT_MARKET",result["errors"])
+            else:
+                self.assertIn("run_id",result)
+                self.assertEqual(list_runs()["items"][0]["exchange"], venue)
+
     def test_markets(self):
         for venue, symbol in [("binance","BTC/USDT"),("bitbank","BTC/JPY"),("bybit","BTC/USDT")]:
             self.assertIsNone(list_markets(venue,symbol=symbol)["items"][0]["coverage"])

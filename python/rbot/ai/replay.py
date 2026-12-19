@@ -95,7 +95,9 @@ class Replay:
         self.previous = None
 
     def on_backtest_trade(self, trade):
-        key = (trade.time,int(trade.id))
+        # Only Binance IDs are guaranteed consecutive. Other archives retain
+        # their verified file order when timestamps tie.
+        key = (trade.time, int(trade.id) if self.plan.get("exchange", "binance") == "binance" else self.count)
         if not self.first <= trade.time < self.stop or self.previous and key <= self.previous:
             raise ValueError("INVALID_TICK_ORDER")
         self.previous = key

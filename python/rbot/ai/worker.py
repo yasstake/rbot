@@ -9,20 +9,22 @@ import tempfile
 from pathlib import Path
 
 import rbot
+from . import VENUES
 from .history import archive, get_data_coverage, interval
 from .replay import Replay
 
 
 def run(plan):
-    info = get_data_coverage(plan["symbol"],plan["start"],plan["end"])
+    venue = plan.get("exchange", "binance")
+    info = get_data_coverage(plan["symbol"],plan["start"],plan["end"],venue)
     if info["dataset_id"] != plan["dataset_id"]:
         raise ValueError("STALE_DATASET")
-    src,name = archive(plan["symbol"])
+    src,name = archive(plan["symbol"], venue)
     first,split = interval(plan["start"],plan["split"])
     _,stop = interval(plan["split"],plan["end"])
     with tempfile.TemporaryDirectory(dir=".") as tmp:
         rbot.set_data_root(str(Path(tmp).resolve()))
-        folder,_ = archive(plan["symbol"])
+        folder,_ = archive(plan["symbol"], venue)
         folder.mkdir(parents=True)
         expected = 0
         budget = min(10_000_000_000, shutil.disk_usage(tmp).free // 2)
@@ -36,7 +38,7 @@ def run(plan):
                 raise ValueError("STALE_DATASET")
             (folder/filename).write_bytes(data)
             expected += row["count"]
-        exchange = rbot.Binance(production=True)
+        exchange = VENUES[venue](production=True)
         market = exchange.open_market(plan["symbol"])
         replay = Replay(plan,first,split,stop)
         rbot.Runner().back_test(exchange=exchange,market=market,agent=replay,

@@ -2,9 +2,18 @@
 
 保存した個々の約定を、取引所の約定 ID と UTC マイクロ秒で照会できる。たとえば AI に次のように依頼する。
 
-> BTC/USDT の指定した1分間を1秒ごとに集計して、売り数量が最も多かった秒を特定して。その前後を100約定ごとのティック足で比べて、最大の約定と同時刻の取引を ID 順に見せて。データ不足なら理由を教えて。
+> BTC/USDT の指定した1分間を1秒ごとに集計して、売り数量が最も多かった秒を特定して。その前後を100約定ごとのティック足で比べて、最大の約定と同時刻の取引を記録順に見せて。データ不足なら理由を教えて。
 
-銘柄照会は Binance、Bitbank、Bybit に対応。履歴の分析・検証は **Binance 現物の検査済み日次 Parquet** に限定する。板の厚み、指値の待ち行列、発注者の同一性は約定履歴から特定できない。
+履歴系 API は下表の全市場で使える。exchange を省略すると従来どおり binance になる。市場は統一シンボルで区別する。
+
+| exchange | symbol の例 | 約定データ・四本値・各種集計 | spot_breakout_v1 |
+|---|---|---|---|
+| binance | BTC/USDT | 現物 | 対応 |
+| bitbank | BTC/JPY | 現物 | 対応 |
+| bybit | BTC/USDT | 現物 | 対応 |
+| bybit | BTC/USDT:USDT | リニア無期限 | 対象外 |
+
+list_markets の ai_history_supported と ai_strategy_supported は AI 用の対応範囲を示す。Bybit 現物の公開 CSV は CLI 専用のデコーダーで処理する。通常の Rust アダプターの archive 対応と区別する。公開ファイルの有無は銘柄・日付で異なる。板の厚み、指値の待ち行列、発注者の同一性は約定履歴から特定できない。
 
 ## 導入
 
@@ -20,10 +29,18 @@ rbot-ai index_history '{"symbol":"BTC/USDT","start":"2025-01-03","end":"2025-01-
 
 既存の rbot 保存先を使う。変更するときは CLI と MCP の両方で同じ RBOT_DB_ROOT を指定する。index_history は通信せず、日次ファイルを検査して隣に索引を作る。対象は開始日を含み終了日を含まない UTC の完了日（最大366日）。同じ保存先での同時更新は避ける。
 
-不足分を取得する場合に限り、CLI で次を実行する。sync は既存の [repair_data](archive-repair.md) で欠損・異常日を取得する。旧形式の unverified は自動交換しない。max_bytes は銘柄別の取得開始前の停止目安で、最終日の取得やバックアップにより超過し得る。自動スケジュールは設定しない。
+不足分を取得する場合に限り、CLI で次を実行する。Binance の sync は既存の [repair_data](archive-repair.md) で欠損・異常日を取得する。旧形式の unverified は自動交換しない。max_bytes は銘柄別の取得開始前の停止目安で、最終日の取得やバックアップにより超過し得る。自動スケジュールは設定しない。
 
 ```sh
 rbot-ai sync '{"symbol":"BTC/USDT","start":"2025-01-03","end":"2025-01-05","max_bytes":10000000000}'
+```
+
+Bybit と Bitbank の sync は、欠けている日の公開ファイルを取得し、行の時刻順・対象日・売買方向・正の価格と数量・日内の ID 重複を検査して保存する。既存の異常ファイルは自動上書きしない。日付付き ID がない Bybit 現物の既存ファイルは unverified とする。
+
+```sh
+rbot-ai sync '{"exchange":"bitbank","symbol":"BTC/JPY","start":"2025-06-01","end":"2025-06-02"}'
+rbot-ai sync '{"exchange":"bybit","symbol":"BTC/USDT","start":"2025-06-01","end":"2025-06-02"}'
+rbot-ai sync '{"exchange":"bybit","symbol":"BTC/USDT:USDT","start":"2025-06-01","end":"2025-06-02"}'
 ```
 
 ## MCP 接続
@@ -43,24 +60,24 @@ rbot-ai sync '{"symbol":"BTC/USDT","start":"2025-01-03","end":"2025-01-05","max_
 
 ### 調査手順
 
-1. get_data_coverage に index_history と同じ引数を渡す。日ごとの件数・先頭と末尾の ID・検査状態を確認し、dataset_id を取得する。日をまたぐ ID の不連続も検査する。ローカルの検査で配信元の完全性までは保証できない。
-2. 同じ symbol、start、end、dataset_id に from_us と to_us を加える。たとえば 2025-01-03 00:00 UTC の最初の1分は 1735862400000000 以上、1735862460000000 未満。ティック照会は一度に最大24時間。
+1. get_data_coverage に index_history と同じ引数を渡す。日ごとの件数・先頭と末尾の ID・検査状態を確認し、dataset_id を取得する。Binance のみ日をまたぐ ID の連続性も検査する（id_continuity_checked）。Bitbank の ID には飛び番があり、Bybit 無期限は文字列 ID を使う。Bybit 現物は日次 CSV の行 ID を YYYYMMDD:ID として扱う。ローカルの検査で配信元の完全性までは保証できない。
+2. 同じ exchange、symbol、start、end、dataset_id に from_us と to_us を加える。たとえば 2025-01-03 00:00 UTC の最初の1分は 1735862400000000 以上、1735862460000000 未満。ティック照会は一度に最大24時間。
 3. 次のツールで範囲を絞る。全件をモデルに渡さずに集計できる。生の約定、ティック足、出来高足は next_after_id を次の after_id に指定し、ほかの条件を固定して続きから読む。
 
 | 操作 | 追加引数と出力 |
 |---|---|
 | analyze_tick_flow | bucket_us ごとの件数、売買別数量、数量差、累積差（CVD）、出来高加重平均価格、同方向の最長連続件数、最大数量の約定。最大200区間。空区間は省略し、CVD は照会開始時にゼロ |
-| get_ticks | side は Buy または Sell、min_size は基軸通貨単位の十進文字列。いずれも任意。最大200件。同時刻も ID 順に保持 |
+| get_ticks | side は Buy または Sell、min_size は基軸通貨単位の十進文字列。いずれも任意。最大200件。同時刻も元ファイルの行順を保持 |
 | get_tick_bars | ticks_per_bar 件ずつ OHLC、数量、売買数量差、所要マイクロ秒に集計。末尾の未完成足は complete=false |
 | get_ohlc | 任意の時間幅の四本値。interval_us に正の整数マイクロ秒を指定。from_us を起点に集計し、次ページでは next_from_us を from_us に渡す。to_us は固定 |
 | get_ohlcv | 出来高付き時間足。seconds は任意の正の整数秒。開始日の UTC 0時が起点。次ページでは next_offset を offset に渡す |
 | get_volume_bars | volume に基軸通貨の数量を十進文字列で指定。累積数量が指定値以上になった約定で足を閉じる。超過分はその足に含め、約定は分割しない。末尾で未到達なら complete=false。最大24時間 |
-| get_trade_context | trade_id と前後の件数 before、after を指定。対象も含め最大200件。日をまたいでも指定期間内の約定をID順に返す。selected_index は対象の0始まりの位置。from_us と to_us は不要 |
+| get_trade_context | trade_id と前後の件数 before、after を指定。対象も含め最大200件。日をまたいでも指定期間内の約定を記録順に返す。selected_index は対象の0始まりの位置。from_us と to_us は不要 |
 | analyze_market | from_us と to_us は不要。UTC または Asia/Tokyo の時間帯別分析。price_step が正の整数なら価格帯別出来高。partial=true の場合のみ検査できない日を明示して除外 |
 
 ### 例　日をまたぐ90秒足
 
-get_data_coverage で同じ symbol、start、end を指定し、取得した dataset_id を使う。次の引数で get_ohlc を呼ぶと、2025年6月1日 23:58:20 UTC から翌日 00:02:55 UTC までを集計する。
+get_data_coverage で同じ exchange、symbol、start、end を指定し、取得した dataset_id を使う。次の引数で get_ohlc を呼ぶと、2025年6月1日 23:58:20 UTC から翌日 00:02:55 UTC までを集計する。
 
 ```json
 {
@@ -75,7 +92,7 @@ get_data_coverage で同じ symbol、start、end を指定し、取得した dat
 
 ### 戦略案を検証する
 
-validate_strategy_plan に次の JSON を渡す。dataset_id は対象期間の実際の値を入れる。数値は操作例。MCP での評価は既定で無効。上のサーバー設定に `"env": {"RBOT_AI_EVALUATE":"1"}` を追加して起動し、同じ引数を evaluate_strategy_plan に渡すと、ローカルで再生して結果を保存する。
+validate_strategy_plan に次の JSON を渡す。Bitbank・Bybit の現物では plan 内に exchange も指定する。capital は決済通貨単位（BTC/JPY なら円）とする。dataset_id は対象期間の実際の値を入れる。数値は操作例。MCP での評価は既定で無効。上のサーバー設定に `"env": {"RBOT_AI_EVALUATE":"1"}` を追加して起動し、同じ引数を evaluate_strategy_plan に渡すと、ローカルで再生して結果を保存する。
 
 ```json
 {

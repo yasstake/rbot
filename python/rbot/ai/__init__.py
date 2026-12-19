@@ -29,7 +29,9 @@ def list_markets(exchange: str, category: str = "spot", symbol: Optional[str] = 
         names = [name for name in names if name == symbol]
     result = page(names, offset, limit)
     adapter = VENUES[exchange]()
-    result.update(exchange=exchange, category=category, catalog=MarketCatalog.status(exchange))
+    result.update(exchange=exchange, category=category, catalog=MarketCatalog.status(exchange),
+                  ai_history_supported=category == "spot" or exchange == "bybit",
+                  ai_strategy_supported=category == "spot")
     result["items"] = [
         dict(symbol=name, active=MarketCatalog.market(exchange, name).active,
              capabilities=adapter.capabilities(name), coverage=None,
@@ -73,8 +75,8 @@ def main():
     if args.command == "serve":
         from mcp.server.fastmcp import FastMCP
         server = FastMCP("rbot", instructions=(
-            "Use get_data_coverage first for Binance spot, UTC dates [start,end). "
-            "Use its dataset_id for tick queries, get_trade_context, get_ohlc and get_volume_bars. "
+            "Use get_data_coverage first for binance, bitbank or bybit, UTC dates [start,end). "
+            "Pass the same exchange, unified symbol and dataset_id for tick queries, get_trade_context, get_ohlc and get_volume_bars. "
             "Cite actual trade IDs and periods. Never infer trade sequence from candles. "
             "Distinguish simulated fills from observed trades. Report untested ideas as such."
         ))
