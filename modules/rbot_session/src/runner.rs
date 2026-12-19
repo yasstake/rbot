@@ -661,7 +661,7 @@ impl Runner {
                     recv(feed.receiver) -> event => return event,
                     recv(receiver) -> event => match event? {
                         // Only this exchange instance may supply private events.
-                        MarketMessage::Order(_) | MarketMessage::Account(_) => continue,
+                        MarketMessage::Order(_) | MarketMessage::Fee(_) | MarketMessage::Account(_) => continue,
                         public => return Ok(public),
                     }
                 }
@@ -931,6 +931,7 @@ impl Runner {
                     self.call_agent_on_tick(py, agent, py_session, trade)?;
                 }
             }
+            MarketMessage::Fee(_) => {}
             MarketMessage::Order(_) => {
                 if self.has_on_update {
                     for order in &new_orders {

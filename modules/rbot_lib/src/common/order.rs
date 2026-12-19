@@ -814,6 +814,10 @@ pub struct Order {
     pub total_profit: Decimal,
 
     pub log_id: i64,
+    /// Cumulative at the adapter boundary, incremental after session reconciliation.
+    #[serde(default)]
+    #[pyo3(get)]
+    pub fee_detail: std::collections::BTreeMap<String, Decimal>,
 }
 
 #[pymethods]
@@ -850,6 +854,7 @@ impl Order {
             quote_vol: dec![0.0],
             commission: dec![0.0],
             commission_asset: "".to_string(),
+            fee_detail: Default::default(),
             is_maker: false,
             message: "".to_string(),
             commission_home: dec![0.0],
@@ -899,6 +904,9 @@ impl Order {
         self.execute_price = order.execute_price;
         self.execute_size = order.execute_size;
         self.quote_vol = order.quote_vol;
+        self.fee_detail.clone_from(&order.fee_detail);
+        self.commission_home = order.commission_home;
+        self.commission_foreign = order.commission_foreign;
         self.commission = order.commission;
         self.commission_asset = order.commission_asset.clone();
         self.is_maker = order.is_maker;
@@ -1187,6 +1195,11 @@ impl Order {
     // 通常は、約定時にサーバからのデータで確定するが、
     // BackTest時は、ローカルで計算する必要がある。
     fn update_commision(&mut self, config: &MarketConfig) {
+        if !self.fee_detail.is_empty() {
+            self.commission_home = self.fee_detail.get(&config.home_currency).copied().unwrap_or_default();
+            self.commission_foreign = self.fee_detail.get(&config.foreign_currency).copied().unwrap_or_default();
+            return;
+        }
         let commission = self.commission;
         let commission_asset = self.commission_asset.clone();
 
@@ -1221,9 +1234,12 @@ impl Order {
         } else if commission_asset == config.home_currency {
             self.commission_home = commission;
             self.commission_foreign = dec![0.0];
-        } else {
-            self.commission_home = dec![0.0];
+        } else if commission_asset == config.foreign_currency {
+            self.commission_home = Decimal::ZERO;
             self.commission_foreign = commission;
+        } else {
+            self.commission_home = Decimal::ZERO;
+            self.commission_foreign = Decimal::ZERO;
         }
     }
 
@@ -1353,6 +1369,7 @@ impl Default for Order {
             quote_vol: dec![0.0],
             commission: dec![0.0],
             commission_asset: "".to_string(),
+            fee_detail: Default::default(),
             is_maker: false,
             message: "".to_string(),
             commission_home: dec![0.0],

@@ -119,11 +119,14 @@ pub struct BitbankOrder {
     pub executed_amount: Decimal,
     #[serde(default, deserialize_with = "string_to_decimal")]
     pub price: Decimal,
+    #[serde(default)]
     pub post_only: bool,
     pub user_cancelable: bool,
     #[serde(deserialize_with = "string_to_decimal")]
     pub average_price: Decimal,
     pub ordered_at: i64,
+    pub executed_at: Option<i64>,
+    pub canceled_at: Option<i64>,
     pub expire_at: Option<i64>,
     //#[serde(deserialize_with = "string_to_decimal")]
     // pub trigger_price: Decimal,
@@ -133,7 +136,8 @@ pub struct BitbankOrder {
 pub fn bitbank_order_status(status: &str) -> OrderStatus {
     match status {
         //注文ステータス: INACTIVE 非アクティブ, UNFILLED 注文中, PARTIALLY_FILLED 注文中(一部約定), FULLY_FILLED 約定済み, CANCELED_UNFILLED 取消済, CANCELED_PARTIALLY_FILLED 取消済(一部約定)
-        "INACTIVE" => OrderStatus::New,
+        "INACTIVE" | "WAITING" => OrderStatus::New,
+        "REJECTED" => OrderStatus::Rejected,
         "UNFILLED" => OrderStatus::New,
         "PARTIALLY_FILLED" => OrderStatus::PartiallyFilled,
         "FULLY_FILLED" => OrderStatus::Filled,
@@ -164,11 +168,12 @@ impl Into<Order> for BitbankOrder {
             order_size: self.start_amount,
             remain_size: self.remaining_amount,
             transaction_id: self.order_id.to_string(),
-            update_time: self.ordered_at * 1000,
+            update_time: bitbank_timestamp_to_microsec(self.canceled_at.or(self.executed_at).unwrap_or(self.ordered_at)),
             execute_price: self.average_price,
             execute_size: self.executed_amount,
             quote_vol: self.average_price * self.executed_amount,
             commission: dec![0.0],
+            fee_detail: Default::default(),
             commission_asset: "".to_string(),
             is_maker: order_type.is_maker(),
             message: "".to_string(),
@@ -441,30 +446,7 @@ impl Into<Coin> for BitbankAssetUpdate {
 }
 
 
-#[derive(Debug, Serialize, Deserialize)]
-pub struct BitbankSpotOrder {
-    pub average_price: String,
-    pub canceled_at: Option<i64>,
-    pub executed_amount: String,
-    pub executed_at: i64,
-    pub order_id: i64,
-    pub ordered_at: i64,
-    pub pair: String,
-    pub price: Option<String>,
-    pub trigger_price: Option<String>,
-    pub remaining_amount: String,
-    pub position_side: Option<String>,
-    pub side: String,
-    pub start_amount: String,
-    pub status: String,
-    #[serde(rename = "type")]
-    pub order_type: String,
-    pub expire_at: i64,
-    pub triggered_at: Option<i64>,
-    pub post_only: Option<bool>,
-    pub user_cancelable: bool,
-    pub is_just_triggered: bool,
-}
+pub type BitbankSpotOrder = BitbankOrder;
 
 #[derive(Debug, Serialize, Deserialize)]
 pub struct BitbankOrderInvalidation {
@@ -475,13 +457,13 @@ pub struct BitbankOrderInvalidation {
 pub struct BitbankSpotTrade {
     pub amount: String,
     pub executed_at: i64,
-    pub fee_amount_base: String,
-    pub fee_amount_quote: String,
+    pub fee_amount_base: Decimal,
+    pub fee_amount_quote: Decimal,
     pub fee_occurred_amount_quote: String,
     pub maker_taker: String,
     pub order_id: i64,
     pub pair: String,
-    pub price: String,
+    pub price: Decimal,
     pub position_side: Option<String>,
     pub side: String,
     pub trade_id: i64,
@@ -556,103 +538,20 @@ impl Into<MultiMarketMessage> for BitbankPrivateWsMessage {
                     .collect();
                 MultiMarketMessage::Account(AccountCoins { coins })
             },
-            BitbankPrivateWsMessage::SpotOrderNew { params } => {
-                let orders = params.into_iter()
-                    .map(|o| Order {
-                        category: "spot".to_string(),
-                        symbol: o.pair,
-                        create_time: bitbank_timestamp_to_microsec(o.ordered_at),
-                        status: bitbank_order_status_to_order_status(&o.status),
-                        order_id: o.order_id.to_string(),
-                        client_order_id: "".to_string(),
-                        order_side: OrderSide::from(&o.side),
-                        order_type: OrderType::from(&o.order_type),
-                        order_price: o.price.as_ref().map(|p| Decimal::from_str(p).unwrap()).unwrap_or(Decimal::ZERO),
-                        order_size: Decimal::from_str(&o.start_amount).unwrap(),
-                        remain_size: Decimal::from_str(&o.remaining_amount).unwrap(),
-                        transaction_id: "".to_string(),
-                        update_time: bitbank_timestamp_to_microsec(o.executed_at),
-                        execute_price: Decimal::from_str(&o.average_price).unwrap(),
-                        execute_size: Decimal::from_str(&o.executed_amount).unwrap(),
-                        quote_vol: Decimal::ZERO,
-                        commission: Decimal::ZERO,
-                        commission_asset: "".to_string(),
-                        is_maker: false,
-                        message: "".to_string(),
-                        commission_home: Decimal::ZERO,
-                        commission_foreign: Decimal::ZERO,
-                        home_change: Decimal::ZERO,
-                        foreign_change: Decimal::ZERO,
-                        free_home_change: Decimal::ZERO,
-                        free_foreign_change: Decimal::ZERO,
-                        lock_home_change: Decimal::ZERO,
-                        lock_foreign_change: Decimal::ZERO,
-                        open_position: Decimal::ZERO,
-                        close_position: Decimal::ZERO,
-                        position: Decimal::ZERO,
-                        profit: Decimal::ZERO,
-                        fee: Decimal::ZERO,
-                        total_profit: Decimal::ZERO,
-                        log_id: 0,
-                    })
-                    .collect();
-                MultiMarketMessage::Order(orders)
-            },
-            BitbankPrivateWsMessage::SpotOrder { params } => {
-                let orders = params.into_iter()
-                    .map(|o| Order {
-                        category: "spot".to_string(),
-                        symbol: o.pair,
-                        create_time: bitbank_timestamp_to_microsec(o.ordered_at),
-                        status: bitbank_order_status_to_order_status(&o.status),
-                        order_id: o.order_id.to_string(),
-                        client_order_id: "".to_string(),
-                        order_side: OrderSide::from(&o.side),
-                        order_type: OrderType::from(&o.order_type),
-                        order_price: o.price.as_ref().map(|p| Decimal::from_str(p).unwrap()).unwrap_or(Decimal::ZERO),
-                        order_size: Decimal::from_str(&o.start_amount).unwrap(),
-                        remain_size: Decimal::from_str(&o.remaining_amount).unwrap(),
-                        transaction_id: "".to_string(),
-                        update_time: bitbank_timestamp_to_microsec(o.executed_at),
-                        execute_price: Decimal::from_str(&o.average_price).unwrap(),
-                        execute_size: Decimal::from_str(&o.executed_amount).unwrap(),
-                        quote_vol: Decimal::ZERO,
-                        commission: Decimal::ZERO,
-                        commission_asset: "".to_string(),
-                        is_maker: false,
-                        message: "".to_string(),
-                        commission_home: Decimal::ZERO,
-                        commission_foreign: Decimal::ZERO,
-                        home_change: Decimal::ZERO,
-                        foreign_change: Decimal::ZERO,
-                        free_home_change: Decimal::ZERO,
-                        free_foreign_change: Decimal::ZERO,
-                        lock_home_change: Decimal::ZERO,
-                        lock_foreign_change: Decimal::ZERO,
-                        open_position: Decimal::ZERO,
-                        close_position: Decimal::ZERO,
-                        position: Decimal::ZERO,
-                        profit: Decimal::ZERO,
-                        fee: Decimal::ZERO,
-                        total_profit: Decimal::ZERO,
-                        log_id: 0,
-                    })
-                    .collect();
-                MultiMarketMessage::Order(orders)
-            },
+            BitbankPrivateWsMessage::SpotOrderNew { params }
+            | BitbankPrivateWsMessage::SpotOrder { params } => {
+                MultiMarketMessage::Order(params.into_iter().map(Into::into).collect())
+            }
             BitbankPrivateWsMessage::SpotTrade { params } => {
-                let trades = params.into_iter()
-                    .map(|t| Trade {
-                        time: bitbank_timestamp_to_microsec(t.executed_at),
-                        order_side: OrderSide::from(&t.side),
-                        price: Decimal::from_str(&t.price).unwrap(),
-                        size: Decimal::from_str(&t.amount).unwrap(),
-                        status: LogStatus::UnFix,
-                        id: format!("{:?}", t.trade_id),
-                    })
-                    .collect();
-                MultiMarketMessage::Trade(trades)
-            },
+                MultiMarketMessage::Fees(params.into_iter().map(|t| rbot_lib::common::TradeFee {
+                    symbol: t.pair,
+                    order_id: t.order_id.to_string(),
+                    trade_id: t.trade_id.to_string(),
+                    price: t.price,
+                    base: t.fee_amount_base,
+                    quote: t.fee_amount_quote,
+                }).collect())
+            }
             BitbankPrivateWsMessage::SpotOrderInvalidation { params } => {
                 let orders = params.order_id.into_iter()
                     .map(|order_id| Order {
@@ -673,6 +572,7 @@ impl Into<MultiMarketMessage> for BitbankPrivateWsMessage {
                         execute_size: Decimal::ZERO,
                         quote_vol: Decimal::ZERO,
                         commission: Decimal::ZERO,
+                        fee_detail: Default::default(),
                         commission_asset: "".to_string(),
                         is_maker: false,
                         message: "Order invalidated".to_string(),
@@ -949,4 +849,33 @@ fn capabilities_bitbank_depth_sequence() {
         assert_eq!(diff.bids[0].size, Decimal::ZERO);
     }
     assert!(serde_json::from_str::<BitbankSnapshot>(r#"{"s":"bad","t":100,"b":[],"a":[]}"#).is_err());
+}
+
+#[test]
+fn capabilities_bitbank_partial_cancel_and_trade_fee() {
+    let raw = serde_json::json!({"order_id":42,"pair":"btc_jpy","side":"buy","type":"limit",
+        "price":"100","start_amount":"1","executed_amount":"0.4","remaining_amount":"0.6",
+        "average_price":"99","ordered_at":10,"executed_at":12,"canceled_at":14,
+        "status":"CANCELED_PARTIALLY_FILLED","user_cancelable":false});
+    let rest: BitbankOrder = serde_json::from_value(raw.clone()).unwrap();
+    let ws: BitbankPrivateWsMessage = serde_json::from_value(serde_json::json!({
+        "method":"spot_order","params":[raw]
+    })).unwrap();
+    let MultiMarketMessage::Order(orders) = ws.into() else { panic!() };
+    let o = &orders[0];
+    assert_eq!(o, &Into::<Order>::into(rest));
+    assert_eq!(o.status, OrderStatus::Canceled);
+    assert_eq!(o.update_time, 14000);
+    assert_eq!(o.quote_vol, dec!(39.6));
+    assert_eq!(o.remain_size, dec!(0.6));
+    let ws: BitbankPrivateWsMessage = serde_json::from_value(serde_json::json!({
+        "method":"spot_trade","params":[{"order_id":42,"trade_id":55,"pair":"btc_jpy",
+            "side":"buy","type":"limit","executed_at":12,"price":"99","amount":"0.4",
+            "fee_amount_base":"0.001","fee_amount_quote":"-0.1",
+            "fee_occurred_amount_quote":"-0.1","maker_taker":"maker"}]
+    })).unwrap();
+    let MultiMarketMessage::Fees(fees) = ws.into() else { panic!() };
+    assert_eq!(fees[0].base, dec!(0.001));
+    assert_eq!(fees[0].quote, dec!(-0.1));
+    assert_eq!(fees[0].trade_id, "55");
 }

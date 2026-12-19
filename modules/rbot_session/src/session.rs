@@ -87,8 +87,8 @@ pub struct Session {
     #[pyo3(get)]
     pub total_profit: Decimal,
 
-    commission_home_sum: Decimal,
-    commission_foreign_sum: Decimal,
+    #[pyo3(get)]
+    pub fees_by_currency: std::collections::BTreeMap<String, Decimal>,
     home_sum: Decimal,
     foreign_sum: Decimal,
     free_home_sum: Decimal,
@@ -186,8 +186,7 @@ impl Session {
             profit: dec![0.0],
             total_profit: dec![0.0],
 
-            commission_home_sum: dec![0.0],
-            commission_foreign_sum: dec![0.0],
+            fees_by_currency: Default::default(),
             home_sum: dec![0.0],
             foreign_sum: dec![0.0],
             free_home_sum: dec![0.0],
@@ -359,12 +358,12 @@ impl Session {
 
     #[getter]
     pub fn get_commission_home(&self) -> f64 {
-        self.commission_home_sum.to_f64().unwrap()
+        self.fees_by_currency.get(&self.market_config.home_currency).and_then(|v| v.to_f64()).unwrap_or_default()
     }
 
     #[getter]
     pub fn commission_foreign(&self) -> f64 {
-        self.commission_foreign_sum.to_f64().unwrap()
+        self.fees_by_currency.get(&self.market_config.foreign_currency).and_then(|v| v.to_f64()).unwrap_or_default()
     }
     #[getter]
     pub fn home_change(&self) -> f64 {
@@ -904,6 +903,7 @@ impl Session {
                 }
                 return new_orders;
             }
+            MarketMessage::Fee(fee) => self.apply_trade_fee(fee),
             MarketMessage::Order(order) => {
                 let mut order = order.clone();
                 log::debug!("on_message: order={:?}", order);
@@ -1012,14 +1012,22 @@ impl Session {
 
         self.log_id += 1;
         order.log_id = self.log_id;
-        order.update_balance(&self.market_config);
-        // A terminal snapshot can contain a last partial fill missed during disconnection.
+        // A terminal snapshot can include both a final fill and a release.
         if self.execute_mode == ExecuteMode::Real && order.status == OrderStatus::Canceled
             && order.execute_size > Decimal::ZERO {
+            let mut release = order.clone();
+            release.execute_size = Decimal::ZERO;
+            release.update_balance(&self.market_config);
             order.status = OrderStatus::PartiallyFilled;
+            order.update_balance(&self.market_config);
             self.update_psudo_position(order);
             order.status = OrderStatus::Canceled;
+            order.free_home_change += release.free_home_change;
+            order.free_foreign_change += release.free_foreign_change;
+            order.lock_home_change += release.lock_home_change;
+            order.lock_foreign_change += release.lock_foreign_change;
         } else {
+            order.update_balance(&self.market_config);
             self.update_psudo_position(order);
         }
         self.sync_open(order);
@@ -1028,6 +1036,12 @@ impl Session {
             log::error!("log order error{:?}", order);
         };
         true
+    }
+
+    fn record_fee(&mut self, asset: &str, amount: Decimal) {
+        if !asset.is_empty() && !amount.is_zero() {
+            *self.fees_by_currency.entry(asset.to_owned()).or_default() += amount;
+        }
     }
 
     fn new_order_id(&mut self) -> String {
@@ -1112,6 +1126,16 @@ impl Session {
         // Cancellation updates can retain the previous fill's price and size.
         let fee = if !matches!(order.status, OrderStatus::Filled | OrderStatus::PartiallyFilled) {
             Decimal::ZERO
+        } else if self.execute_mode == ExecuteMode::Real {
+            // Bitbank reports fees separately. Never charge a simulated rate as well.
+            if order.fee_detail.is_empty() {
+                self.record_fee(&order.commission_asset, order.commission);
+            } else {
+                for (asset, amount) in &order.fee_detail {
+                    self.record_fee(asset, *amount);
+                }
+            }
+            order.commission_home + order.commission_foreign * order.execute_price
         } else if order.is_maker {
             order.execute_price * order.execute_size * self.market_config.maker_fee
         } else {

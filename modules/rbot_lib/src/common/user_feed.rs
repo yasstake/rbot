@@ -47,6 +47,7 @@ impl UserFeed {
                 MarketMessage::Order(o) => {
                     o.category == listener.category && o.symbol == listener.symbol
                 }
+                MarketMessage::Fee(f) => listener.category == "spot" && f.symbol == listener.symbol,
                 MarketMessage::Account(_) => true,
                 _ => false,
             };
@@ -61,6 +62,7 @@ fn capabilities_private_feed_isolates_accounts_and_markets() {
     let a = UserFeed::default();
     let b = UserFeed::default();
     let mut cfg = MarketConfig::default();
+    cfg.trade_category = "spot".into();
     let btc = a.subscribe(&cfg);
     let other_account = b.subscribe(&cfg);
     let order = Order {
@@ -75,6 +77,15 @@ fn capabilities_private_feed_isolates_accounts_and_markets() {
         btc.receiver.try_recv(),
         Ok(MarketMessage::Order(_))
     ));
+    a.publish(MarketMessage::Fee(super::TradeFee {
+        symbol: cfg.trade_symbol.clone(),
+        order_id: "42".into(),
+        trade_id: "99".into(),
+        price: 100.into(),
+        base: 0.into(),
+        quote: 1.into(),
+    }));
+    assert!(matches!(btc.receiver.try_recv(), Ok(MarketMessage::Fee(_))));
     assert!(other_market.receiver.is_empty());
     a.publish(MarketMessage::Account(AccountCoins::default()));
     assert!(matches!(
