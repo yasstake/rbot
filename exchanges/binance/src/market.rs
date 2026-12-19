@@ -141,6 +141,7 @@ mod binance_market_test {
 
     use crate::BinanceConfig;
 
+    #[ignore = "requires network access to a live exchange"]
     #[test]
     fn test_down_load_latest() {
         init_debug_log();
@@ -168,6 +169,7 @@ mod test_market_impl {
 
     use crate::BinanceConfig;
 
+    #[ignore = "requires network access to a live exchange"]
     #[tokio::test]
     async fn test_async_download_latest() -> anyhow::Result<()> {
         use super::*;
@@ -188,6 +190,7 @@ mod test_market_impl {
         Ok(())
     }
 
+    #[ignore = "requires network access to a live exchange"]
     #[test]
     fn test_download_latest() {
         init_debug_log();
@@ -201,6 +204,7 @@ mod test_market_impl {
         assert!(rec.0 > 0);
     }
 
+    #[ignore = "requires network access to a live exchange"]
     #[test]
     fn test_download() {
         init_debug_log();
@@ -213,6 +217,7 @@ mod test_market_impl {
         market.download(3, false, false, false, false, true).unwrap();
     }
 
+    #[ignore = "requires network access to a live exchange"]
     #[test]
     fn test_download_archive() {
         init_debug_log();
@@ -232,8 +237,13 @@ mod test_market_impl {
 
     use rust_decimal_macros::dec;
 
+    #[ignore = "places a real order; run manually with RBOT_ALLOW_LIVE_ORDERS=1"]
     #[test]
     fn test_market_order() {
+        if std::env::var("RBOT_ALLOW_LIVE_ORDERS").as_deref() != Ok("1") {
+            eprintln!("skipped: set RBOT_ALLOW_LIVE_ORDERS=1 to place a real order");
+            return;
+        }
         init_debug_log();
         use super::*;
         // let server = BinanceServerConfig::new(true);
