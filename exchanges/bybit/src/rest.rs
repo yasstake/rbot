@@ -66,7 +66,10 @@ use super::message::BybitRestResponse;
 use super::message::BybitTradeResponse;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct BybitOrderRequest<'a> {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub market_unit: Option<&'a str>,
     pub category: String,
     pub symbol: String,
     pub side: String,
@@ -289,16 +292,7 @@ impl RestApi for BybitRestApi {
             Some(price)
         };
 
-        let order = BybitOrderRequest {
-            category: category.clone(),
-            symbol: symbol.clone(),
-            side: side.to_string(),
-            order_type: order_type.to_string(),
-            qty: size,
-            order_link_id: client_order_id,
-            price: price,
-        };
-
+        let order = BybitOrderRequest::new(&category, &symbol, side, order_type, size, price, client_order_id);
         let order_json = serde_json::to_string(&order)?;
         log::debug!("order_json={}", order_json);
 
@@ -802,5 +796,43 @@ mod bybit_rest_test {
         let r = api.get_account().await;
         println!("{:?}", r);
         assert!(r.is_ok());
+    }
+}
+
+impl<'a> BybitOrderRequest<'a> {
+    fn new(category: &str, symbol: &str, side: OrderSide, kind: OrderType,
+           qty: Decimal, price: Option<Decimal>, order_link_id: Option<&'a str>) -> Self {
+        Self {
+            category: category.into(),
+            symbol: symbol.into(),
+            side: side.to_string(),
+            order_type: kind.to_string(),
+            market_unit: (category == "spot" && kind == OrderType::Market).then_some("baseCoin"),
+            qty,
+            price,
+            order_link_id,
+        }
+    }
+}
+
+#[test]
+fn capabilities_bybit_order_fields() {
+    for (category, kind, price) in [
+        ("spot", OrderType::Market, None),
+        ("linear", OrderType::Market, None),
+        ("spot", OrderType::Limit, Some(Decimal::ONE)),
+    ] {
+        let order = BybitOrderRequest::new(category, "BTCUSDT", OrderSide::Buy, kind,
+                                           Decimal::ONE, price, Some("test"));
+        let body = serde_json::to_value(order).unwrap();
+        assert_eq!(body["orderType"], kind.to_string());
+        assert!(body.get("order_type").is_none());
+        assert_eq!(body["orderLinkId"], "test");
+        assert_eq!(body.get("price").is_some(), price.is_some());
+        if category == "spot" && kind == OrderType::Market {
+            assert_eq!(body["marketUnit"], "baseCoin");
+        } else {
+            assert!(body.get("marketUnit").is_none());
+        }
     }
 }

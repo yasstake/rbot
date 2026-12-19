@@ -42,13 +42,14 @@ struct BitbankNewOrderParam {
     amount: String,
     #[serde(rename = "type")]
     order_type: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
     price: Option<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
 struct BitbankCancelOrderParam {
     pair: String,
-    order_id: String,
+    order_id: i64,
 }
 
 
@@ -170,7 +171,7 @@ impl RestApi for BitbankRestApi {
 
         let params = BitbankCancelOrderParam {
             pair: config.trade_symbol.clone(),
-            order_id: order_id.to_string(),
+            order_id: order_id.parse().context("invalid bitbank order_id")?,
         };
 
         let params = serde_json::to_string(&params).unwrap();
@@ -197,7 +198,7 @@ impl RestApi for BitbankRestApi {
 
         log::debug!("open_orders response: {:?}", response);
 
-        let orders: Vec<BitbankOrder> = serde_json::from_value(response.data.get("orders").unwrap().clone())?;
+        let orders: Vec<BitbankOrder> = serde_json::from_value(response.data.get("orders").context("missing bitbank orders")?.clone())?;
 
         Ok(orders.into_iter().map(|o| o.into()).collect())
     }
@@ -356,6 +357,7 @@ impl BitbankRestApi {
         let api_secret = server.get_api_secret().extract();
 
         let mut headers: Vec<(&str, &str)> = vec![];
+        headers.push(("Content-Type", "application/json"));
         headers.push(("ACCESS-KEY", &api_key));
 
         let timestamp = NOW() / 1000;
@@ -651,4 +653,24 @@ mod bitbank_test {
 
         Ok(())
     }
+}
+
+#[test]
+fn capabilities_bitbank_market_order() {
+    let request = BitbankNewOrderParam {
+        pair: "btc_jpy".into(), side: "buy".into(), amount: "2".into(),
+        order_type: "market".into(), price: None,
+    };
+    assert!(serde_json::to_value(request).unwrap().get("price").is_none());
+    let cancel = BitbankCancelOrderParam { pair: "btc_jpy".into(), order_id: 42 };
+    assert_eq!(serde_json::to_value(cancel).unwrap()["order_id"], 42);
+    let response: BitbankOrder = serde_json::from_value(serde_json::json!({
+        "order_id":42,"pair":"btc_jpy","side":"buy","type":"market",
+        "start_amount":"2","remaining_amount":"0","executed_amount":"2",
+        "post_only":false,"user_cancelable":false,"average_price":"100",
+        "ordered_at":1700000000000_i64,"status":"FULLY_FILLED"
+    })).unwrap();
+    let order: Order = response.into();
+    assert_eq!(order.execute_price, Decimal::from(100));
+    assert_eq!(order.quote_vol, Decimal::from(200));
 }
