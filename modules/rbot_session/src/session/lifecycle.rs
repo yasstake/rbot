@@ -22,7 +22,7 @@ struct Progress {
     status: OrderStatus,
     filled: Decimal,
     value: Decimal,
-    fee: Decimal,
+    fees: std::collections::BTreeMap<String, Decimal>,
     side: OrderSide,
 }
 
@@ -33,6 +33,7 @@ pub(super) struct Lifecycle {
     // Final REST replies bar retries while we wait for accounting via stream.
     closed: HashSet<String>,
     events: HashMap<String, Progress>,
+    seen_fees: HashSet<(String, String)>,
 }
 
 fn terminal(status: OrderStatus) -> bool {
@@ -43,6 +44,26 @@ fn terminal(status: OrderStatus) -> bool {
 }
 
 impl Session {
+    // Bitbank sends spot_trade separately from spot_order, including after a cancel.
+    pub(super) fn apply_trade_fee(&mut self, fee: &rbot_lib::common::TradeFee) {
+        if self.execute_mode != ExecuteMode::Real
+            || self.market_config.exchange_name != "bitbank"
+            || self.market_config.trade_category != "spot"
+            || self.market_config.trade_symbol != fee.symbol
+            || !(self.local_order_ids.contains_key(&fee.order_id)
+                || self.lifecycle.events.contains_key(&fee.order_id))
+            || !self
+                .lifecycle
+                .seen_fees
+                .insert((fee.order_id.clone(), fee.trade_id.clone()))
+        {
+            return;
+        }
+        self.record_fee(&self.market_config.home_currency.clone(), fee.quote);
+        self.record_fee(&self.market_config.foreign_currency.clone(), fee.base);
+        self.total_profit -= fee.quote + fee.base * fee.price;
+    }
+
     pub(super) fn submit_real(
         &mut self,
         side: String,
@@ -365,7 +386,26 @@ impl Session {
         } else {
             prev.map_or(Decimal::ZERO, |p| p.value) + order.execute_size * order.execute_price
         };
-        let fee = order.commission;
+        // Normalize legacy Bybit fees before differencing, including when a
+        // later response changes from the legacy scalar to cumFeeDetail.
+        if self.market_config.exchange_name == "bybit"
+            && order.fee_detail.is_empty()
+            && !order.commission.is_zero()
+        {
+            if order.commission_asset.is_empty() {
+                order.commission_asset = if self.market_config.trade_category == "spot"
+                    && order.order_side == OrderSide::Buy
+                {
+                    self.market_config.foreign_currency.clone()
+                } else {
+                    self.market_config.home_currency.clone()
+                };
+            }
+            order
+                .fee_detail
+                .insert(order.commission_asset.clone(), order.commission);
+        }
+        let mut fees = order.fee_detail.clone();
         if let Some(p) = prev {
             if terminal(p.status)
                 || p.side != order.order_side
@@ -379,6 +419,7 @@ impl Session {
                 order.execute_size = Decimal::ZERO;
                 order.quote_vol = Decimal::ZERO;
                 order.commission = Decimal::ZERO;
+                order.fee_detail.clear();
             } else if cumulative && matches!(order.status, Filled | PartiallyFilled | Canceled) {
                 let delta = filled - p.filled;
                 if delta <= Decimal::ZERO {
@@ -387,7 +428,22 @@ impl Session {
                 order.execute_size = delta;
                 order.quote_vol = value - p.value;
                 order.execute_price = order.quote_vol / delta;
-                order.commission -= p.fee;
+                if fees.is_empty() {
+                    fees.clone_from(&p.fees);
+                } else {
+                    for (asset, amount) in &p.fees {
+                        if let Some(current) = order.fee_detail.get_mut(asset) {
+                            *current -= amount;
+                        } else {
+                            fees.insert(asset.clone(), *amount);
+                        }
+                    }
+                    order.commission = if order.fee_detail.len() == 1 {
+                        *order.fee_detail.values().next().unwrap()
+                    } else {
+                        Decimal::ZERO
+                    };
+                }
             }
         }
         self.lifecycle.events.insert(
@@ -396,7 +452,7 @@ impl Session {
                 status: order.status,
                 filled,
                 value,
-                fee,
+                fees,
                 side: order.order_side,
             },
         );

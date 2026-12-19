@@ -163,6 +163,7 @@ class OfflineSessionTest(unittest.TestCase):
         for mode in (ExecuteMode.BackTest, ExecuteMode.Dry):
             with self.subTest(mode=mode):
                 session = Session(exchange, market, mode)
+                self.assertEqual(session.fees_by_currency, {})
                 buy, = session.limit_order("Buy", 100, 2)
                 sell, = session.limit_order("Sell", 110, 1)
                 self.assertEqual((buy.order_price, buy.order_size), (100, 2))

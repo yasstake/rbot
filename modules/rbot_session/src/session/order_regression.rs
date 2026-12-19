@@ -541,3 +541,77 @@ fn disconnected_stream_blocks_new_order_but_not_cancel() {
         assert_eq!(ex.getattr("cancels").unwrap().len().unwrap(), 1);
     });
 }
+
+#[test]
+fn bybit_cumulative_fees_are_differenced_per_asset() {
+    Python::initialize();
+    Python::attach(|py| {
+        let (_, mut s, mut o) = real_mock(py, c"bybit_fees");
+        o.status = OrderStatus::PartiallyFilled;
+        o.execute_size = dec!(0.4);
+        o.execute_price = dec!(100);
+        o.remain_size = dec!(0.6);
+        o.fee_detail = [("BTC".into(), dec!(0.001)), ("MNT".into(), dec!(1))].into();
+        assert!(s.on_order_update(&mut o));
+        assert_eq!(o.fee, dec!(0.1));
+        o.status = OrderStatus::Filled;
+        o.execute_size = dec!(1);
+        o.remain_size = dec!(0);
+        o.fee_detail.insert("BTC".into(), dec!(0.002));
+        o.fee_detail.insert("USDT".into(), dec!(-0.02));
+        let mut duplicate = o.clone();
+        assert!(s.on_order_update(&mut o));
+        assert!(!s.on_order_update(&mut duplicate));
+        assert_eq!(o.fee_detail["MNT"], dec!(0));
+        assert_eq!(o.commission_foreign, dec!(0.001));
+        assert_eq!(o.commission_home, dec!(-0.02));
+        assert_eq!(s.fees_by_currency["BTC"], dec!(0.002));
+        assert_eq!(s.fees_by_currency["MNT"], dec!(1));
+        assert_eq!(s.total_profit, dec!(-0.18));
+    });
+}
+
+#[test]
+fn bitbank_cancel_and_late_trade_fees_are_idempotent() {
+    use rbot_lib::common::{MarketMessage, TradeFee};
+    Python::initialize();
+    Python::attach(|py| {
+        let (_, mut s, mut o) = real_mock(py, c"bitbank_fees");
+        s.market_config = rbot_lib::common::get_market_config("bitbank", "BTC/JPY").unwrap();
+        o.symbol = "btc_jpy".into();
+        o.is_maker = true;
+        o.status = OrderStatus::PartiallyFilled;
+        o.execute_price = dec!(100);
+        o.execute_size = dec!(0.4);
+        o.remain_size = dec!(0.6);
+        let fee = |id: &str, trade: &str| {
+            MarketMessage::Fee(TradeFee {
+                symbol: "btc_jpy".into(),
+                order_id: id.into(),
+                trade_id: trade.into(),
+                price: dec!(100),
+                base: dec!(0.001),
+                quote: dec!(-0.12),
+            })
+        };
+        assert!(s.on_order_update(&mut o));
+        assert_eq!(s.total_profit, dec!(0));
+        s.on_message(&fee("42", "1"));
+        o.status = OrderStatus::Canceled;
+        o.execute_size = dec!(0.5);
+        o.remain_size = dec!(0.5);
+        assert!(s.on_order_update(&mut o));
+        assert_eq!(o.execute_size, dec!(0.1));
+        assert_eq!(o.lock_home_change, dec!(-60));
+        assert_eq!(o.free_home_change, dec!(50));
+        assert_eq!(o.foreign_change, dec!(0.1));
+        s.on_message(&fee("42", "2"));
+        s.on_message(&fee("42", "2"));
+        s.on_message(&fee("999", "3"));
+        assert_eq!(s.fees_by_currency["JPY"], dec!(-0.24));
+        assert_eq!(s.fees_by_currency["BTC"], dec!(0.002));
+        assert_eq!(s.total_profit, dec!(0.04));
+        assert_eq!(s.psudo_position, dec!(0.5));
+        assert!(s.get_buy_orders().is_empty());
+    });
+}

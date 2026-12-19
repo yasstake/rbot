@@ -24,6 +24,16 @@ pub struct ControlMessage {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TradeFee {
+    pub symbol: String,
+    pub order_id: String,
+    pub trade_id: String,
+    pub price: rust_decimal::Decimal,
+    pub base: rust_decimal::Decimal,
+    pub quote: rust_decimal::Decimal,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum MarketMessage {
     Trade(Trade),
     Order(Order),
@@ -31,7 +41,8 @@ pub enum MarketMessage {
     Orderbook(OrderBookRaw),
     Control(ControlMessage),
     Message(String),
-    ErrorMessage(String)
+    ErrorMessage(String),
+    Fee(TradeFee),
 }
 
 impl MarketMessage {
@@ -90,6 +101,7 @@ impl MarketMessage {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum MultiMarketMessage {
+    Fees(Vec<TradeFee>),
     Trade(Vec<Trade>),
     Order(Vec<Order>),
     Account(AccountCoins),

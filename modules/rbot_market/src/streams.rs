@@ -60,6 +60,11 @@ pub async fn publish_user_stream(
     tokio::pin!(stream);
     while let Some(message) = stream.next().await {
         match message {
+            Ok(MultiMarketMessage::Fees(fees)) => {
+                for fee in fees {
+                    feed.publish(MarketMessage::Fee(fee));
+                }
+            }
             Ok(MultiMarketMessage::Order(orders)) => {
                 for order in orders {
                     feed.publish(MarketMessage::Order(order));

@@ -459,6 +459,10 @@ pub struct BybitOrderStatus {
     pub cumExecValue: Decimal,
     #[serde(default, deserialize_with = "string_to_decimal")]
     pub cumExecFee: Decimal,
+    #[serde(default)]
+    pub cumFeeDetail: std::collections::BTreeMap<String, Decimal>,
+    #[serde(default)]
+    pub feeCurrency: String,
     pub timeInForce: String,
     pub orderType: String,
     pub stopOrderType: String,
@@ -511,8 +515,17 @@ impl Into<Order> for &BybitOrderStatus {
             execute_price: self.avgPrice,
             execute_size: self.cumExecQty,
             quote_vol: self.cumExecValue,
-            commission: self.cumExecFee,
-            commission_asset: "".to_string(),
+            fee_detail: self.cumFeeDetail.clone(),
+            commission: match self.cumFeeDetail.len() {
+                0 => self.cumExecFee,
+                1 => *self.cumFeeDetail.values().next().unwrap(),
+                _ => Decimal::ZERO,
+            },
+            commission_asset: match self.cumFeeDetail.len() {
+                0 => self.feeCurrency.clone(),
+                1 => self.cumFeeDetail.keys().next().unwrap().clone(),
+                _ => String::new(),
+            },
             is_maker: order_type.is_maker(),
             message: "".to_string(),    // DUMMY value
             commission_home: dec![0.0], // DUMMY value
@@ -943,25 +956,25 @@ pub fn merge_order_and_execution(
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct BybitAccountStatus {
     pub accountType: String,
-    #[serde(deserialize_with = "string_to_decimal")]
+    #[serde(default, deserialize_with = "string_to_decimal")]
     pub accountLTV: Decimal, // account total borrowed size / (account total equity + account total borrowed size). In non-unified mode & unified (inverse) & unified (isolated_margin), the field will be returned as an empty string.
-    #[serde(deserialize_with = "string_to_decimal")]
+    #[serde(default, deserialize_with = "string_to_decimal")]
     pub accountIMRate: Decimal, // account initial margin rate. In non-unified mode & unified (inverse) & unified (isolated_margin), the field will be returned as an empty string.
-    #[serde(deserialize_with = "string_to_decimal")]
+    #[serde(default, deserialize_with = "string_to_decimal")]
     pub accountMMRate: Decimal, // account maintenance margin rate. In non-unified mode & unified (inverse) & unified (isolated_margin), the field will be returned as an empty string.
-    #[serde(deserialize_with = "string_to_decimal")]
+    #[serde(default, deserialize_with = "string_to_decimal")]
     pub totalEquity: Decimal, // account total equity. In non-unified mode & unified (inverse) & unified (isolated_margin), the field will be returned as an empty string.
-    #[serde(deserialize_with = "string_to_decimal")]
+    #[serde(default, deserialize_with = "string_to_decimal")]
     pub totalWalletBalance: Decimal, // account total wallet balance. In non-unified mode & unified (inverse) & unified (isolated_margin), the field will be returned as an empty string.
-    #[serde(deserialize_with = "string_to_decimal")]
+    #[serde(default, deserialize_with = "string_to_decimal")]
     pub totalMarginBalance: Decimal, // account total margin balance. In non-unified mode & unified (inverse) & unified (isolated_margin), the field will be returned as an empty string.
-    #[serde(deserialize_with = "string_to_decimal")]
+    #[serde(default, deserialize_with = "string_to_decimal")]
     pub totalAvailableBalance: Decimal, // account total available balance. In non-unified mode & unified (inverse) & unified (isolated_margin), the field will be returned as an empty string.
-    #[serde(deserialize_with = "string_to_decimal")]
+    #[serde(default, deserialize_with = "string_to_decimal")]
     pub totalPerpUPL: Decimal, // account total unrealized PnL. In non-unified mode & unified (inverse) & unified (isolated_margin), the field will be returned as an empty string.
-    #[serde(deserialize_with = "string_to_decimal")]
+    #[serde(default, deserialize_with = "string_to_decimal")]
     pub totalInitialMargin: Decimal, // account total initial margin. In non-unified mode & unified (inverse) & unified (isolated_margin), the field will be returned as an empty string.
-    #[serde(deserialize_with = "string_to_decimal")]
+    #[serde(default, deserialize_with = "string_to_decimal")]
     pub totalMaintenanceMargin: Decimal, // account total maintenance margin. In non-unified mode & unified (inverse) & unified (isolated_margin), the field will be returned as an empty string.
     pub coin: Vec<BybitAccountCoin>,
 }
@@ -982,65 +995,26 @@ pub fn convert_coin_to_account_status(
     config: &MarketConfig,
     coins: Vec<BybitAccountCoin>,
 ) -> AccountPair {
-    let mut account = AccountPair::default();
-
-    for coin in coins.iter() {
-        if coin.coin == config.home_currency {
-            account.home.volume = coin.equity;
-            account.home.free = coin.availableToWithdraw;
-            account.home.locked = coin.locked;
-        } else if coin.coin == config.foreign_currency {
-            account.foreign.volume = coin.equity;
-            account.foreign.free = coin.availableToWithdraw;
-            account.foreign.locked = coin.locked;
-        }
-    }
-
-    account
+    AccountCoins { coins: coins.iter().map(Into::into).collect() }.extract_pair(config)
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct BybitAccountCoin {
     coin: String,
-    #[serde(deserialize_with = "string_to_decimal")]
-    equity: Decimal,
-    #[serde(deserialize_with = "string_to_decimal")]
-    usdValue: Decimal,
-    #[serde(deserialize_with = "string_to_decimal")]
     walletBalance: Decimal,
-    free: Option<String>,
-    #[serde(deserialize_with = "string_to_decimal")]
     locked: Decimal,
-    #[serde(deserialize_with = "string_to_decimal")]
-    spotHedgingQty: Decimal,
-    #[serde(deserialize_with = "string_to_decimal")]
-    borrowAmount: Decimal,
-    #[serde(deserialize_with = "string_to_decimal")]
-    availableToWithdraw: Decimal,
-    #[serde(deserialize_with = "string_to_decimal")]
-    availableToBorrow: Decimal,
-    #[serde(deserialize_with = "string_to_decimal")]
-    accruedInterest: Decimal,
-    #[serde(deserialize_with = "string_to_decimal")]
-    totalOrderIM: Decimal,
-    #[serde(deserialize_with = "string_to_decimal")]
-    totalPositionIM: Decimal,
-    #[serde(deserialize_with = "string_to_decimal")]
-    unrealisedPnl: Decimal,
-    #[serde(deserialize_with = "string_to_decimal")]
-    cumRealisedPnl: Decimal,
-    #[serde(deserialize_with = "string_to_decimal")]
-    bonus: Decimal,
-    collateralSwitch: bool,
-    marginCollateral: bool,
+    #[serde(default)]
+    spotBorrow: Decimal,
 }
 
 impl Into<Coin> for &BybitAccountCoin {
     fn into(self) -> Coin {
+        // Net spot holdings, not USD margin capacity or withdrawal eligibility.
+        let volume = self.walletBalance - self.spotBorrow;
         Coin {
             symbol: self.coin.clone(),
-            volume: self.equity,
-            free: self.availableToWithdraw,
+            volume,
+            free: (volume - self.locked).max(Decimal::ZERO),
             locked: self.locked,
         }
     }
@@ -1345,6 +1319,23 @@ mod bybit_message_test {
     fn capabilities_bybit_order_without_execution() {
         let message = r#"{"topic":"order","id":"100467532_BTCUSDT_8883348664","creationTime":1705740966799,"data":[{"category":"linear","symbol":"BTCUSDT","orderId":"6e77763c-5589-41de-b52b-36358a577c6d","orderLinkId":"","blockTradeId":"","side":"Sell","positionIdx":0,"orderStatus":"Filled","cancelType":"UNKNOWN","rejectReason":"EC_NoError","timeInForce":"IOC","isLeverage":"","price":"39484.4","qty":"0.001","avgPrice":"41562","leavesQty":"0","leavesValue":"0","cumExecQty":"0.001","cumExecValue":"41.562","cumExecFee":"0.0228591","orderType":"Market","stopOrderType":"","orderIv":"","triggerPrice":"","takeProfit":"","stopLoss":"","triggerBy":"","tpTriggerBy":"","slTriggerBy":"","triggerDirection":0,"placeType":"","lastPriceOnCreated":"41562.5","closeOnTrigger":true,"reduceOnly":true,"smpGroup":0,"smpType":"None","smpOrderId":"","slLimitPrice":"0","tpLimitPrice":"0","tpslMode":"UNKNOWN","createType":"CreateByClosing","marketUnit":"","createdTime":"1705740966794","updatedTime":"1705740966797","feeCurrency":""}]}"#;
         let mut value: serde_json::Value = serde_json::from_str(message).unwrap();
+        let mut raw = value["data"][0].clone();
+        raw["cumExecFee"] = "99".into();
+        raw["feeCurrency"] = "USDT".into();
+        let convert = |raw: &serde_json::Value| -> Order {
+            let status: BybitOrderStatus = serde_json::from_value(raw.clone()).unwrap();
+            (&status).into()
+        };
+        assert_eq!(convert(&raw).commission, dec!(99));
+        raw["cumFeeDetail"] = serde_json::json!({"BTC":"0.0001"});
+        let order = convert(&raw);
+        assert_eq!(order.commission_asset, "BTC");
+        assert_eq!(order.commission, dec!(0.0001));
+        raw["cumFeeDetail"]["USDT"] = "-0.05".into();
+        let order = convert(&raw);
+        assert_eq!(order.commission, Decimal::ZERO);
+        assert_eq!(order.fee_detail["USDT"], dec!(-0.05));
+        assert_eq!(order.fee_detail["BTC"], dec!(0.0001));
         for (raw, expected) in [("New", OrderStatus::New), ("Cancelled", OrderStatus::Canceled),
             ("Rejected", OrderStatus::Rejected)] {
             value["data"][0]["orderStatus"] = raw.into();
@@ -1465,4 +1456,26 @@ fn capabilities_bybit_depth_metadata_and_restart() {
         let update: BoardTransfer = raw.into();
         assert_eq!((update.last_update_id,update.snapshot),(id,reset));
     }
+}
+
+#[test]
+fn capabilities_unified_wallet_spot_holdings() {
+    let coin = serde_json::json!({"coin":"USDT","walletBalance":"12.34567890123456789",
+        "locked":"2","spotBorrow":"3","equity":"999","availableToWithdraw":""});
+    let rest: BybitAccountResponse = serde_json::from_value(serde_json::json!({
+        "list":[{"accountType":"UNIFIED","coin":[coin.clone()]}]
+    })).unwrap();
+    let account: AccountCoins = rest.into();
+    let c = &account.coins[0];
+    assert_eq!(c.volume, dec!(9.34567890123456789));
+    assert_eq!(c.free, dec!(7.34567890123456789));
+    assert_eq!(c.locked, dec!(2));
+    let mut ws = coin;
+    ws.as_object_mut().unwrap().remove("availableToWithdraw");
+    let status: BybitAccountStatus = serde_json::from_value(serde_json::json!({
+        "accountType":"UNIFIED","coin":[ws,{"coin":"BTC","walletBalance":"1","locked":"2"}]
+    })).unwrap();
+    let coins: AccountCoins = status.into();
+    assert_eq!(coins.coins[0], *c);
+    assert_eq!(coins.coins[1].free, Decimal::ZERO);
 }
