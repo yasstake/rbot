@@ -106,15 +106,19 @@ where
     D: Deserializer<'de>,
 {
     let s = String::deserialize(deserializer)?;
+    parse_decimal_str(&s).map_err(de::Error::custom)
+}
 
-    if s == "" {
-        return Ok(Decimal::from_f64(0.0).unwrap());
+/// Parse an exchange decimal string exactly (no f64 round trip).
+/// Exchanges send "" for fields with no value, which is treated as zero.
+pub fn parse_decimal_str(s: &str) -> Result<Decimal, String> {
+    let s = s.trim();
+    if s.is_empty() {
+        return Ok(Decimal::ZERO);
     }
-
-    match s.parse::<f64>() {
-        Ok(num) => Ok(Decimal::from_f64(num).unwrap()),
-        Err(_) => Err(de::Error::custom(format!("Failed to parse f64 {}", s))),
-    }
+    s.parse::<Decimal>()
+        .or_else(|_| Decimal::from_scientific(s))
+        .map_err(|_| format!("Failed to parse decimal {}", s))
 }
 
 pub fn string_to_i64<'de, D>(deserializer: D) -> Result<i64, D::Error>
@@ -188,6 +192,19 @@ pub fn format_number(num: i64) -> String {
 
 #[cfg(test)]
 mod test_utils {
+    #[test]
+    fn test_parse_decimal_str() {
+        use super::parse_decimal_str;
+        use rust_decimal::Decimal;
+        use std::str::FromStr;
+        assert_eq!(parse_decimal_str(""), Ok(Decimal::ZERO));
+        assert_eq!(parse_decimal_str("0.000000000000000000"), Ok(Decimal::ZERO));
+        assert_eq!(parse_decimal_str("10196.98720872"), Ok(Decimal::from_str("10196.98720872").unwrap()));
+        assert_eq!(parse_decimal_str("0.1"), Ok(Decimal::from_str("0.1").unwrap()));
+        assert_eq!(parse_decimal_str("1e-5"), Ok(Decimal::from_str("0.00001").unwrap()));
+        assert!(parse_decimal_str("abc").is_err());
+    }
+
     use crate::common::format_number;
 
     #[test]
