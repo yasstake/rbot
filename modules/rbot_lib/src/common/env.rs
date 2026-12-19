@@ -76,6 +76,9 @@ fn dot_env_reader(exchange_name: &str, production: bool, key: &str) -> String {
 }
 
 pub fn env_api_key(exchange_name: &str, production: bool) -> SecretString {
+    if env::var_os("RBOT_PUBLIC_ONLY").is_some() {
+        return SecretString::new("");
+    }
     let exchange_name = exchange_name.to_uppercase();
 
     let key = dot_env_reader(&exchange_name, production, API_KEY);
@@ -97,6 +100,9 @@ pub fn env_api_key(exchange_name: &str, production: bool) -> SecretString {
 }
 
 pub fn env_api_secret(exchange_name: &str, production: bool) -> SecretString {
+    if env::var_os("RBOT_PUBLIC_ONLY").is_some() {
+        return SecretString::new("");
+    }
     let exchange_name = exchange_name.to_uppercase();
 
     let secret = &dot_env_reader(&exchange_name, production, API_SECRET);

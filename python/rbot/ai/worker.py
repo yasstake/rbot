@@ -1,0 +1,52 @@
+"""Child process for fixed, local BackTest only."""
+import hashlib
+import json
+import resource
+import shutil
+import sys
+import tempfile
+from pathlib import Path
+
+import rbot
+from .history import archive, get_data_coverage, interval
+from .replay import Replay
+
+
+def run(plan):
+    info = get_data_coverage(plan["symbol"],plan["start"],plan["end"])
+    if info["dataset_id"] != plan["dataset_id"]:
+        raise ValueError("STALE_DATASET")
+    src,name = archive(plan["symbol"])
+    first,split = interval(plan["start"],plan["split"])
+    _,stop = interval(plan["split"],plan["end"])
+    with tempfile.TemporaryDirectory(dir=".") as tmp:
+        rbot.set_data_root(str(Path(tmp).resolve()))
+        folder,_ = archive(plan["symbol"])
+        folder.mkdir(parents=True)
+        expected = 0
+        budget = min(10_000_000_000, shutil.disk_usage(tmp).free // 2)
+        for row in info["days"]:
+            filename = name+"-"+row["date"]+".parquet"
+            budget -= (src/filename).stat().st_size
+            if budget < 0:
+                raise ValueError("STAGING_LIMIT")
+            data = (src/filename).read_bytes()
+            if hashlib.sha256(data).hexdigest()!=row["sha256"]:
+                raise ValueError("STALE_DATASET")
+            (folder/filename).write_bytes(data)
+            expected += row["count"]
+        exchange = rbot.Binance(production=True)
+        market = exchange.open_market(plan["symbol"])
+        replay = Replay(plan,first,split,stop)
+        rbot.Runner().back_test(exchange=exchange,market=market,agent=replay,
+                                start_time=first,end_time=stop-1,log_memory=False)
+        if expected != replay.count:
+            raise ValueError("INCOMPLETE_REPLAY")
+        return replay.result()
+
+
+if __name__ == "__main__":
+    resource.setrlimit(resource.RLIMIT_CPU,(150,150))
+    if sys.platform.startswith("linux"):
+        resource.setrlimit(resource.RLIMIT_AS,(4*1024**3,4*1024**3))
+    print(json.dumps(run(json.load(sys.stdin))))

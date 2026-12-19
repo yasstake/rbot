@@ -7,6 +7,8 @@ The feature is;
 * TICK BASED backtesting.
 * Written in Rust and Provided as Python plugin. So you can write your own bot in Python with super efficent Rust back end.
 
+[全ティックを使うローカル MCP の導入・分析・戦略検証](doc/ai-ticks.md)
+
 [銘柄情報の確認と埋め込み JSON の更新手順](doc/market-catalog.md)
 
 [Binance 現物の約定履歴の検査と再ダウンロード](doc/archive-repair.md)

@@ -1,0 +1,160 @@
+"""Installed wheel integration with the real Rust archive verifier and MCP stdio."""
+import asyncio
+import hashlib
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+
+
+import pyarrow as pa
+import pyarrow.parquet as pq
+import rbot
+os.environ["RBOT_PUBLIC_ONLY"] = "1"
+from rbot.ai import list_markets
+from rbot.ai.history import archive, interval, index_history, sync, analyze_market, get_ohlcv, DAY
+
+DATES = dict(symbol="BTC/USDT", start="2025-01-03", end="2025-01-05")
+
+
+class Local(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.addCleanup(rbot.set_data_root, os.path.dirname(rbot.get_data_root()))
+        rbot.set_data_root(self.tmp.name)
+        folder, name = archive(DATES["symbol"])
+        folder.mkdir(parents=True)
+        first, _ = interval(DATES["start"], DATES["end"])
+        for day in range(2):
+            path = folder / f"{name}-2025010{3+day}.parquet"
+            times = [first+day*DAY+h*3600_000000+i for h in range(24) for i in (1,1)]
+            pq.write_table(pa.table(dict(timestamp=times, order_side=["Buy","Sell"]*24,
+                                         price=[float(100+i//2) for i in range(48)],
+                                         size=[1.,2.]*24, id=list(map(str,range(day*48,(day+1)*48))))), path)
+            path.with_suffix(".parquet.binance-spot-v2.sha256").write_text(
+                hashlib.sha256(path.read_bytes()).hexdigest())
+        self.path = path
+        self.info = index_history(**DATES)
+        self.query = dict(**DATES, dataset_id=self.info["dataset_id"])
+
+    def test_research(self):
+        from rbot.ai.research import (validate_strategy_plan, evaluate_strategy_plan,
+                                      trace_order, list_runs, compare_runs)
+        plan = dict(**self.query, strategy="spot_breakout_v1", split="2025-01-04",
+                    lookback=2, hold_hours=2, hours_utc=list(range(24)), min_buy_pct=30,
+                    capital="10000", quantity="2", fee_bps=2, slippage_bps=1,
+                    min_trades=1, max_drawdown_pct=20)
+        self.assertFalse(validate_strategy_plan(dict(plan,split=plan["start"]))["valid"])
+        self.assertFalse(validate_strategy_plan(dict(plan,short=True))["valid"])
+        result = evaluate_strategy_plan(plan)
+        self.assertEqual(result["status"], "rejected", result)
+        self.assertEqual(evaluate_strategy_plan(plan),result)
+        run = result["run_id"]
+        self.assertEqual(list_runs()["items"][0]["run_id"],run)
+        trace = trace_order(run,"1")
+        self.assertEqual([row["size"] for row in trace["items"]],["1","1"])
+        blocked = evaluate_strategy_plan(dict(plan,min_buy_pct=90))
+        self.assertEqual(blocked["status"], "exploratory_only")
+        self.assertEqual(blocked["results"]["evaluate"]["candidate"]["order_count"],0)
+        self.assertEqual(compare_runs(run,blocked["run_id"])["first_order_difference"],["1",None])
+        self.assertIsNone(compare_runs(run,run)["first_order_difference"])
+
+    def test_observer(self):
+        seen = []
+        class Observer:
+            def on_backtest_trade(self, trade):
+                seen.append((trade.id,trade.time))
+        exchange = rbot.Binance(production=True)
+        market = exchange.open_market(DATES["symbol"])
+        first, stop = interval(DATES["start"], DATES["end"])
+        rbot.Runner().back_test(exchange=exchange,market=market,agent=Observer(),
+                                start_time=first,end_time=stop-1,log_memory=False)
+        self.assertEqual(len(seen),96)
+        self.assertEqual(seen[0],("0",first+1))
+
+    def test_ticks(self):
+        from rbot.ai.flow import get_ticks, get_tick_bars, analyze_tick_flow
+        first, _ = interval(DATES["start"], DATES["end"])
+        query = dict(**self.query, from_us=first, to_us=first+3600_000000)
+        bar = get_tick_bars(**query,ticks_per_bar=2)["items"][0]
+        self.assertEqual((bar["duration_us"],bar["count"],bar["complete"]),(0,2,True))
+        self.assertFalse(get_tick_bars(**query,ticks_per_bar=3)["items"][0]["complete"])
+        a = get_ticks(**query, limit=1)
+        b = get_ticks(**query, after_id=a["next_after_id"])
+        self.assertEqual([a["items"][0]["side"],b["items"][0]["side"]],["Buy","Sell"])
+        flow = analyze_tick_flow(**query,bucket_us=3600_000000)["items"][0]
+        self.assertEqual((flow["count"],flow["delta"],flow["largest"]["trade_id"]),(2,"-1.0","1"))
+
+    def test_cross_day_gap(self):
+        table = pq.read_table(self.path)
+        table = table.set_column(4, "id", pa.array([str(i+50) for i in range(48)]))
+        pq.write_table(table,self.path)
+        self.path.with_suffix(".parquet.binance-spot-v2.sha256").write_text(
+            hashlib.sha256(self.path.read_bytes()).hexdigest())
+        info = index_history(**DATES)
+        self.assertEqual(info["days"][1]["status"],"cross_day_id_gap")
+        with self.assertRaisesRegex(ValueError,"INCOMPLETE_DATA"):
+            get_ohlcv(**DATES,dataset_id=info["dataset_id"])
+
+    def test_history(self):
+        self.assertEqual(self.info["verified_days"], 2)
+        self.assertEqual(sync(**DATES)["dataset_id"], self.query["dataset_id"])
+        self.assertEqual(get_ohlcv(**self.query,limit=1)["items"][0]["volume"],"3.0")
+        result = analyze_market(**self.query, timezone_name="Asia/Tokyo")
+        self.assertEqual(sum(r["count"] for r in result["items"] if r["weekend"]),33)
+        self.assertEqual(analyze_market(**self.query,price_step=100)["items"][0]["volume"],"144.0")
+        self.path.write_bytes(b"bad")
+        with self.assertRaisesRegex(ValueError,"STALE_DATASET"):
+            get_ohlcv(**self.query)
+
+    def test_markets(self):
+        for venue, symbol in [("binance","BTC/USDT"),("bitbank","BTC/JPY"),("bybit","BTC/USDT")]:
+            self.assertIsNone(list_markets(venue,symbol=symbol)["items"][0]["coverage"])
+        def supported(category, symbol):
+            return list_markets("bybit", category, symbol)["items"][0]["capabilities"]["archive"]["supported"]
+        self.assertFalse(supported("spot","BTC/USDT"))
+        self.assertTrue(supported("swap","BTC/USDT:USDT"))
+
+    def test_stdio(self):
+        from mcp import ClientSession, StdioServerParameters
+        from mcp.client.stdio import stdio_client
+        cmd = [sys.executable, "-I", "-m", "rbot.ai"]
+        query = dict(exchange="bitbank",symbol="BTC/JPY")
+        cli = json.loads(subprocess.check_output(cmd+["list_markets",json.dumps(query)]))
+        async def check(enabled):
+            params = StdioServerParameters(command=cmd[0],args=cmd[1:]+["serve"],
+                                          env={"RBOT_DB_ROOT": self.tmp.name, "RBOT_AI_EVALUATE": str(int(enabled))})
+            async with stdio_client(params) as streams, ClientSession(*streams) as client:
+                await client.initialize()
+                names = {tool.name for tool in (await client.list_tools()).tools}
+                self.assertNotIn("sync",names)
+                self.assertNotIn("index_history",names)
+                self.assertTrue({"get_ticks","get_tick_bars","analyze_tick_flow"} <= names)
+                first,_ = interval(DATES["start"],DATES["end"])
+                tape = await client.call_tool("get_ticks",dict(**self.query,from_us=first,to_us=first+2))
+                body = tape.structuredContent
+                self.assertEqual([t["trade_id"] for t in body.get("result",body)["items"]],["0","1"])
+                self.assertEqual("evaluate_strategy_plan" in names, enabled)
+                if enabled:
+                    plan = dict(**self.query, strategy="spot_breakout_v1", split="2025-01-04",
+                                lookback=2, hold_hours=2, hours_utc=[3,4,5], min_buy_pct=10,
+                                capital="1000", quantity="1", fee_bps=2, slippage_bps=1,
+                                min_trades=100, max_drawdown_pct=20)
+                    response = await client.call_tool("evaluate_strategy_plan",{"plan":plan})
+                    body = response.structuredContent
+                    self.assertEqual(body.get("result",body)["status"],"inconclusive")
+                    self.assertIn("run_id",body.get("result",body))
+                    return
+                result = await client.call_tool("list_markets",query)
+                self.assertEqual(result.structuredContent.get("result",result.structuredContent),cli)
+                data = await client.call_tool("get_ohlcv", self.query)
+                self.assertEqual(data.structuredContent.get("result",data.structuredContent),get_ohlcv(**self.query))
+        asyncio.run(check(False))
+        asyncio.run(check(True))
+
+
+if __name__ == "__main__":
+    unittest.main()

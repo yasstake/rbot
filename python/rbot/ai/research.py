@@ -1,0 +1,168 @@
+"""Opt-in local strategy validation and stored research results."""
+import hashlib
+import json
+import re
+import sqlite3
+import subprocess
+import sys
+import tempfile
+from decimal import Decimal
+from pathlib import Path
+from typing import Any, Dict
+
+from rbot import get_data_root, MarketCatalog
+from . import page
+from .history import get_data_coverage, interval
+
+ENGINE = "spot_breakout_v1"
+LIMITS = {"lookback": (1,168), "hold_hours": (1,168), "min_buy_pct": (0,100),
+          "fee_bps": (0,1000), "slippage_bps": (0,1000), "min_trades": (1,100000),
+          "max_drawdown_pct": (0,100)}
+REQUIRED = set(LIMITS) | {"strategy","symbol","start","split","end","dataset_id",
+                          "capital","quantity","hours_utc"}
+
+
+def validate_strategy_plan(plan: Dict[str, Any]) -> Dict[str, Any]:
+    """Check spot_breakout_v1. UTC dates start < split < end. capital and quantity
+    are positive decimal strings. Integer lookback/hold_hours, hours_utc (list),
+    min_buy_pct, fee_bps, slippage_bps, min_trades, max_drawdown_pct."""
+    errors = ["missing:"+key for key in sorted(REQUIRED-plan.keys())]
+    if plan.keys()-REQUIRED or plan.get("strategy") != ENGINE:
+        errors.append("UNSUPPORTED_PLAN")
+    for key,(low,high) in LIMITS.items():
+        value = plan.get(key)
+        if type(value) is not int or not low <= value <= high:
+            errors.append("invalid:"+key)
+    for key in ("capital","quantity"):
+        value = plan.get(key)
+        if not isinstance(value,str) or not re.fullmatch(r"[0-9]{1,12}(\.[0-9]{1,12})?",value) or not Decimal(value):
+            errors.append("invalid:"+key)
+    hours = plan.get("hours_utc")
+    if not isinstance(hours,list) or not 1 <= len(hours) <= 24 or any(
+            type(h) is not int or not 0 <= h <= 23 for h in hours):
+        errors.append("INVALID_HOURS")
+    if not errors:
+        try:
+            interval(plan["start"],plan["split"])
+            interval(plan["split"],plan["end"])
+            info = get_data_coverage(plan["symbol"],plan["start"],plan["end"])
+            if info["verified_days"] != len(info["days"]) or info["dataset_id"] != plan["dataset_id"]:
+                errors.append("INCOMPLETE_OR_STALE")
+        except (ValueError,TypeError):
+            errors.append("INVALID_MARKET_OR_DATES")
+    return dict(schema_version=1,valid=not errors,errors=errors,required=sorted(REQUIRED))
+
+
+def database():
+    return Path(get_data_root())/"ai-research.sqlite"
+
+
+def evaluate_strategy_plan(plan: Dict[str, Any]) -> Dict[str, Any]:
+    """Run the fixed breakout model against indexed ticks. Stores research results locally."""
+    check = validate_strategy_plan(plan)
+    if not check["valid"]:
+        return dict(**check,status="not_evaluated")
+    raw = json.dumps(plan,sort_keys=True)
+    run = hashlib.sha256((MarketCatalog.version()+raw).encode()).hexdigest()
+    with sqlite3.connect(database()) as db:
+        db.execute("CREATE TABLE IF NOT EXISTS runs(id TEXT PRIMARY KEY,symbol TEXT,start TEXT,end TEXT,report TEXT)")
+        db.execute("BEGIN IMMEDIATE")
+        saved = db.execute("SELECT report FROM runs WHERE id=?",(run,)).fetchone()
+        if saved:
+            return summary(json.loads(saved[0]))
+        reused = db.execute("SELECT 1 FROM runs WHERE symbol=? AND start<? AND end>?",
+                            (plan["symbol"],plan["end"],plan["split"])).fetchone()
+        if db.execute("SELECT count(*) FROM runs").fetchone()[0] >= 100:
+            return dict(schema_version=1,status="inconclusive",reason="RUN_LIMIT")
+        with tempfile.TemporaryDirectory() as tmp:
+            env = dict(HOME=tmp, POLARS_MAX_THREADS="2", RAYON_NUM_THREADS="2", RBOT_PUBLIC_ONLY="1", RBOT_DB_ROOT=str(database().parent.parent))
+            try:
+                proc = subprocess.run([sys.executable,"-I","-m","rbot.ai.worker"],input=raw,
+                                      cwd=tmp,env=env,capture_output=True,text=True,timeout=180)
+            except subprocess.TimeoutExpired:
+                return dict(schema_version=1,status="inconclusive",reason="TIME_LIMIT")
+            if proc.returncode:
+                return dict(schema_version=1,status="inconclusive",reason="REPLAY_FAILED")
+            results = json.loads(proc.stdout.splitlines()[-1])
+        a,b = (results["evaluate"][k] for k in ("base","candidate"))
+        if reused:
+            status = "exploratory_only"
+        elif min(a["completed"],b["completed"]) < plan["min_trades"]:
+            status = "inconclusive"
+        elif (Decimal(b["return_ratio"]) > Decimal(a["return_ratio"]) and
+              Decimal(b["max_drawdown"])*100 <= plan["max_drawdown_pct"]):
+            status = "historical_criteria_met"
+        else:
+            status = "rejected"
+        report = dict(schema_version=1,run_id=run,plan=plan,status=status,results=results,
+                      catalog_version=MarketCatalog.version(),
+                      model="simulated prints, capped by tick size; no book or queue")
+        db.execute("INSERT INTO runs VALUES(?,?,?,?,?)",
+                   (run,plan["symbol"],plan["start"],plan["end"],json.dumps(report)))
+    return summary(report)
+
+
+def summary(report):
+    for period in report["results"].values():
+        for item in period.values():
+            orders = item.pop("orders")
+            item["order_count"] = len(orders)
+            item["fill_count"] = sum(len(o["fills"]) for o in orders)
+    return report
+
+
+def read_run(run_id):
+    if database().exists():
+        with sqlite3.connect(database().as_uri()+"?mode=ro",uri=True) as db:
+            row = db.execute("SELECT report FROM runs WHERE id=?",(run_id,)).fetchone()
+            if row:
+                return json.loads(row[0])
+    raise ValueError("NOT_FOUND")
+
+
+def list_runs(offset: int=0,limit: int=50) -> Dict[str, Any]:
+    """List local AI research runs only. No live account data."""
+    page([],offset,limit)
+    if not database().exists():
+        return page([],offset,limit)
+    with sqlite3.connect(database().as_uri()+"?mode=ro",uri=True) as db:
+        rows = db.execute("SELECT id,symbol,start,end FROM runs ORDER BY rowid DESC LIMIT ? OFFSET ?",
+                          (limit+1,offset)).fetchall()
+    result = page([dict(run_id=i,symbol=s,start=a,end=b) for i,s,a,b in rows],0,limit)
+    if result["next_offset"]:
+        result["next_offset"] += offset
+    return result
+
+
+def trace_order(run_id: str,order_id: str,variant: str="candidate",period: str="evaluate",
+                offset: int=0,limit: int=50) -> Dict[str, Any]:
+    """Follow a simulated order (1-based ID) to actual trade IDs and cash changes."""
+    report = read_run(run_id)
+    if variant not in ("candidate","base") or period not in ("explore","evaluate"):
+        raise ValueError("NOT_FOUND")
+    for order in report["results"][period][variant]["orders"]:
+        if order["order_id"] == order_id:
+            fills = page(order.pop("fills"),offset,limit)
+            return dict(**fills,order=order,plan=report["plan"])
+    raise ValueError("NOT_FOUND")
+
+
+def compare_runs(base_run_id: str,candidate_run_id: str) -> Dict[str, Any]:
+    """Compare evaluation candidates on the same data, split and capital."""
+    a,b = read_run(base_run_id),read_run(candidate_run_id)
+    different = [k for k in ("dataset_id","split","capital","strategy","symbol")
+                 if a["plan"][k]!=b["plan"][k]]
+    if different:
+        return dict(schema_version=1,status="INCOMPARABLE",fields=different)
+    left,right = [r["results"]["evaluate"]["candidate"] for r in (a,b)]
+    from itertools import zip_longest
+    divergence = None
+    for x,y in zip_longest(left["orders"],right["orders"]):
+        if not x or not y or (x["timestamp_us"],x["side"],x["fills"][0]["trade_id"]) != (
+                y["timestamp_us"],y["side"],y["fills"][0]["trade_id"]):
+            divergence = [o["order_id"] if o else None for o in (x,y)]
+            break
+    delta = {k:str(Decimal(right[k])-Decimal(left[k])) for k in
+             ("net_realized","unrealized","fees","return_ratio","max_drawdown","completed")}
+    return dict(schema_version=1,delta=delta,first_order_difference=divergence,
+                base=summary(a),candidate=summary(b))
