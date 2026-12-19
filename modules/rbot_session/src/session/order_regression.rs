@@ -90,6 +90,7 @@ def cancel_order(config, order_id):
         )
         .unwrap();
         session.execute_mode = ExecuteMode::Real;
+        session.start_recovery().unwrap();
         session.current_timestamp = SEC(10);
         assert!(!session.expire_order(5));
         session
@@ -316,13 +317,6 @@ def market_order(config, side, size, client_id):
             true,
         )
         .unwrap();
-        assert!(session.real_market_order("Buy".into(), dec!(1)).is_err());
-        assert_eq!(session.get_pending_order_ids().len(), 1);
-        assert!(session
-            .real_market_order("Buy".into(), dec!(1))
-            .unwrap_err()
-            .to_string()
-            .contains("duplicate blocked"));
         let ack = session
             .real_limit_order("Buy".into(), dec!(100), dec!(1))
             .unwrap();
@@ -338,6 +332,16 @@ def market_order(config, side, size, client_id):
         assert_eq!(reply.client_order_id, ack[0].client_order_id);
         assert!(session.get_buy_orders().is_empty());
         assert!(session.local_order_ids.is_empty());
+        assert!(session.real_market_order("Buy".into(), dec!(1)).is_err());
+        assert_eq!(session.get_pending_order_ids().len(), 1);
+        assert!(session
+            .real_market_order("Buy".into(), dec!(1))
+            .unwrap_err()
+            .to_string()
+            .contains("duplicate blocked"));
+        assert!(session
+            .real_limit_order("Buy".into(), dec!(100), dec!(1))
+            .is_err());
     });
 }
 
@@ -828,5 +832,85 @@ fn shared_snapshot_replay_rejects_stale_duplicate_and_cross_market_orders() {
             assert!(!apply(&mut s, &partial));
             assert_eq!(s.psudo_position, dec!(0.6));
         }
+    });
+}
+
+#[test]
+fn restart_restores_partial_fill_and_pending_cancel() {
+    Python::initialize();
+    Python::attach(|py| {
+        let (ex, mut s, mut o) = real_mock(py, c"recover_cancel");
+        let dir = s.recovery.directory.take().unwrap();
+        s.real_limit_order("Buy".into(), dec!(100), dec!(1))
+            .unwrap();
+        o.status = OrderStatus::PartiallyFilled;
+        o.execute_size = dec!(0.4);
+        o.remain_size = dec!(0.6);
+        o.execute_price = dec!(100);
+        o.fee_detail.insert("USDT".into(), dec!(0.04));
+        assert!(s.on_order_update(&mut o.clone()));
+        s.cancel_order("42").unwrap();
+        drop(s);
+        let restart = || {
+            let mut s =
+                Session::new(&ex, &ex, ExecuteMode::BackTest, false, Some("agent"), true).unwrap();
+            s.execute_mode = ExecuteMode::Real;
+            s.live_market = Some(ex.clone().into_any().unbind());
+            s.open_recovery(dir.path()).unwrap();
+            s.load_order_list().unwrap();
+            s.verify_startup(py).unwrap();
+            s
+        };
+        ex.setattr("snapshot", o.clone()).unwrap();
+        let mut s = restart();
+        assert_eq!(s.get_pending_cancel_ids(), ["42"]);
+        assert_eq!(s.get_buy_orders()[0].remain_size, dec!(0.6));
+        assert!(!s.on_order_update(&mut o.clone()));
+        assert!(s
+            .real_limit_order("Buy".into(), dec!(110), dec!(1))
+            .is_err());
+        assert_eq!(s.psudo_position, dec!(0.4));
+        assert_eq!(s.total_profit, dec!(-0.04));
+        o.status = OrderStatus::Canceled;
+        o.execute_size = dec!(0.5);
+        o.remain_size = dec!(0.5);
+        o.fee_detail.insert("USDT".into(), dec!(0.05));
+        ex.setattr("snapshot", o.clone()).unwrap();
+        assert_eq!(s.reconcile_orders(py).unwrap().len(), 1);
+        drop(s);
+        let mut s = restart();
+        assert!(!s.has_unresolved());
+        assert!(!s.on_order_update(&mut o));
+        assert_eq!(s.psudo_position, dec!(0.5));
+        assert_eq!(s.fees_by_currency["USDT"], dec!(0.05));
+        assert_eq!(s.total_profit, dec!(-0.05));
+        assert_eq!(ex.getattr("sends").unwrap().len().unwrap(), 1);
+        assert_eq!(ex.getattr("cancels").unwrap().len().unwrap(), 1);
+    });
+}
+
+#[test]
+fn failed_journal_blocks_dispatch() {
+    Python::initialize();
+    Python::attach(|py| {
+        let (ex, mut s, _) = real_mock(py, c"no_storage");
+        let root = s.recovery.directory.as_ref().unwrap().path();
+        let path = root
+            .join("bybit/test")
+            .join(std::env::var("RBOT_ORDER_ACCOUNT").unwrap_or_else(|_| "default".into()))
+            .join("orders.sqlite");
+        let db = rusqlite::Connection::open(path).unwrap();
+        db.execute_batch(
+            "CREATE TRIGGER fail BEFORE INSERT ON history BEGIN SELECT RAISE(ABORT,'full'); END",
+        )
+        .unwrap();
+        assert!(s
+            .real_limit_order("Buy".into(), dec!(100), dec!(1))
+            .unwrap_err()
+            .to_string()
+            .contains("journal"));
+        assert!(s.cancel_order("42").unwrap().is_none(py));
+        assert_eq!(ex.getattr("sends").unwrap().len().unwrap(), 0);
+        assert_eq!(ex.getattr("cancels").unwrap().len().unwrap(), 0);
     });
 }

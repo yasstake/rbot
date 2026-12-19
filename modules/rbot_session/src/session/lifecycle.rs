@@ -1,23 +1,24 @@
 // Real orders only. One tracker per Session (exchange and CCXT market).
 use super::*;
 use pyo3::exceptions::{PyRuntimeError, PyValueError};
+use serde_derive::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 
-#[derive(Debug, PartialEq)]
+#[derive(Debug, PartialEq, Clone, Serialize, Deserialize)]
 struct Intent {
     side: OrderSide,
     price: Option<Decimal>,
     size: Decimal,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 struct Pending {
     intent: Intent,
     wire_id: bool,
     exchange_id: Option<String>,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 struct Progress {
     status: OrderStatus,
     filled: Decimal,
@@ -26,7 +27,7 @@ struct Progress {
     side: OrderSide,
 }
 
-#[derive(Default, Debug)]
+#[derive(Default, Debug, Clone, Serialize, Deserialize)]
 pub(super) struct Lifecycle {
     submissions: HashMap<String, Pending>,
     cancellations: HashSet<String>,
@@ -65,6 +66,7 @@ impl Session {
         self.record_fee(&self.market_config.home_currency.clone(), fee.quote);
         self.record_fee(&self.market_config.foreign_currency.clone(), fee.base);
         self.total_profit -= fee.quote + fee.base * fee.price;
+        let _ = self.checkpoint("trade_fee", &fee.order_id);
     }
 
     pub(super) fn submit_real(
@@ -101,6 +103,11 @@ impl Session {
                     "order outcome pending: {id}; duplicate blocked"
                 )));
             }
+            if self.has_unresolved() {
+                return Err(PyRuntimeError::new_err(
+                    "unresolved order or journal failure; new orders blocked",
+                ));
+            }
             let id = self.new_order_id();
             let client = self.wire_client_id(py, &id)?;
             let config = self.market_config.clone();
@@ -112,6 +119,11 @@ impl Session {
                     exchange_id: None,
                 },
             );
+            let record = serde_json::json!({
+                "local_id": id, "side": OrderSide::from(&side), "price": price, "size": size,
+                "wire_id": client.is_some()
+            });
+            self.checkpoint("submit", &record.to_string())?;
             let result = match price {
                 Some(p) => {
                     self.exchange
@@ -155,6 +167,7 @@ impl Session {
                 Err(error) => {
                     if error.is_instance_of::<rbot_lib::common::OrderValidationError>(py) {
                         self.lifecycle.submissions.remove(&id);
+                        self.checkpoint("validation_rejected", &id)?;
                         return Err(error);
                     }
                     // A read is safe after a lost response. Never retry the POST.
@@ -168,9 +181,7 @@ impl Session {
                     return Err(error);
                 }
             };
-            if client.is_none() {
-                self.remember_local_ids(&mut orders, &id);
-            }
+            self.remember_local_ids(&mut orders, &id);
             let last = orders.last().unwrap();
             if last.status == OrderStatus::PendingNew {
                 self.lifecycle.submissions.get_mut(&id).unwrap().exchange_id =
@@ -182,6 +193,10 @@ impl Session {
                 }
                 self.sync_open(last);
             }
+            let ack = serde_json::json!({
+                "local_id": id, "exchange_id": last.order_id, "status": last.status
+            });
+            self.checkpoint("acknowledged", &ack.to_string())?;
             Ok(orders)
         })
     }
@@ -229,9 +244,13 @@ impl Session {
         py: Python<'_>,
         only: Option<(&str, bool)>,
     ) -> PyResult<Vec<Order>> {
-        self.check_real_order_permission(py)?;
+        if self.execute_mode != ExecuteMode::Real {
+            return Err(PyRuntimeError::new_err(
+                "order reconciliation requires Real mode",
+            ));
+        }
         let mut found = vec![];
-        if self.lifecycle.submissions.is_empty() && self.lifecycle.cancellations.is_empty() {
+        if !self.has_unresolved() {
             return Ok(found);
         }
         let orders = if self.exchange.bind(py).hasattr("get_order_status")? {
@@ -254,6 +273,9 @@ impl Session {
                     .filter(|id| only.is_none_or(|(key, submit)| !submit && key == *id))
                     .map(|id| (id, false)),
             );
+            if only.is_none() {
+                queries.extend(self.recovery.unverified.iter().map(|id| (id, false)));
+            }
             queries.sort_unstable();
             queries.dedup();
             for (key, by_client) in queries {
@@ -287,19 +309,30 @@ impl Session {
             if !self.same_market(&o) || o.order_id.is_empty() {
                 continue;
             }
+            if o.client_order_id.is_empty() {
+                if let Some(local) = self.local_order_ids.get(&o.order_id) {
+                    o.client_order_id = local.clone();
+                }
+            }
             let id = &o.client_order_id;
             if only.is_some_and(|(key, submit)| if submit { key != id } else { key != o.order_id })
             {
                 continue;
             }
             let submit = self.lifecycle.submissions.get(id).is_some_and(|p| {
-                p.wire_id && p.exchange_id.as_ref().is_none_or(|v| v == &o.order_id)
+                p.exchange_id
+                    .as_ref()
+                    .map_or(p.wire_id, |v| v == &o.order_id)
             });
             let cancel = self.lifecycle.cancellations.contains(&o.order_id);
-            if (submit || cancel) && self.apply_order_event(&mut o, true) {
+            if (submit || cancel || self.recovery.unverified.contains(&o.order_id))
+                && self.apply_order_event(&mut o, true)
+            {
                 found.push(o);
             }
         }
+        self.recovery.checked_at = Some(NOW());
+        self.checkpoint("reconcile", "")?;
         Ok(found)
     }
 
@@ -317,6 +350,7 @@ impl Session {
                 "cancel pending or order already closed",
             ));
         }
+        self.checkpoint("cancel", id)?;
         let reply =
             match self
                 .exchange
@@ -326,6 +360,7 @@ impl Session {
                 Err(err) => {
                     if err.is_instance_of::<PyValueError>(py) {
                         self.lifecycle.cancellations.remove(id);
+                        self.checkpoint("cancel_rejected", id)?;
                     } else {
                         if let Ok(orders) = self.reconcile_pending(py, Some((id, false))) {
                             if let Some(confirmed) = orders.into_iter().find(|o| terminal(o.status))
@@ -350,6 +385,7 @@ impl Session {
                 .submissions
                 .retain(|_, p| p.exchange_id.as_deref() != Some(id));
         }
+        self.checkpoint("cancel_ack", id)?;
         Ok(reply)
     }
 
@@ -368,12 +404,19 @@ impl Session {
         }
         let id = &order.order_id;
         if let Some(p) = self.lifecycle.submissions.get(&order.client_order_id) {
-            if !p.wire_id
+            if (!p.wire_id && p.exchange_id.is_none())
                 || p.exchange_id.as_ref().is_some_and(|v| v != id)
                 || p.intent.side != order.order_side
             {
                 return false;
             }
+        }
+        if self
+            .local_order_ids
+            .get(id)
+            .is_some_and(|local| *local != order.client_order_id)
+        {
+            return false;
         }
         if self.lifecycle.closed.contains(id) && !terminal(order.status) {
             return false;
@@ -413,6 +456,13 @@ impl Session {
         }
         let mut fees = order.fee_detail.clone();
         if let Some(p) = prev {
+            if snapshot
+                && p.side == order.order_side
+                && p.status == order.status
+                && p.filled == filled
+            {
+                self.recovery.unverified.remove(id);
+            }
             if terminal(p.status)
                 || p.side != order.order_side
                 || (order.status == New && p.status != New)
@@ -463,6 +513,11 @@ impl Session {
             },
         );
         self.lifecycle.submissions.remove(&order.client_order_id);
+        self.recovery.unverified.remove(id);
+        if !terminal(order.status) {
+            self.local_order_ids
+                .insert(id.clone(), order.client_order_id.clone());
+        }
         if terminal(order.status) {
             self.lifecycle.cancellations.remove(id);
             self.lifecycle.closed.remove(id);

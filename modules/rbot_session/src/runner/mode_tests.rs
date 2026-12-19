@@ -99,9 +99,9 @@ def on_tick(session, *args):
                 // The mock sends the request but deliberately returns no acknowledgement.
                 assert!(s.limit_order("Buy".into(), dec!(98), dec!(1)).is_err());
                 assert!(s.market_order("Buy".into(), dec!(1)).is_err());
-                assert_eq!(s.get_pending_order_ids().len(), 2);
+                assert_eq!(s.get_pending_order_ids().len(), 1);
                 s.cancel_order("id").unwrap();
-                assert_eq!(&events()[4..], ["limit", "market_order", "cancel"]);
+                assert_eq!(&events()[4..], ["limit", "cancel"]);
             }
             runner.prepare_data(&mock, &mock, false).unwrap();
             assert_eq!(events().last().unwrap(), "download");
