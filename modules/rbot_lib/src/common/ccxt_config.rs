@@ -4,6 +4,22 @@ use serde::{Deserialize, Serialize};
 use super::{ExchangeConfig, FeeType, MarketConfig};
 
 use anyhow::anyhow;
+use sha2::{Digest, Sha256};
+use std::sync::LazyLock;
+
+const EMBEDDED: &str = include_str!("exchange.json");
+static CATALOG: LazyLock<Vec<ExchangeConfigJson>> =
+    LazyLock::new(|| serde_json::from_str(EMBEDDED).expect("invalid embedded CCXT market catalog"));
+static VERSION: LazyLock<String> = LazyLock::new(|| {
+    Sha256::digest(EMBEDDED.as_bytes())
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+});
+
+pub fn catalog_version() -> &'static str {
+    VERSION.as_str()
+}
 
 #[derive(Serialize, Deserialize, Debug)]
 pub struct ExchangeJson {
@@ -26,15 +42,27 @@ pub struct MarketJson {
     foreign_currency: String, //  "BTC",
     quote_currency: String,   // "USDT"
     settle_currency: String,  // "USDT"
-    size_unit: f64,           //  1e-06,
-    min_size: f64,            //  "0.000048",
-    price_unit: f64,          //   0.01,
-    maker_fee: f64,           //  0.001,
-    taker_fee: f64,           //  0.001
+    size_unit: Decimal,       //  1e-06,
+    active: Option<bool>,
+    min_cost: Option<Decimal>,
+    contract_size: Option<Decimal>,
+    #[serde(default)]
+    aliases: Vec<String>,
+    min_size: Decimal,   //  "0.000048",
+    price_unit: Decimal, //   0.01,
+    maker_fee: Decimal,  //  0.001,
+    taker_fee: Decimal,  //  0.001
+}
+
+#[derive(Serialize, Deserialize, Debug)]
+struct Metadata {
+    as_of: String,
+    ccxt: String,
 }
 
 #[derive(Serialize, Deserialize, Debug)]
 pub struct ExchangeConfigJson {
+    catalog: Option<Metadata>,
     exchange: String,
     production: ExchangeJson,
     testnet: Option<ExchangeJson>,
@@ -42,9 +70,6 @@ pub struct ExchangeConfigJson {
 }
 
 fn get_exchange_config(exchange_name: &str) -> anyhow::Result<&'static ExchangeConfigJson> {
-    static CATALOG: std::sync::LazyLock<Vec<ExchangeConfigJson>> =
-        std::sync::LazyLock::new(|| serde_json::from_str(include_str!("exchange.json"))
-            .expect("invalid embedded CCXT market catalog"));
     let exchanges = CATALOG.iter();
     let exchange_name = exchange_name.to_lowercase();
 
@@ -54,7 +79,7 @@ fn get_exchange_config(exchange_name: &str) -> anyhow::Result<&'static ExchangeC
         }
     }
 
-    Err(anyhow!("now found echange {:?}", exchange_name))
+    Err(anyhow!("unknown exchange {:?}", exchange_name))
 }
 
 pub fn get_server_config(exchange_name: &str, production: bool) -> anyhow::Result<ExchangeConfig> {
@@ -82,12 +107,17 @@ pub fn get_server_config(exchange_name: &str, production: bool) -> anyhow::Resul
 }
 
 fn get_market_json(exchange_name: &str, symbol: &str) -> anyhow::Result<&'static MarketJson> {
-    let symbol = symbol.trim().to_uppercase();
+    let symbol = symbol.trim();
 
     let exchange_config = get_exchange_config(exchange_name)?;
 
     for market in &exchange_config.markets {
-        if market.symbol == symbol {
+        if market.symbol.eq_ignore_ascii_case(symbol)
+            || market
+                .aliases
+                .iter()
+                .any(|a| a.eq_ignore_ascii_case(symbol))
+        {
             return Ok(market);
         }
     }
@@ -99,14 +129,19 @@ fn get_market_json(exchange_name: &str, symbol: &str) -> anyhow::Result<&'static
     ))
 }
 
-
-fn get_market_json_by_native_symbol(exchange_name: &str, category: &str, native_symbol: &str) -> anyhow::Result<&'static MarketJson> {
+fn get_market_json_by_native_symbol(
+    exchange_name: &str,
+    category: &str,
+    native_symbol: &str,
+) -> anyhow::Result<&'static MarketJson> {
     let native_symbol = native_symbol.trim().to_uppercase();
 
     let exchange_config = get_exchange_config(exchange_name)?;
 
     for market in &exchange_config.markets {
-        if market.trade_category == category && market.trade_symbol.eq_ignore_ascii_case(&native_symbol) {
+        if market.trade_category == category
+            && market.trade_symbol.eq_ignore_ascii_case(&native_symbol)
+        {
             return Ok(market);
         }
     }
@@ -118,8 +153,6 @@ fn get_market_json_by_native_symbol(exchange_name: &str, category: &str, native_
     ))
 }
 
-
-
 /// The native ID alone is ambiguous across spot and derivatives.
 pub fn matches_ccxt_market(config: &MarketConfig) -> bool {
     get_market_json(&config.exchange_name, &config.unified_symbol).is_ok_and(|market| {
@@ -129,73 +162,94 @@ pub fn matches_ccxt_market(config: &MarketConfig) -> bool {
     })
 }
 
+impl MarketJson {
+    fn config(&self, exchange_name: &str) -> MarketConfig {
+        MarketConfig {
+            unified_symbol: self.symbol.clone(),
+            exchange_name: exchange_name.to_string(),
+            trade_category: self.trade_category.clone(),
+            trade_symbol: self.trade_symbol.clone(),
+            foreign_currency: self.foreign_currency.clone(),
+            home_currency: self.home_currency.clone(),
+            quote_currency: self.quote_currency.clone(),
+            settle_currency: self.settle_currency.clone(),
+            price_unit: self.price_unit,
+            size_unit: self.size_unit,
+            min_size: self.min_size,
+            min_cost: self.min_cost,
+            contract_size: self.contract_size,
+            active: self.active,
+            maker_fee: self.maker_fee,
+            taker_fee: self.taker_fee,
+            fee_type: if self.settle_currency == self.foreign_currency {
+                FeeType::Foreign
+            } else {
+                FeeType::Home
+            },
+            market_order_price_slip: self.price_unit * Decimal::TWO,
+        }
+    }
+}
+
 pub fn get_market_config(exchange_name: &str, symbol: &str) -> anyhow::Result<MarketConfig> {
-    let market = get_market_json(exchange_name, symbol)?;
-
-    let fee_type = if market.settle_currency == market.foreign_currency {
-        FeeType::Foreign
-    } else {
-        FeeType::Home
-    };
-
-    Ok(MarketConfig::new(
-        &market.symbol,
-        exchange_name, 
-        &market.trade_category,
-        &market.trade_symbol,
-        &market.foreign_currency,
-        &market.home_currency,
-        &market.quote_currency,
-        &market.settle_currency,
-        market.price_unit,
-        market.size_unit,
-        market.min_size,
-        market.maker_fee,
-        market.taker_fee,
-        fee_type,
-    ))
+    Ok(get_market_json(exchange_name, symbol)?.config(exchange_name))
 }
 
-pub fn get_market_config_by_native_symbol(exchange_name: &str, category: &str, native_symbol: &str) -> anyhow::Result<MarketConfig> {
-    let market = get_market_json_by_native_symbol(exchange_name, category, native_symbol)?;
-
-    let fee_type = if market.settle_currency == market.foreign_currency {
-        FeeType::Foreign
-    } else {
-        FeeType::Home
-    };
-
-    Ok(MarketConfig::new(
-        &market.symbol,
-        exchange_name,
-        &market.trade_category,
-        &market.trade_symbol,
-        &market.foreign_currency,
-        &market.home_currency,
-        &market.quote_currency,
-        &market.settle_currency,
-        market.price_unit,
-        market.size_unit,
-        market.min_size,
-        market.maker_fee,
-        market.taker_fee,
-        fee_type,
-    ))
+pub fn get_market_config_by_native_symbol(
+    exchange_name: &str,
+    category: &str,
+    native_symbol: &str,
+) -> anyhow::Result<MarketConfig> {
+    Ok(
+        get_market_json_by_native_symbol(exchange_name, category, native_symbol)?
+            .config(exchange_name),
+    )
 }
-
 
 pub fn list_exchange() -> anyhow::Result<Vec<String>> {
-    let json_str = include_str!("./exchange.json");
+    Ok(CATALOG.iter().map(|ex| ex.exchange.clone()).collect())
+}
 
-    let exchanges = serde_json::from_str::<Vec<ExchangeConfigJson>>(&json_str)?;
+pub fn catalog_markets(
+    exchange: &str,
+    kind: Option<&str>,
+    active_only: bool,
+) -> anyhow::Result<Vec<MarketConfig>> {
+    let exchange_config = get_exchange_config(exchange)?;
+    let category = match kind {
+        Some("swap") => Some("linear"),
+        other => other,
+    };
+    Ok(exchange_config
+        .markets
+        .iter()
+        .filter(|m| !active_only || m.active == Some(true))
+        .filter(|m| category.is_none_or(|k| k == m.trade_category))
+        .map(|m| m.config(exchange))
+        .collect())
+}
 
-    let mut exchange_list: Vec<String> = vec![];
+pub fn catalog_metadata(
+    exchange: &str,
+) -> anyhow::Result<(Option<String>, Option<String>, usize, usize)> {
+    let entry = get_exchange_config(exchange)?;
+    let meta = entry.catalog.as_ref();
+    Ok((
+        meta.map(|m| m.as_of.clone()),
+        meta.map(|m| m.ccxt.clone()),
+        entry.markets.len(),
+        entry
+            .markets
+            .iter()
+            .filter(|m| m.active == Some(true))
+            .count(),
+    ))
+}
 
-    for exchange in exchanges {
-        exchange_list.push(exchange.exchange)
-    }
-
-    return Ok(exchange_list);
+/// Look up again by canonical identity so a user-created config cannot enable a retired symbol.
+pub fn market_is_active(config: &MarketConfig) -> bool {
+    get_market_json(&config.exchange_name, &config.unified_symbol)
+        .is_ok_and(|m| m.active == Some(true))
 }
 
 pub fn list_symbols(exchange_name: &str) -> anyhow::Result<Vec<String>> {
@@ -231,7 +285,7 @@ fn test_get_market_config_by_native_symbol() -> anyhow::Result<()> {
 
 #[test]
 fn test_get_market_config() -> anyhow::Result<()> {
-    let market = get_market_config("Bybit",  "BTC/USDT")?;
+    let market = get_market_config("Bybit", "BTC/USDT")?;
     println!("{:?}", market);
 
     Ok(())

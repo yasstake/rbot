@@ -66,15 +66,7 @@ impl ExchangeConfig {
 
     #[getter]
     pub fn get_markets(&self) -> anyhow::Result<Vec<MarketConfig>> {
-        let mut markets: Vec<MarketConfig> = vec![];
-
-        let symbols = list_symbols(&self.exchange_name)?;
-
-        for m in symbols {
-            markets.push(get_market_config(&self.exchange_name, &m)?);
-        }
-
-        Ok(markets)
+        super::catalog_markets(&self.exchange_name, None, false)
     }
 
     pub fn open_market(&self, symbol: &str) -> anyhow::Result<MarketConfig>{
@@ -162,7 +154,17 @@ pub struct MarketConfig {
     pub price_unit: Decimal,
     pub size_unit: Decimal,
 
-    pub min_size: Decimal, 
+    #[pyo3(get)]
+    pub min_size: Decimal,
+    #[serde(default)]
+    #[pyo3(get)]
+    pub min_cost: Option<Decimal>,
+    #[serde(default)]
+    #[pyo3(get)]
+    pub contract_size: Option<Decimal>,
+    #[serde(default)]
+    #[pyo3(get)]
+    pub active: Option<bool>,
 
     pub maker_fee: Decimal,
     pub taker_fee: Decimal,
@@ -255,6 +257,9 @@ impl MarketConfig {
             price_unit:price_unit,
             size_unit:size_unit,
             min_size:min_size,
+            min_cost: None,
+            contract_size: None,
+            active: None,
             maker_fee,
             taker_fee,
             fee_type,

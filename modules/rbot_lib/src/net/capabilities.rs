@@ -108,8 +108,8 @@ impl Capabilities {
                 return None;
             }
         }
-        Some(
-            caps.enable(&[
+        let caps = caps
+            .enable(&[
                 Archive,
                 BoardSnapshot,
                 BoardStream,
@@ -122,8 +122,12 @@ impl Capabilities {
                 Account,
                 UserStream,
             ])
-            .reject(SwapQuote, "adapter does not implement swap quotes"),
-        )
+            .reject(SwapQuote, "adapter does not implement swap quotes");
+        if config.is_some_and(|c| !crate::common::market_is_active(c)) {
+            let reason = "market inactive or unverified in embedded catalog";
+            return Some(caps.reject(LimitOrder, reason).reject(MarketOrder, reason));
+        }
+        Some(caps)
     }
 
     pub fn backfill(&self) -> Result<Capability, UnsupportedOperation> {
