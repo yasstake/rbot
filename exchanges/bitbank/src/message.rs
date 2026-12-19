@@ -199,8 +199,8 @@ pub struct BitbankCancelOrderData {
 
 #[derive(Debug, Serialize, Deserialize)]
 pub struct BitbankDepth {
-    pub asks: Vec<[String; 2]>,
-    pub bids: Vec<[String; 2]>,
+    pub asks: Vec<BoardItem>,
+    pub bids: Vec<BoardItem>,
     #[serde(deserialize_with = "string_to_decimal")]
     pub asks_over: Decimal,
     #[serde(deserialize_with = "string_to_decimal")]
@@ -215,33 +215,28 @@ pub struct BitbankDepth {
     pub bid_market: Decimal,
     pub timestamp: i64,
     #[serde(rename = "sequenceId")]
-    pub sequence_id: String,
+    #[serde(deserialize_with = "depth_id")]
+    pub sequence_id: u64,
+}
+
+fn depth_id<'de, D: serde::Deserializer<'de>>(d: D) -> Result<u64, D::Error> {
+    match Value::deserialize(d)? {
+        Value::String(s) => s.parse().map_err(serde::de::Error::custom),
+        Value::Number(n) => n.as_u64().ok_or_else(|| serde::de::Error::custom("invalid depth ID")),
+        _ => Err(serde::de::Error::custom("missing depth ID")),
+    }
 }
 
 impl Into<BoardTransfer> for BitbankDepth {
     fn into(self) -> BoardTransfer {
-        let mut board = BoardTransfer::new();
-        board.snapshot = true;
-        board.last_update_time = bitbank_timestamp_to_microsec(self.timestamp);
-        board.last_update_id = self.sequence_id.parse().unwrap_or_default();
-        board.first_update_id = board.last_update_id;
-        board.asks = self
-            .asks
-            .into_iter()
-            .map(|a| BoardItem {
-                price: Decimal::from_str(&a[0]).unwrap(),
-                size: Decimal::from_str(&a[1]).unwrap(),
-            })
-            .collect();
-        board.bids = self
-            .bids
-            .into_iter()
-            .map(|b| BoardItem {
-                price: Decimal::from_str(&b[0]).unwrap(),
-                size: Decimal::from_str(&b[1]).unwrap(),
-            })
-            .collect();
-        board
+        BoardTransfer {
+            snapshot: true,
+            last_update_time: bitbank_timestamp_to_microsec(self.timestamp),
+            first_update_id: self.sequence_id,
+            last_update_id: self.sequence_id,
+            bids: self.bids,
+            asks: self.asks,
+        }
     }
 }
 
@@ -397,9 +392,9 @@ pub struct BitbankTransactions{
 
 pub struct BitbankSnapshot {
     #[serde(rename = "b")]
-    pub bids: Vec<[String; 2]>,
+    pub bids: Vec<BoardItem>,
     #[serde(rename = "a")]
-    pub asks: Vec<[String; 2]>,
+    pub asks: Vec<BoardItem>,
     #[serde(rename = "ao")]
     pub asks_over: Option<String>,
     #[serde(rename = "bu")]
@@ -411,7 +406,8 @@ pub struct BitbankSnapshot {
     #[serde(rename = "t")]
     pub timestamp: i64,
     #[serde(rename = "s")]
-    pub sequence_id: String,
+    #[serde(deserialize_with = "depth_id")]
+    pub sequence_id: u64,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -518,48 +514,15 @@ pub enum BitbankPrivateWsMessage {
 impl Into<MultiMarketMessage> for BitbankPublicWsMessage {
     fn into(self) -> MultiMarketMessage {
         match self.data {
-            BitbankPublicWsMessageData::Board(board) => {
-                let mut transfer = BoardTransfer::new();
-                transfer.last_update_time = bitbank_timestamp_to_microsec(board.timestamp);
-                transfer.first_update_id = board.sequence_id.parse::<u64>().unwrap();
-                transfer.last_update_id = board.sequence_id.parse::<u64>().unwrap();
-                transfer.snapshot = true;
-
-                transfer.asks = board.asks.into_iter()
-                    .map(|a| BoardItem {
-                        price: Decimal::from_str(&a[0]).unwrap(),
-                        size: Decimal::from_str(&a[1]).unwrap(),
-                    })
-                    .collect();
-                transfer.bids = board.bids.into_iter()
-                    .map(|b| BoardItem {
-                        price: Decimal::from_str(&b[0]).unwrap(),
-                        size: Decimal::from_str(&b[1]).unwrap(),
-                    })
-                    .collect();
-                MultiMarketMessage::Orderbook(transfer)
-            },
-            BitbankPublicWsMessageData::Snapshot(snapshot) => {
-                let mut transfer = BoardTransfer::new();
-                transfer.last_update_time = bitbank_timestamp_to_microsec(snapshot.timestamp);
-                transfer.first_update_id = snapshot.sequence_id.parse::<u64>().unwrap();
-                transfer.last_update_id = snapshot.sequence_id.parse::<u64>().unwrap();
-                transfer.snapshot = false;
-
-                transfer.asks = snapshot.asks.into_iter()
-                    .map(|a| BoardItem {
-                        price: Decimal::from_str(&a[0]).unwrap(),
-                        size: Decimal::from_str(&a[1]).unwrap(),
-                    })
-                    .collect();
-                transfer.bids = snapshot.bids.into_iter()
-                    .map(|b| BoardItem {
-                        price: Decimal::from_str(&b[0]).unwrap(),
-                        size: Decimal::from_str(&b[1]).unwrap(),
-                    })
-                    .collect();
-                MultiMarketMessage::Orderbook(transfer)
-            },
+            BitbankPublicWsMessageData::Board(board) => MultiMarketMessage::Orderbook(board.into()),
+            BitbankPublicWsMessageData::Snapshot(diff) => MultiMarketMessage::Orderbook(BoardTransfer {
+                snapshot: false,
+                last_update_time: bitbank_timestamp_to_microsec(diff.timestamp),
+                first_update_id: diff.sequence_id,
+                last_update_id: diff.sequence_id,
+                bids: diff.bids,
+                asks: diff.asks,
+            }),
             BitbankPublicWsMessageData::Transactions(transactions) => {
                 let trades: Vec<Trade> = transactions.transactions.into_iter()
                     .map(|t| Trade {
@@ -975,3 +938,15 @@ mod test_bitbank_message {
 }
 
 
+
+#[test]
+fn capabilities_bitbank_depth_sequence() {
+    for id in [serde_json::json!("12345"),serde_json::json!(12345)] {
+        let diff: BitbankSnapshot = serde_json::from_value(serde_json::json!({
+            "s":id,"t":100,"b":[["10","0"]],"a":[]
+        })).unwrap();
+        assert_eq!(diff.sequence_id,12345);
+        assert_eq!(diff.bids[0].size, Decimal::ZERO);
+    }
+    assert!(serde_json::from_str::<BitbankSnapshot>(r#"{"s":"bad","t":100,"b":[],"a":[]}"#).is_err());
+}

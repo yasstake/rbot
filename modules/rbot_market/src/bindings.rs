@@ -281,6 +281,18 @@ macro_rules! python_market {
             #[getter]
             fn market_stream_ready(&self) -> bool {
                 self.public_handler.as_ref().is_some_and($crate::ManagedStream::ready)
+                    && self.board.read().unwrap().depth_ready()
+            }
+
+            #[getter]
+            fn board_ready(&self) -> bool {
+                self.market_stream_ready()
+            }
+
+            #[getter]
+            fn board_update_id(&self) -> Option<u64> {
+                let book = self.board.read().unwrap();
+                book.depth_update_id()
             }
 
             fn open_market_stream(&mut self) -> anyhow::Result<()> {
@@ -336,7 +348,7 @@ macro_rules! python_market {
 /// Optional items override policy hooks such as the earliest backfill time.
 #[macro_export]
 macro_rules! market_adapter {
-    ($name:ident, $api:ident, $ws:ident, $depth:expr, $($policy:item)*) => {
+    ($name:ident, $api:ident, $ws:ident, $depth:expr, $sequence:ident, $($policy:item)*) => {
         impl $name {
             pub async fn async_new(
                 server_config: &ExchangeConfig,
@@ -389,28 +401,31 @@ macro_rules! market_adapter {
                 let config = self.config.clone();
 
 
-                if rbot_lib::net::RestApi::capabilities(&self.api, Some(&config)).support(rbot_lib::net::Capability::BoardSnapshot)
-                    == rbot_lib::net::Support::Supported
-                {
-                    if let Err(err) = self.async_refresh_order_book().await {
-                        log::warn!("Initial board snapshot failed: {err}");
-                    }
+                let policy = rbot_lib::common::DepthPolicy::$sequence;
+                if policy == rbot_lib::common::DepthPolicy::InclusiveRange {
+                    rbot_lib::net::RestApi::capabilities(&self.api, Some(&config))
+                        .require(rbot_lib::net::Capability::BoardSnapshot)?;
                 }
                 let market = config.clone();
                 self.public_handler = Some($crate::ManagedStream::start(
                     move || {
                         let server = server_config.clone();
                         let config = market.clone();
+                        let mut depth = $crate::LiveDepth::new(orderbook.clone(), policy);
                         async move {
                             let mut ws = $ws::new(&server, &config).await;
                             ws.connect().await?;
-                            Ok(ws)
+                            let api = $api::new(&server);
+                            depth.initialize(ws.open_stream().await, ||
+                                rbot_lib::net::RestApi::get_board_snapshot(&api, &config)
+                            ).await?;
+                            Ok((ws, depth))
                         }
                     },
-                    move |mut ws| {
-                        let (config, db, board) = (config.clone(), db_channel.clone(), orderbook.clone());
+                    move |(mut ws, depth)| {
+                        let (config, db) = (config.clone(), db_channel.clone());
                         async move {
-                            $crate::publish_market_stream(config, db, board, ws.open_stream().await).await;
+                            $crate::publish_market_stream(config, db, depth, ws.open_stream().await).await;
                         }
                     },
                 ).await?);

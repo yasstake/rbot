@@ -91,7 +91,7 @@ pub struct BybitRestBoard {
     #[serde(rename = "ts")]
     pub timestamp: BybitTimestamp,
     #[serde(rename = "u")]
-    pub last_update_id: i64,
+    pub last_update_id: u64,
     #[serde(rename = "b")]
     pub bids: Vec<(Decimal, Decimal)>,
     #[serde(rename = "a")]
@@ -101,6 +101,10 @@ pub struct BybitRestBoard {
 impl Into<BoardTransfer> for BybitRestBoard {
     fn into(self) -> BoardTransfer {
         let mut bt = BoardTransfer::new();
+        bt.snapshot = true;
+        bt.first_update_id = self.last_update_id;
+        bt.last_update_id = self.last_update_id;
+        bt.last_update_time = bybit_timestamp_to_microsec(self.timestamp);
 
         for bid in self.bids.iter() {
             bt.insert_bid(bid);
@@ -697,7 +701,7 @@ pub struct BybitWsOrderbook {
     #[serde(rename = "a")]
     pub asks: Vec<(Decimal, Decimal)>,
     #[serde(rename = "u")]
-    pub update_id: i64,
+    pub update_id: u64,
     #[serde(rename = "seq")]
     pub sequence: i64,
     #[serde(rename = "cts")]
@@ -745,7 +749,8 @@ impl Into<BoardTransfer> for BybitWsOrderbook {
     fn into(self) -> BoardTransfer {
         let mut bt = BoardTransfer::new();
 
-        bt.last_update_id = self.update_id as u64;
+        bt.first_update_id = self.update_id;
+        bt.last_update_id = self.update_id;
 
         for bid in self.bids.iter() {
             bt.insert_bid(bid);
@@ -778,13 +783,7 @@ impl Into<BoardTransfer> for BybitWsOrderbookMessage {
 
         transfer.last_update_time = bybit_timestamp_to_microsec(self.timestamp);
 
-        if self.message_type == "snapshot" || update_id == 1 {||
-            transfer.snapshot = true;
-        }
-        else {
-            transfer.snapshot = false;
-        }
-
+        transfer.snapshot = self.message_type == "snapshot" || update_id == 1;
         transfer
     }
 }
@@ -1451,3 +1450,19 @@ mod bybit_message_test {
 [2024-01-20T14:37:17Z DEBUG rbot::exchange::bybit::ws] raw msg: {"topic":"execution","id":"100467532_BTCUSDT_8883610598","creationTime":1705761437507,"data":[{"category":"linear","symbol":"BTCUSDT","closedSize":"0","execFee":"0.02285465","execId":"2800474f-1e3d-571e-9cc8-46e3bcb82699","execPrice":"41553.9","execQty":"0.001","execType":"Trade","execValue":"41.5539","feeRate":"0.00055","tradeIv":"","markIv":"","blockTradeId":"","markPrice":"41547.63","indexPrice":"","underlyingPrice":"","leavesQty":"0","orderId":"e4385ca4-59cf-4ef8-aa34-61b7ad99ae84","orderLinkId":"SkeltonAgentlp9qlB-0001","orderPrice":"43607.8","orderQty":"0.001","orderType":"Market","stopOrderType":"UNKNOWN","side":"Buy","execTime":"1705761437503","isLeverage":"0","isMaker":false,"seq":8883610598,"marketUnit":"","createType":"CreateByUser"}]}
 [2024-01-20T14:37:17Z WARN  rbot::exchange::bybit::ws] Error in serde_json::from_str: Err(Error("data did not match any variant of untagged enum BybitUserStreamMessage", line: 0, column: 0))
 */
+
+#[test]
+fn capabilities_bybit_depth_metadata_and_restart() {
+    let raw: BybitRestBoard = serde_json::from_str(r#"{"ts":1234,"u":55,"a":[],"b":[]}"#).unwrap();
+    let rest: BoardTransfer = raw.into();
+    assert!(rest.snapshot);
+    assert_eq!((rest.last_update_id,rest.last_update_time),(55,1234000));
+    for (kind,id,reset) in [("snapshot",50,true),("delta",51,false),("delta",1,true)] {
+        let raw: BybitWsOrderbookMessage = serde_json::from_value(serde_json::json!({
+            "type":kind, "topic":"orderbook.200.BTCUSDT", "ts":1235,
+            "data":{"s":"BTCUSDT","u":id,"seq":9999,"a":[],"b":[]}
+        })).unwrap();
+        let update: BoardTransfer = raw.into();
+        assert_eq!((update.last_update_id,update.snapshot),(id,reset));
+    }
+}

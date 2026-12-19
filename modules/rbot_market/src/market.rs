@@ -592,7 +592,7 @@ where
             edge_price = lock.get_edge_price();
         }
 
-        Ok(edge_price.unwrap())
+        edge_price
     }
 
     fn open_db_channel(&mut self) -> anyhow::Result<Sender<Vec<Trade>>> {
@@ -1011,6 +1011,8 @@ where
     }
 
     async fn async_refresh_order_book(&mut self) -> anyhow::Result<()> {
+        anyhow::ensure!(!self.get_order_book().read().unwrap().depth_managed(),
+            "stream owns order book synchronization");
         let api = self.get_restapi();
         let config = self.get_config();
         let board = api.get_board_snapshot(&config).await?;

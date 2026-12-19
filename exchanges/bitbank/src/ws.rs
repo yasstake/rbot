@@ -23,7 +23,7 @@ pub struct BitbankWsOpMessage {
 }
 
 fn public_rooms(config: &MarketConfig) -> Vec<String> {
-    ["depth_diff", "transactions"]
+    ["depth_diff", "depth_whole", "transactions"]
         .map(|topic| format!("{topic}_{}", config.trade_symbol))
         .to_vec()
 }
@@ -263,6 +263,7 @@ fn capabilities_bitbank_rooms() -> anyhow::Result<()> {
         op.make_message(),
         [
             r#"42["join-room","depth_diff_btc_jpy"]"#,
+            r#"42["join-room","depth_whole_btc_jpy"]"#,
             r#"42["join-room","transactions_btc_jpy"]"#,
         ]
     );
@@ -272,6 +273,12 @@ fn capabilities_bitbank_rooms() -> anyhow::Result<()> {
     };
     assert!(!board.snapshot);
     assert_eq!(board.last_update_id, 123);
+    let whole = r#"["message",{"room_name":"depth_whole_btc_jpy","message":{"data":{"bids":[["99","1"]],"asks":[["105","1"]],"asks_over":"0","bids_under":"0","asks_under":"0","bids_over":"0","ask_market":"0","bid_market":"0","timestamp":123,"sequenceId":"122"}}}]"#;
+    let MultiMarketMessage::Orderbook(full) = parse_public_event(&rooms, whole)? else {
+        panic!("expected full depth")
+    };
+    assert!(full.snapshot);
+    assert_eq!(full.last_update_id, 122);
     assert!(parse_public_event(&rooms, &event.replace("btc_jpy", "xrp_jpy")).is_err());
     let event = r#"["message",{"room_name":"transactions_btc_jpy","message":{"data":{"transactions":[{"transaction_id":42,"side":"sell","price":"100","amount":"1","executed_at":1570080162855}]}}}]"#;
     let MultiMarketMessage::Trade(trades) = parse_public_event(&rooms, event)? else {
