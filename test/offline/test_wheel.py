@@ -1,6 +1,8 @@
 """Exercise the installed extension without exchange credentials or network access."""
 
 import inspect
+import os
+from unittest.mock import patch
 import tempfile
 import unittest
 from types import SimpleNamespace
@@ -207,6 +209,11 @@ class OfflineSessionTest(unittest.TestCase):
         def unavailable(config):
             raise TimeoutError("offline sync failure")
 
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        env = patch.dict(os.environ, RBOT_ORDER_DIR=directory.name, RBOT_ORDER_ACCOUNT="offline")
+        env.start()
+        self.addCleanup(env.stop)
         exchange = SimpleNamespace(production=False, get_open_orders=unavailable, user_stream_ready=False)
         market = SimpleNamespace(config=self.config, market_stream_ready=True)
         with self.assertRaisesRegex(RuntimeError, "user_stream_ready"):

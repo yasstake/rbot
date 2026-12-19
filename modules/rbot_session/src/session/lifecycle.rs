@@ -123,6 +123,7 @@ impl Session {
                 "local_id": id, "side": OrderSide::from(&side), "price": price, "size": size,
                 "wire_id": client.is_some()
             });
+            self.recovery.checked_at = None;
             self.checkpoint("submit", &record.to_string())?;
             let result = match price {
                 Some(p) => {
@@ -331,7 +332,9 @@ impl Session {
                 found.push(o);
             }
         }
-        self.recovery.checked_at = Some(NOW());
+        if only.is_none() {
+            self.recovery.checked_at = Some(NOW());
+        }
         self.checkpoint("reconcile", "")?;
         Ok(found)
     }
@@ -350,6 +353,7 @@ impl Session {
                 "cancel pending or order already closed",
             ));
         }
+        self.recovery.checked_at = None;
         self.checkpoint("cancel", id)?;
         let reply =
             match self
@@ -471,7 +475,7 @@ impl Session {
             {
                 return false;
             }
-            if cumulative && order.status == Canceled && filled <= p.filled {
+            if order.status == Canceled && filled <= p.filled {
                 order.execute_size = Decimal::ZERO;
                 order.quote_vol = Decimal::ZERO;
                 order.commission = Decimal::ZERO;
@@ -524,5 +528,141 @@ impl Session {
             self.local_order_ids.remove(id);
         }
         true
+    }
+}
+
+impl Session {
+    pub(super) fn recovery_report(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
+        let report = pyo3::types::PyDict::new(py);
+        let mut pending = Vec::new();
+        for (key, p) in &self.lifecycle.submissions {
+            let reason = match (&p.exchange_id, p.wire_id) {
+                (Some(_), _) => "pending_new",
+                (None, true) => "submission_unknown",
+                (None, false) => "missing_exchange_id",
+            };
+            pending.push((key, reason));
+        }
+        for id in &self.lifecycle.cancellations {
+            pending.push((id, "pending_cancel"));
+        }
+        for id in &self.recovery.unverified {
+            pending.push((id, "unverified_order"));
+        }
+        pending.sort_unstable();
+        report.set_item("pending", pending)?;
+        report.set_item("blocked", self.has_unresolved())?;
+        report.set_item("journal_failed", self.recovery.failed)?;
+        report.set_item("last_checked_us", self.recovery.checked_at)?;
+        Ok(report.into_any().unbind())
+    }
+
+    pub(super) fn resolve_manually(
+        &mut self,
+        py: Python<'_>,
+        id: &str,
+        action: &str,
+        evidence: &str,
+        native: Option<&str>,
+    ) -> PyResult<()> {
+        if self.execute_mode != ExecuteMode::Real || self.recovery.failed {
+            return Err(PyRuntimeError::new_err(
+                "manual resolution requires a healthy Real journal",
+            ));
+        }
+        // Accept a case reference only. No account details, credentials or response text.
+        if !evidence
+            .strip_prefix("case-")
+            .is_some_and(|n| (1..=18).contains(&n.len()) && n.bytes().all(|b| b.is_ascii_digit()))
+        {
+            return Err(PyValueError::new_err(
+                "evidence must be a case number, e.g. case-123",
+            ));
+        }
+        let record =
+            serde_json::json!({"id":id,"action":action,"evidence":evidence,"exchange_id":native});
+        match (action, native) {
+            ("not_accepted", None)
+                if self
+                    .lifecycle
+                    .submissions
+                    .get(id)
+                    .is_some_and(|p| p.exchange_id.is_none()) =>
+            {
+                self.lifecycle.submissions.remove(id);
+            }
+            ("cancel_failed", None) if self.lifecycle.cancellations.contains(id) => {
+                self.lifecycle.cancellations.remove(id);
+                self.recovery.unverified.insert(id.to_owned());
+            }
+            ("closed_no_new_fills", None)
+                if self.recovery.unverified.contains(id)
+                    || self.lifecycle.cancellations.contains(id) =>
+            {
+                self.lifecycle.cancellations.remove(id);
+                self.lifecycle
+                    .submissions
+                    .retain(|_, p| p.exchange_id.as_deref() != Some(id));
+                self.recovery.unverified.remove(id);
+                self.local_order_ids.remove(id);
+                self.buy_orders.remove(id);
+                self.sell_orders.remove(id);
+                self.lifecycle.closed.insert(id.to_owned());
+            }
+            ("link", Some(key)) => {
+                let p = self
+                    .lifecycle
+                    .submissions
+                    .get(id)
+                    .filter(|p| !p.wire_id && p.exchange_id.is_none())
+                    .ok_or_else(|| PyValueError::new_err("no submission missing its native ID"))?;
+                if key.is_empty()
+                    || self.local_order_ids.contains_key(key)
+                    || self.lifecycle.events.contains_key(key)
+                    || self.lifecycle.closed.contains(key)
+                {
+                    return Err(PyValueError::new_err(
+                        "invalid or already tracked exchange ID",
+                    ));
+                }
+                let mut order = self
+                    .exchange
+                    .call_method1(
+                        py,
+                        "get_order_status",
+                        (self.market_config.clone(), key, false),
+                    )?
+                    .extract::<Option<Order>>(py)?
+                    .ok_or_else(|| PyValueError::new_err("exchange order not found"))?;
+                self.market_config.normalize_order_symbol(&mut order);
+                if !self.same_market(&order)
+                    || order.order_id != key
+                    || !order.client_order_id.is_empty()
+                    || order.order_side != p.intent.side
+                    || order.order_size != p.intent.size
+                    || match p.intent.price {
+                        Some(price) => {
+                            order.order_type != OrderType::Limit || order.order_price != price
+                        }
+                        None => order.order_type != OrderType::Market,
+                    }
+                {
+                    return Err(PyValueError::new_err(
+                        "order does not match the recorded intent",
+                    ));
+                }
+                self.lifecycle.submissions.get_mut(id).unwrap().exchange_id = Some(key.to_owned());
+                self.local_order_ids.insert(key.to_owned(), id.to_owned());
+                self.checkpoint("manual", &record.to_string())?;
+                self.apply_order_event(&mut order, true);
+                return self.checkpoint("linked", key);
+            }
+            _ => {
+                return Err(PyValueError::new_err(
+                    "invalid resolution for pending order",
+                ))
+            }
+        }
+        self.checkpoint("manual", &record.to_string())
     }
 }

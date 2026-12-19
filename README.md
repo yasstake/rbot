@@ -41,6 +41,7 @@ The feature is;
 | Bitbank | 日別JSON、ローソク足から補完。期間指定の約定取得は未対応 | 実装あり。顧客指定注文IDは未対応 | 実装あり | 資産取得、ストリーム処理あり |
 
 - **Bitbankの `production=False` でもREST接続先は本番と同じ。** 発注許可を有効にした実注文テストには使わないこと。顧客指定注文IDでセッションの注文を識別する処理にも制約がある。
+- Realの注文状態はSQLiteに保存される。口座ごとに固定の `RBOT_ORDER_ACCOUNT` を使い、再起動時も保存先を変えないこと。未確認注文がある間は新規発注を停止する。[再起動と手動復旧の手順](doc/order-lifecycle.md#再起動と保存先)を参照。
 - Session経由の実注文と取消にはRealモードと取引所の `enable_order_with_my_own_risk=True` が必要。独自の取引所アダプターもこの真偽値を公開すること。Agentが取引所オブジェクトを直接呼ぶとSessionのモード判定は適用されない。
 - `no_download=True` はDryとRealの起動時の履歴ダウンロードを省略する。市場ストリームへの接続は行う。完全にオフラインでの検証手順は [Offline trading tests](.github/workflows/offline-tests.yml) を参照。
 - Rustから直接呼ぶ場合、`Session::new` は初期同期の失敗を伝えるため `PyResult<Session>` を返す。Pythonでは例外として受け取れる。
