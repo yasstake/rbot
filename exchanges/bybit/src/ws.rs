@@ -197,6 +197,7 @@ mod bybit_ws_test {
 
     use super::BybitPrivateWsClient;
 
+    #[ignore = "requires network access to a live exchange"]
     #[tokio::test]
     async fn test_bybit_public_ws() {
         init_debug_log();
