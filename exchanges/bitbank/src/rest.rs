@@ -496,6 +496,7 @@ mod bitbank_test {
         Ok(())
     }
 
+    #[ignore = "requires network access to a live exchange"]
     #[tokio::test]
     async fn test_has_archive() -> anyhow::Result<()> {
         let server = ExchangeConfig::open("bitbank", true)?;
@@ -511,6 +512,7 @@ mod bitbank_test {
         Ok(())
     }
 
+    #[ignore = "requires network access to a live exchange"]
     #[tokio::test]
     async fn test_download_paquet() -> anyhow::Result<()> {
         let server = ExchangeConfig::open("bitbank", true)?;

@@ -559,6 +559,7 @@ mod binance_api_test {
         println!("result: {:?}", result);
     }
 
+    #[ignore = "requires exchange API keys and network access"]
     #[tokio::test]
     async fn test_open_orders() {
         let server = BinanceServerConfig::new(false);
@@ -583,6 +584,7 @@ mod binance_api_test {
 
         Ok(())
     }
+    #[ignore = "requires network access to a live exchange"]
     #[tokio::test]
     async fn test_get_historical_trades() {
         let server = BinanceServerConfig::new(false);
@@ -593,6 +595,7 @@ mod binance_api_test {
         println!("result: {:?}", result);
     }
 
+    #[ignore = "requires network access to a live exchange"]
     #[tokio::test]
     async fn test_get_historical_trades_from_id_10000() {
         let server = BinanceServerConfig::new(false);
