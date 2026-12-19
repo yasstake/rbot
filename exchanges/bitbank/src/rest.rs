@@ -80,8 +80,8 @@ impl RestApi for BitbankRestApi {
             .await
             .with_context(|| format!("get_board_snapshot error: {}/{}", host, path))?;
 
-        let mut board: BoardTransfer = response.into();
-        board.snapshot = true;
+        let depth: crate::BitbankDepth = serde_json::from_value(response.data)?;
+        let board: BoardTransfer = depth.into();
 
         Ok(board)
     }

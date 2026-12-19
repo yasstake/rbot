@@ -8,6 +8,7 @@ Bybit、Binance、Bitbank では、公開配信と口座配信を別々に管理
 
 ```python
 print(market.market_stream_ready)
+print(market.board_ready, market.board_update_id)
 print(exchange.user_stream_ready)
 ```
 
@@ -20,16 +21,26 @@ print(exchange.user_stream_ready)
 |---|---|---|
 | Binance | SUBSCRIBE の ID が一致し、result が null | [WebSocket API](https://github.com/binance/binance-spot-api-docs/blob/master/web-socket-api.md#user-data-stream-subscribe-signature) の userDataStream.subscribe.signature が成功し、subscriptionId を取得 |
 | Bybit | [subscribe の成功と req_id](https://bybit-exchange.github.io/docs/v5/ws/connect) の一致 | auth 成功後に order と wallet をまとめて購読し、成功と req_id を確認 |
-| Bitbank | [Socket.IO](https://github.com/bitbankinc/bitbank-api-docs/blob/master/public-stream_JP.md) で板差分と約定の各部屋から最初のイベントを受信 | [PubNub](https://github.com/bitbankinc/bitbank-api-docs/blob/master/private-stream_JP.md) の Connected または Reconnected を確認 |
+| Bitbank | [Socket.IO](https://github.com/bitbankinc/bitbank-api-docs/blob/master/public-stream_JP.md) で板差分・板全量・約定の各部屋から最初のイベントを受信 | [PubNub](https://github.com/bitbankinc/bitbank-api-docs/blob/master/private-stream_JP.md) の Connected または Reconnected を確認 |
+
+## 板の同期
+
+公開配信は板の初期同期が完了してから利用できます。`market.board_ready` は同期済みの公開配信が利用できるかを示します。`market.board_update_id` は適用済みの最終更新 ID で、未同期時は `None` です。接続開始後は配信側が板を管理し、同期中の板参照はエラーになります。
+
+- [Binance](https://github.com/binance/binance-spot-api-docs/blob/master/web-socket-streams.md#how-to-manage-a-local-order-book-correctly) は WebSocket の差分を保持しながら REST の板を取得します。最初の開始 ID より古い板は最大3回まで取得を試みます。適用済みの差分は捨て、次の開始 ID が最終 ID + 1 を超えた場合は板を無効化します。
+- [Bybit](https://bybit-exchange.github.io/docs/v5/websocket/public/orderbook) は WebSocket の全量データで板を置き換えます。更新 ID が 1 に戻った場合も同様です。
+- [Bitbank](https://github.com/bitbankinc/bitbank-api-docs/blob/master/public-stream_JP.md#板情報の処理方法) は `depth_whole` を受け取るたびに、前回より新しい全量データに置き換え、その `sequenceId` より新しい `depth_diff` を再適用します。
+
+Bybit と Bitbank は ID の飛びだけで欠落を判定できません。古い差分や重複は無視します。片側が空、最良買値が最良売値以上、差分の保持上限（4,096件）超過などの場合は板を無効化します。板寄せ中も同じ判定を使います。
 
 ## 障害時の挙動
 
 - 初回接続と各再接続は、認証・購読を含めて1配信あたり最大30秒です。初回の失敗は呼び出し元に返します。Bitbank は約定の少ない銘柄では時間切れになることがあります。
 - 購読確認前に受信したイベントは最大4,096件まで保持し、確認後に順番に処理します。上限を越えた場合は接続に失敗します。
 - WebSocket は Ping/Pong を含む受信が65秒途絶えると切断扱いになります。Bitbank の口座配信には PubNub の接続状態を使います。
-- 切断を検知すると ready が false になり、1秒から最大30秒まで待ち時間を倍増させて再接続します。認証と購読を再確認してから ready に戻ります。
+- 切断を検知すると ready が false になり、1秒から最大30秒まで待ち時間を倍増させて再接続します。認証と購読を再確認し、公開配信では板を再構築してから ready に戻ります。
 - Real の Session は指値・成行の新規注文前にも両方の状態を検査します。切断中も取消と状態照合は試行できます。取引所オブジェクトを直接呼ぶ REST 注文はこの Session の検査対象外です。
-- 再接続中に欠落した注文通知の自動復元や板の欠番修復は行いません。未確認注文の扱いは[注文状態管理](order-lifecycle.md)を参照してください。
+- 再接続中に欠落した注文通知の自動復元は行いません。未確認注文の扱いは[注文状態管理](order-lifecycle.md)を参照してください。
 
 ## 口座通知と UDP
 

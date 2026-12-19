@@ -135,7 +135,7 @@ rbot_market::python_market! { BybitMarket, BybitPublicWsClient,
     }
 }
 
-rbot_market::market_adapter! { BybitMarket, BybitRestApi, BybitPublicWsClient, BYBIT_BOARD_DEPTH,
+rbot_market::market_adapter! { BybitMarket, BybitRestApi, BybitPublicWsClient, BYBIT_BOARD_DEPTH, StreamSnapshot,
 }
 
 #[cfg(test)]

@@ -238,3 +238,198 @@ async fn disconnected_feed_waits_for_another_ack() -> anyhow::Result<()> {
     assert!(rbot_market::ManagedStream::running(&slot)?);
     Ok(())
 }
+
+mod depth {
+    use super::*;
+    use rbot_lib::common::{BoardTransfer, DepthPolicy, MultiMarketMessage, OrderBook};
+    use rbot_market::{LiveDepth, ManagedStream};
+    use std::sync::{Arc, RwLock};
+    use tokio_stream::StreamExt;
+
+    fn book(symbol: &str) -> Arc<RwLock<OrderBook>> {
+        let mut config = MarketConfig::default();
+        config.trade_symbol = symbol.into();
+        Arc::new(RwLock::new(OrderBook::new(&config, 200)))
+    }
+
+    fn snapshot(id: u64) -> BoardTransfer {
+        let mut b = delta(id, id);
+        b.snapshot = true;
+        b.insert_ask(&(dec!(105), dec!(2)));
+        b
+    }
+
+    fn delta(start: u64, end: u64) -> BoardTransfer {
+        let mut b = BoardTransfer::new();
+        b.first_update_id = start;
+        b.last_update_id = end;
+        b.insert_bid(&(dec!(100), dec!(1)));
+        b
+    }
+
+    fn updates(
+        messages: Vec<BoardTransfer>,
+    ) -> impl tokio_stream::Stream<Item = Result<MultiMarketMessage, String>> {
+        tokio_stream::iter(
+            messages
+                .into_iter()
+                .map(|m| Ok(MultiMarketMessage::Orderbook(m))),
+        )
+        .chain(tokio_stream::pending())
+    }
+
+    #[tokio::test]
+    async fn range_replay_discards_stale_and_applies_overlap() -> anyhow::Result<()> {
+        let board = book("range");
+        let mut depth = LiveDepth::new(board.clone(), DepthPolicy::InclusiveRange);
+        let first = delta(99, 100);
+        let mut stale = delta(100, 101);
+        stale.insert_ask(&(dec!(104), dec!(10)));
+        let mut next = delta(101, 103);
+        next.insert_bid(&(dec!(100), Decimal::ZERO));
+        next.insert_bid(&(dec!(99), dec!(5)));
+        let requests = Cell::new(0);
+        depth
+            .initialize(updates(vec![first, stale, next]), || async {
+                requests.set(requests.get() + 1);
+                assert!(board.read().unwrap().get_board_vec().is_err());
+                if requests.get() == 1 {
+                    Ok(snapshot(98))
+                } else {
+                    Ok(snapshot(102))
+                }
+            })
+            .await?;
+        assert_eq!(requests.get(), 2);
+        {
+            let b = board.read().unwrap();
+            assert_eq!(b.get_last_update_id(), 103);
+            assert_eq!(b.get_edge_price()?, (dec!(99), dec!(105)));
+            b.apply_depth(DepthPolicy::InclusiveRange, &delta(101, 103))?;
+            assert_eq!(b.get_edge_price()?, (dec!(99), dec!(105)));
+        }
+        drop(depth);
+        assert!(board.read().unwrap().get_json(1).is_err());
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn stream_snapshot_resets_and_allows_non_contiguous_ids() -> anyhow::Result<()> {
+        let board = book("reset");
+        let mut depth = LiveDepth::new(board.clone(), DepthPolicy::StreamSnapshot);
+        depth
+            .initialize(updates(vec![snapshot(55)]), || async {
+                panic!("REST must not be used")
+            })
+            .await?;
+        let b = board.read().unwrap();
+        let mut next = delta(80, 80);
+        next.insert_bid(&(dec!(102), dec!(5)));
+        b.apply_depth(DepthPolicy::StreamSnapshot, &next)?;
+        assert_eq!(b.get_edge_price()?.0, dec!(102));
+        b.apply_depth(DepthPolicy::StreamSnapshot, &snapshot(1))?;
+        assert_eq!(b.get_last_update_id(), 1);
+        assert_eq!(b.get_edge_price()?.0, dec!(100));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn delayed_whole_replays_only_newer_deltas() -> anyhow::Result<()> {
+        let board = book("buffered");
+        let mut depth = LiveDepth::new(board.clone(), DepthPolicy::BufferedSnapshot);
+        let mut five = delta(5, 5);
+        five.insert_bid(&(dec!(104), dec!(1)));
+        let mut six = delta(6, 6);
+        six.insert_bid(&(dec!(103), dec!(1)));
+        let mut eight = delta(8, 8);
+        eight.insert_bid(&(dec!(102), dec!(1)));
+        depth
+            .initialize(
+                updates(vec![delta(3, 3), five, six, eight, snapshot(5)]),
+                || async { panic!("unexpected REST") },
+            )
+            .await?;
+        let edge = || board.read().unwrap().get_edge_price().unwrap().0;
+        assert_eq!(edge(), dec!(103));
+        depth.apply(snapshot(6))?;
+        assert_eq!(edge(), dec!(102));
+        assert_eq!(board.read().unwrap().depth_update_id(), Some(8));
+        depth.apply(snapshot(9))?;
+        depth.apply(snapshot(5))?;
+        assert_eq!(edge(), dec!(100));
+        assert_eq!(board.read().unwrap().depth_update_id(), Some(9));
+        Ok(())
+    }
+
+    #[test]
+    fn non_contiguous_sequences_and_invalid_updates() -> anyhow::Result<()> {
+        let board = book("monotonic");
+        let b = board.read().unwrap();
+        let policy = DepthPolicy::BufferedSnapshot;
+        b.install_depth(policy, &snapshot(45), &[delta(97, 97), delta(70, 70)])?;
+        assert_eq!(b.get_last_update_id(), 97);
+        let mut crossed = delta(101, 101);
+        crossed.insert_bid(&(dec!(106), dec!(1)));
+        assert!(b.apply_depth(policy, &crossed).is_err());
+        assert!(!b.depth_ready());
+        assert!(b.to_binary().is_err());
+        assert!(b.get_edge_price().is_err());
+        assert!(b.apply_depth(policy, &delta(102, 102)).is_err());
+        assert!(b.install_depth(policy, &delta(1, 1), &[]).is_err());
+        assert!(b.install_depth(policy, &snapshot(0), &[]).is_err());
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn gap_forces_reconnect_and_fresh_snapshot() -> anyhow::Result<()> {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use tokio::time::{sleep, timeout, Duration};
+        let board = book("reconnect");
+        let counter = Arc::new(AtomicUsize::new(0));
+        let stream = ManagedStream::start(
+            {
+                let board = board.clone();
+                let counter = counter.clone();
+                move || {
+                    let count = counter.fetch_add(1, Ordering::SeqCst);
+                    let mut depth = LiveDepth::new(board.clone(), DepthPolicy::InclusiveRange);
+                    async move {
+                        let id = if count == 0 { 10 } else { 50 };
+                        depth
+                            .initialize(updates(vec![delta(id, id)]), || async { Ok(snapshot(id)) })
+                            .await?;
+                        Ok((count, depth))
+                    }
+                }
+            },
+            |(count, depth)| async move {
+                let (_rx_sender, _rx) = crossbeam_channel::unbounded();
+                let messages = if count == 0 {
+                    vec![delta(12, 14)]
+                } else {
+                    vec![delta(51, 51)]
+                };
+                rbot_market::publish_market_stream(
+                    MarketConfig::default(),
+                    _rx_sender,
+                    depth,
+                    updates(messages),
+                )
+                .await;
+            },
+        )
+        .await?;
+        timeout(Duration::from_secs(4), async {
+            while stream.ready() {
+                tokio::task::yield_now().await;
+            }
+            assert!(board.read().unwrap().get_board_vec().is_err());
+            while !stream.ready() || board.read().unwrap().get_last_update_id() != 51 {
+                sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await?;
+        assert_eq!(counter.load(Ordering::SeqCst), 2);
+        Ok(())
+    }
+}

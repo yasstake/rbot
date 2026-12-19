@@ -7,6 +7,9 @@ use std::{
     sync::{Arc, Mutex},
 };
 
+mod sync;
+pub use sync::DepthPolicy;
+use sync::BookState;
 use once_cell::sync::Lazy;
 use polars::{
     prelude::{DataFrame, NamedFrom},
@@ -122,9 +125,7 @@ pub fn get_orderbook_bin(path: &str) -> anyhow::Result<Vec<u8>> {
         .get(&path.to_string())
         .ok_or_else(|| anyhow::anyhow!("orderbook path=({})not found", path))?;
 
-    let transfer = board.get_board_trasnfer();
-
-    Ok(transfer.to_vec())
+    board.to_binary()
 }
 
 #[pyfunction]
@@ -306,6 +307,7 @@ impl Board {
     }
 
     pub fn clip_depth(&mut self) {
+        if self.max_depth == 0 || self.board.len() <= self.max_depth as usize { return; }
         let mut vec = self.get();
 
         if self.max_depth != 0 && self.max_depth < vec.len() as u32 {
@@ -350,6 +352,8 @@ impl Board {
 #[pyclass]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct OrderBookRaw {
+    #[serde(skip)]
+    state: BookState,
     pub last_update_time: MicroSec,
     pub first_update_id: u64,    
     pub last_update_id: u64,
@@ -360,6 +364,7 @@ pub struct OrderBookRaw {
 impl OrderBookRaw {
     pub fn new(max_depth: u32) -> Self {
         OrderBookRaw {
+            state: BookState::Standalone,
             first_update_id: 0,
             last_update_id: 0,
             last_update_time: 0,
@@ -499,13 +504,14 @@ impl OrderBook {
     }
 
     pub fn to_binary(&self) -> anyhow::Result<Vec<u8>> {
-        let board_transfer = self.get_board_trasnfer();
-
-        Ok(board_transfer.to_vec())
+        let board = self.board.lock().unwrap();
+        board.ensure_readable()?;
+        Ok(BoardTransfer::from_orderbook(&board).to_vec())
     }
 
     pub fn get_board_vec(&self) -> anyhow::Result<(Vec<BoardItem>, Vec<BoardItem>)> {
         let board = self.board.lock().unwrap();
+        board.ensure_readable()?;
         let bids = board.bids.get();
         let asks = board.asks.get();
         Ok((bids, asks))
@@ -513,6 +519,7 @@ impl OrderBook {
 
     pub fn get_board(&self) -> anyhow::Result<(DataFrame, DataFrame)> {
         let mut board = self.board.lock().unwrap();
+        board.ensure_readable()?;
         let bids = board.get_bids_dataframe()?;
         let asks = board.get_asks_dataframe()?;
         Ok((bids, asks))
@@ -520,6 +527,7 @@ impl OrderBook {
 
     pub fn get_json(&self, size: usize) -> anyhow::Result<String> {
         let board = self.board.lock().unwrap();
+        board.ensure_readable()?;
         let mut bids = board.bids.get();
         let mut asks = board.asks.get();
 
@@ -538,7 +546,9 @@ impl OrderBook {
     }
 
     pub fn get_edge_price(&self) -> anyhow::Result<(Decimal, Decimal)> {
-        self.board.lock().unwrap().get_edge_price()
+        let mut board = self.board.lock().unwrap();
+        board.ensure_readable()?;
+        board.get_edge_price()
     }
 
     pub fn update(&mut self, board_transfer: &BoardTransfer) {
@@ -559,6 +569,7 @@ impl OrderBook {
         transaction_id: &str,
     ) -> anyhow::Result<Vec<Order>> {
         let board = self.board.lock().unwrap();
+        board.ensure_readable()?;
 
         let board = if side == OrderSide::Buy {
             board.asks.get()

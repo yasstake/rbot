@@ -193,6 +193,11 @@ pub struct BinanceRestBoard {
 impl Into<BoardTransfer> for BinanceRestBoard {
     fn into(self) -> BoardTransfer {
         let mut board = BoardTransfer::new();
+        board.snapshot = true;
+        board.first_update_id = self.last_update_id;
+        board.last_update_id = self.last_update_id;
+        // Spot depth has no event time. Record receipt in microseconds.
+        board.last_update_time = rbot_lib::common::NOW();
         board.bids = self.bids;
         board.asks = self.asks;
         board
@@ -1387,4 +1392,15 @@ fn capabilities_binance_taker_side() {
         assert_eq!(ws.to_trade().order_side, side);
     }
     assert_eq!(taker_side(None), OrderSide::Unknown);
+}
+
+#[test]
+fn capabilities_binance_snapshot_identity() {
+    let raw: BinanceRestBoard = serde_json::from_str(
+        r#"{"lastUpdateId":9876543210,"bids":[["100","1"]],"asks":[["101","2"]]}"#
+    ).unwrap();
+    let snapshot: BoardTransfer = raw.into();
+    assert!(snapshot.snapshot);
+    assert_eq!((snapshot.first_update_id, snapshot.last_update_id), (9876543210, 9876543210));
+    assert!(snapshot.last_update_time > 0);
 }

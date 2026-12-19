@@ -117,7 +117,7 @@ rbot_market::python_market! { BitbankMarket, BitbankPublicWsClient,
     }
 }
 
-rbot_market::market_adapter! { BitbankMarket, BitbankRestApi, BitbankPublicWsClient, BITBANK_BOARD_DEPTH,
+rbot_market::market_adapter! { BitbankMarket, BitbankRestApi, BitbankPublicWsClient, BITBANK_BOARD_DEPTH, BufferedSnapshot,
     fn backfill_start(&self, time_from: MicroSec) -> MicroSec {
         if time_from == 0 || time_from < NOW() - DAYS(2) {
             FLOOR_DAY(NOW() - DAYS(1))

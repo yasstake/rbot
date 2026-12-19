@@ -107,6 +107,8 @@ class OfflineSessionTest(unittest.TestCase):
                     self.assertIsNotNone(exchange._user_feed)
                     self.assertFalse(exchange.user_stream_ready)
                     self.assertFalse(market.market_stream_ready)
+                    self.assertFalse(market.board_ready)
+                    self.assertIsNone(market.board_update_id)
                     with self.assertRaisesRegex(RuntimeError, "market_stream_ready"):
                         Session(exchange, market, ExecuteMode.Real)
                     for method, signature in [

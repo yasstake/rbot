@@ -1,18 +1,21 @@
 use crossbeam_channel::Sender;
 use rbot_lib::{
-    common::{MarketConfig, MarketMessage, MultiMarketMessage, OrderBook, Trade, MARKET_HUB},
+    common::{MarketConfig, MarketMessage, MultiMarketMessage, Trade, MARKET_HUB},
     net::BroadcastMessage,
 };
-use std::sync::{Arc, RwLock};
+use std::sync::Arc;
 use tokio_stream::{Stream, StreamExt};
 
 pub async fn publish_market_stream(
     config: MarketConfig,
     db: Sender<Vec<Trade>>,
-    board: Arc<RwLock<OrderBook>>,
+    mut depth: crate::LiveDepth,
     stream: impl Stream<Item = Result<MultiMarketMessage, String>>,
 ) {
     let hub = MARKET_HUB.open_channel();
+    let trades = depth.take_trades();
+    let backlog = (!trades.is_empty()).then_some(Ok(MultiMarketMessage::Trade(trades)));
+    let stream = tokio_stream::iter(backlog).chain(stream);
     tokio::pin!(stream);
     while let Some(message) = stream.next().await {
         match message {
@@ -32,7 +35,10 @@ pub async fn publish_market_stream(
                 }
             }
             Ok(MultiMarketMessage::Orderbook(update)) => {
-                board.write().unwrap().update(&update);
+                if let Err(err) = depth.apply(update) {
+                    log::warn!("{} {}: {err}. Resynchronizing depth", config.exchange_name, config.unified_symbol);
+                    break;
+                }
             }
             Ok(MultiMarketMessage::Control(control)) if !control.status => {
                 log::error!("Market subscription rejected");
