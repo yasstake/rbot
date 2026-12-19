@@ -43,6 +43,11 @@ jobs:
             test_parse_board_snapshot test_parse_klines test_binance_board_message \
             test_binance_order_response test_binance_rest_board_update_message \
             test_bybit_order_and_execution test_parse_assets
+      - name: Check offline exchange template
+        run: |
+          python -I test/offline/test_new_exchange.py
+          cargo test --frozen -p rbot_market --example venue_template
+          cargo run --frozen -p rbot_market --example venue_template
       - name: Test installed wheel
         run: |
           maturin build --frozen --interpreter python --out dist

@@ -1,0 +1,88 @@
+{
+  "base": {
+    "category": "spot",
+    "orderId": "42",
+    "orderLinkId": "agent-42",
+    "blockTradeId": "",
+    "symbol": "BTCUSDT",
+    "price": "100",
+    "qty": "1",
+    "side": "Buy",
+    "isLeverage": "0",
+    "positionIdx": 0,
+    "orderStatus": "New",
+    "cancelType": "",
+    "rejectReason": "",
+    "avgPrice": "",
+    "leavesQty": "1",
+    "leavesValue": "100",
+    "cumExecQty": "0",
+    "cumExecValue": "0",
+    "timeInForce": "GTC",
+    "orderType": "Limit",
+    "stopOrderType": "",
+    "orderIv": "",
+    "triggerPrice": "",
+    "takeProfit": "",
+    "stopLoss": "",
+    "tpTriggerBy": "",
+    "slTriggerBy": "",
+    "triggerDirection": 0,
+    "triggerBy": "",
+    "lastPriceOnCreated": "100",
+    "reduceOnly": false,
+    "closeOnTrigger": false,
+    "smpType": "",
+    "smpGroup": 0,
+    "smpOrderId": "",
+    "tpslMode": "",
+    "tpLimitPrice": "",
+    "slLimitPrice": "",
+    "placeType": "",
+    "createdTime": "1735689600000",
+    "updatedTime": "1735689600000"
+  },
+  "new": {},
+  "partial": {
+    "avgPrice": "99",
+    "cumExecQty": "0.4",
+    "cumExecValue": "39.6",
+    "leavesQty": "0.6",
+    "leavesValue": "60",
+    "updatedTime": "1735689600100",
+    "orderStatus": "PartiallyFilled"
+  },
+  "canceled": {
+    "avgPrice": "99",
+    "cumExecQty": "0.4",
+    "cumExecValue": "39.6",
+    "leavesQty": "0.6",
+    "leavesValue": "60",
+    "updatedTime": "1735689600100",
+    "orderStatus": "PartiallyFilledCanceled"
+  },
+  "unfilled_cancel": {
+    "orderStatus": "Cancelled"
+  },
+  "filled": {
+    "avgPrice": "99",
+    "cumExecQty": "1",
+    "cumExecValue": "99",
+    "leavesQty": "0",
+    "leavesValue": "0",
+    "updatedTime": "1735689600200",
+    "orderStatus": "Filled"
+  },
+  "rejected": {
+    "orderStatus": "Rejected"
+  },
+  "unknown": {
+    "orderStatus": "UNRECOGNIZED"
+  },
+  "bad_qty": {
+    "qty": "invalid"
+  },
+  "bad_side": {
+    "side": "invalid"
+  }
+}

@@ -47,7 +47,10 @@ impl Session {
     // Bitbank sends spot_trade separately from spot_order, including after a cancel.
     pub(super) fn apply_trade_fee(&mut self, fee: &rbot_lib::common::TradeFee) {
         if self.execute_mode != ExecuteMode::Real
-            || self.market_config.exchange_name != "bitbank"
+            || !self
+                .market_config
+                .exchange_name
+                .eq_ignore_ascii_case("bitbank")
             || self.market_config.trade_category != "spot"
             || self.market_config.trade_symbol != fee.symbol
             || !(self.local_order_ids.contains_key(&fee.order_id)
@@ -378,11 +381,10 @@ impl Session {
         let prev = self.lifecycle.events.get(id);
         // REST lookups and Bybit/Bitbank streams carry cumulative quantities.
         // Binance executionReport carries the last fill plus total remaining.
-        let cumulative = snapshot
-            || matches!(
-                self.market_config.exchange_name.as_str(),
-                "bybit" | "bitbank"
-            );
+        // Adapter constructors and CCXT catalog lookups use different casing.
+        let exchange = &self.market_config.exchange_name;
+        let bybit = exchange.eq_ignore_ascii_case("bybit");
+        let cumulative = snapshot || bybit || exchange.eq_ignore_ascii_case("bitbank");
         let filled = if cumulative {
             order.execute_size
         } else {
@@ -395,10 +397,7 @@ impl Session {
         };
         // Normalize legacy Bybit fees before differencing, including when a
         // later response changes from the legacy scalar to cumFeeDetail.
-        if self.market_config.exchange_name == "bybit"
-            && order.fee_detail.is_empty()
-            && !order.commission.is_zero()
-        {
+        if bybit && order.fee_detail.is_empty() && !order.commission.is_zero() {
             if order.commission_asset.is_empty() {
                 order.commission_asset = if self.market_config.trade_category == "spot"
                     && order.order_side == OrderSide::Buy
