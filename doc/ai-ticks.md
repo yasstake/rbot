@@ -45,15 +45,33 @@ rbot-ai sync '{"symbol":"BTC/USDT","start":"2025-01-03","end":"2025-01-05","max_
 
 1. get_data_coverage に index_history と同じ引数を渡す。日ごとの件数・先頭と末尾の ID・検査状態を確認し、dataset_id を取得する。日をまたぐ ID の不連続も検査する。ローカルの検査で配信元の完全性までは保証できない。
 2. 同じ symbol、start、end、dataset_id に from_us と to_us を加える。たとえば 2025-01-03 00:00 UTC の最初の1分は 1735862400000000 以上、1735862460000000 未満。ティック照会は一度に最大24時間。
-3. 次のツールで範囲を絞る。全件をモデルに渡さずに集計できる。生の約定とティック足は next_after_id を次の after_id に指定し、ほかの条件を固定して続きから読む。
+3. 次のツールで範囲を絞る。全件をモデルに渡さずに集計できる。生の約定、ティック足、出来高足は next_after_id を次の after_id に指定し、ほかの条件を固定して続きから読む。
 
 | 操作 | 追加引数と出力 |
 |---|---|
 | analyze_tick_flow | bucket_us ごとの件数、売買別数量、数量差、累積差（CVD）、出来高加重平均価格、同方向の最長連続件数、最大数量の約定。最大200区間。空区間は省略し、CVD は照会開始時にゼロ |
 | get_ticks | side は Buy または Sell、min_size は基軸通貨単位の十進文字列。いずれも任意。最大200件。同時刻も ID 順に保持 |
 | get_tick_bars | ticks_per_bar 件ずつ OHLC、数量、売買数量差、所要マイクロ秒に集計。末尾の未完成足は complete=false |
-| get_ohlcv | 時間足。from_us と to_us は不要。seconds は 60、300、900、3600、14400、86400。無約定足は省略 |
+| get_ohlc | 任意の時間幅の四本値。interval_us に正の整数マイクロ秒を指定。from_us を起点に集計し、次ページでは next_from_us を from_us に渡す。to_us は固定 |
+| get_ohlcv | 出来高付き時間足。seconds は任意の正の整数秒。開始日の UTC 0時が起点。次ページでは next_offset を offset に渡す |
+| get_volume_bars | volume に基軸通貨の数量を十進文字列で指定。累積数量が指定値以上になった約定で足を閉じる。超過分はその足に含め、約定は分割しない。末尾で未到達なら complete=false。最大24時間 |
+| get_trade_context | trade_id と前後の件数 before、after を指定。対象も含め最大200件。日をまたいでも指定期間内の約定をID順に返す。selected_index は対象の0始まりの位置。from_us と to_us は不要 |
 | analyze_market | from_us と to_us は不要。UTC または Asia/Tokyo の時間帯別分析。price_step が正の整数なら価格帯別出来高。partial=true の場合のみ検査できない日を明示して除外 |
+
+### 例　日をまたぐ90秒足
+
+get_data_coverage で同じ symbol、start、end を指定し、取得した dataset_id を使う。次の引数で get_ohlc を呼ぶと、2025年6月1日 23:58:20 UTC から翌日 00:02:55 UTC までを集計する。
+
+```json
+{
+  "symbol": "BTC/USDT", "start": "2025-06-01", "end": "2025-06-03",
+  "dataset_id": "REPLACE_WITH_DATASET_ID",
+  "from_us": 1748822300000000, "to_us": 1748822575000000,
+  "interval_us": 90000000, "limit": 50
+}
+```
+
+250ミリ秒足は 250000、7分足は 420000000 を指定する。from_us と to_us を省略すると対象期間全体になる。get_ohlc と get_ohlcv は開始を含み終了を含まない。日付が変わっても足を区切り直さない。無約定区間は省略し、終了時刻で短くなった足は complete=false とする。上の例では最後の5秒が該当する。価格は十進文字列。既定50件、最大200件。
 
 ### 戦略案を検証する
 

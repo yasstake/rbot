@@ -55,12 +55,13 @@ def _public_tool(fn):
 
 
 def main():
-    from .history import get_data_coverage, get_ohlcv, analyze_market, sync, index_history
-    from .flow import get_ticks, get_tick_bars, analyze_tick_flow
+    from .history import get_data_coverage, get_ohlc, get_ohlcv, analyze_market, sync, index_history
+    from .flow import get_ticks, get_tick_bars, get_volume_bars, get_trade_context, analyze_tick_flow
     from .research import (validate_strategy_plan, evaluate_strategy_plan,
                            list_runs, trace_order, compare_runs)
     os.environ["RBOT_PUBLIC_ONLY"] = "1"
-    tools = (list_markets, get_data_coverage, get_ticks, get_tick_bars, analyze_tick_flow, get_ohlcv, analyze_market,
+    tools = (list_markets, get_data_coverage, get_ticks, get_trade_context, get_tick_bars,
+             get_volume_bars, analyze_tick_flow, get_ohlc, get_ohlcv, analyze_market,
              validate_strategy_plan, list_runs, trace_order, compare_runs)
     if os.getenv("RBOT_AI_EVALUATE") == "1":
         tools += (evaluate_strategy_plan,)
@@ -73,7 +74,7 @@ def main():
         from mcp.server.fastmcp import FastMCP
         server = FastMCP("rbot", instructions=(
             "Use get_data_coverage first for Binance spot, UTC dates [start,end). "
-            "Use its dataset_id for get_ticks, get_tick_bars and analyze_tick_flow. "
+            "Use its dataset_id for tick queries, get_trade_context, get_ohlc and get_volume_bars. "
             "Cite actual trade IDs and periods. Never infer trade sequence from candles. "
             "Distinguish simulated fills from observed trades. Report untested ideas as such."
         ))

@@ -1,6 +1,6 @@
 """Tick level evidence and trade flow, never reconstructed from candles."""
 from typing import Any, Dict
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from itertools import islice
 from typing import Optional
 
@@ -85,20 +85,75 @@ def get_tick_bars(symbol: str, start: str, end: str, dataset_id: str, from_us: i
     if not 1 <= ticks_per_bar <= 10000 or not 1 <= limit <= 200:
         raise ValueError("INVALID_TICK_BAR_SIZE")
     stream = events(symbol, start, end, dataset_id, from_us, to_us, after_id)
+    return _activity_bars(stream, symbol, dataset_id, limit, count_target=ticks_per_bar)
+
+
+def get_volume_bars(symbol: str, start: str, end: str, dataset_id: str, from_us: int,
+                    to_us: int, volume: str, after_id: Optional[str] = None,
+                    limit: int = 50) -> Dict[str, Any]:
+    """OHLC by traded base volume (decimal string), max 24h. Keep crossing prints
+    whole, then reset volume. Resume with next_after_id. Delta is Buy minus Sell."""
+    try:
+        target = Decimal(volume)
+    except InvalidOperation:
+        raise ValueError("INVALID_VOLUME") from None
+    if not target.is_finite() or target <= 0 or not 1 <= limit <= 200:
+        raise ValueError("INVALID_VOLUME_OR_LIMIT")
+    stream = events(symbol, start, end, dataset_id, from_us, to_us, after_id)
+    result = _activity_bars(stream, symbol, dataset_id, limit, volume_target=target)
+    return dict(**result, volume_target=volume, volume_unit=symbol.split("/")[0])
+
+
+def _activity_bars(stream, symbol, dataset_id, limit, count_target=None, volume_target=None):
     rows = []
     for _ in range(limit):
-        trades = list(islice(stream, ticks_per_bar))
-        if not trades:
+        volume = delta = Decimal(0)
+        count = 0
+        complete = False
+        for trade in stream:
+            price = Decimal(trade["price"])
+            size = Decimal(trade["size"])
+            if not count:
+                first = trade
+                high = low = price
+            count += 1
+            high = max(high, price)
+            low = min(low, price)
+            volume += size
+            delta += size if trade["side"] == "Buy" else -size
+            if count == count_target or (volume_target is not None and volume >= volume_target):
+                complete = True
+                break
+        if not count:
             break
-        first, last = trades[0], trades[-1]
-        prices = [Decimal(t["price"]) for t in trades]
-        sizes = [Decimal(t["size"]) for t in trades]
-        delta = sum(q if t["side"]=="Buy" else -q for t,q in zip(trades,sizes))
-        rows.append(dict(first_id=first["trade_id"], last_id=last["trade_id"],
-                         first_us=first["timestamp_us"], last_us=last["timestamp_us"],
-                         duration_us=last["timestamp_us"]-first["timestamp_us"],
-                         count=len(trades), complete=len(trades)==ticks_per_bar,
-                         open=first["price"], close=last["price"], high=str(max(prices)),
-                         low=str(min(prices)), volume=str(sum(sizes)), delta=str(delta)))
+        rows.append(dict(first_id=first["trade_id"], last_id=trade["trade_id"],
+                         first_us=first["timestamp_us"], last_us=trade["timestamp_us"],
+                         duration_us=trade["timestamp_us"]-first["timestamp_us"],
+                         count=count, complete=complete, open=first["price"], close=trade["price"],
+                         high=str(high), low=str(low), volume=str(volume), delta=str(delta)))
     return dict(schema_version=1, dataset_id=dataset_id, symbol=symbol, items=rows,
-                next_after_id=rows[-1]["last_id"] if next(stream,None) else None)
+                next_after_id=rows[-1]["last_id"] if next(stream, None) else None)
+
+
+def get_trade_context(symbol: str, start: str, end: str, dataset_id: str,
+                      trade_id: str, before: int = 10, after: int = 10) -> Dict[str, Any]:
+    """Look up an actual Binance trade ID and nearby prints across UTC days.
+    Up to 200 trades including the selected print. Context clips at dataset edges."""
+    if min(before, after) < 0 or before + after >= 200:
+        raise ValueError("INVALID_CONTEXT_SIZE")
+    if not trade_id.isascii() or not trade_id.isdecimal() or len(trade_id) > 20:
+        raise ValueError("INVALID_TRADE_ID")
+    target = int(trade_id)
+    stream = ticks(symbol, start, end, dataset_id, full=True,
+                   id_range=(target-before, target+after+1))
+    items = []
+    selected = None
+    for t, price, size, side, tid in stream:
+        if int(tid) == target:
+            selected = len(items)
+        items.append(dict(timestamp_us=t, trade_id=tid, side=side,
+                          price=str(price), size=str(size)))
+    if selected is None:
+        raise ValueError("NOT_FOUND")
+    return dict(schema_version=1, dataset_id=dataset_id, symbol=symbol,
+                selected_index=selected, items=items)

@@ -79,6 +79,57 @@ class Local(unittest.TestCase):
         self.assertEqual(len(seen),96)
         self.assertEqual(seen[0],("0",first+1))
 
+    def test_arbitrary_intervals(self):
+        from rbot.ai.history import get_ohlc
+        first, stop = interval(DATES["start"], DATES["end"])
+        hour = 3600_000000
+        begin = first + 23*hour + 1
+        query = dict(**self.query, from_us=begin, to_us=begin+3*hour+1, interval_us=2*hour)
+        result = get_ohlc(**query)
+        self.assertEqual(result["items"], [
+            dict(from_us=begin, to_us=begin+2*hour, open="123.0", high="123.0",
+                 low="100.0", close="100.0", complete=True),
+            dict(from_us=begin+2*hour, to_us=query["to_us"], open="101.0", high="102.0",
+                 low="101.0", close="102.0", complete=False)])
+        one = get_ohlc(**query, limit=1)
+        two = get_ohlc(**dict(query, from_us=one["next_from_us"]), limit=1)
+        self.assertEqual(one["items"]+two["items"], result["items"])
+        self.assertIsNone(two["next_from_us"])
+        micro = get_ohlc(**self.query, from_us=first, to_us=first+2, interval_us=1)
+        self.assertEqual(len(micro["items"]), 1)
+        self.assertEqual(micro["items"][0]["from_us"], first+1)
+        for width in (0, -10):
+            with self.assertRaisesRegex(ValueError, "INVALID_INTERVAL"):
+                get_ohlc(**self.query, interval_us=width)
+        with self.assertRaisesRegex(ValueError, "INVALID_WINDOW"):
+            get_ohlc(**self.query, interval_us=90, to_us=stop+1)
+        seven = get_ohlcv(**self.query, seconds=7*3600)
+        self.assertEqual(seven["items"][3]["volume"], "21.0")
+        self.assertFalse(seven["items"][-1]["complete"])
+        self.assertEqual(get_ohlcv(**self.query, seconds=37)["items"][0]["timestamp"], first)
+
+    def test_volume_and_context(self):
+        from rbot.ai.flow import get_trade_context, get_volume_bars
+        ctx = get_trade_context(**self.query, trade_id="48", before=2, after=1)
+        self.assertEqual(ctx["selected_index"], 2)
+        self.assertEqual([r["trade_id"] for r in ctx["items"]], ["46","47","48","49"])
+        self.assertEqual(get_trade_context(**self.query,trade_id="0")["selected_index"], 0)
+        with self.assertRaisesRegex(ValueError, "NOT_FOUND"):
+            get_trade_context(**self.query, trade_id="96")
+        first, _ = interval(DATES["start"], DATES["end"])
+        query = dict(**self.query, from_us=first, to_us=first+3*3600_000000)
+        a = get_volume_bars(**query, volume="3.5", limit=1)
+        self.assertEqual(a["items"][0]["volume"], "4.0")
+        self.assertEqual(a["next_after_id"], "2")
+        b = get_volume_bars(**query, volume="3.5", after_id=a["next_after_id"])
+        self.assertEqual(b["items"][0]["first_id"], "3")
+        self.assertEqual(b["items"][0]["volume"], "5.0")
+        self.assertIsNone(b["next_after_id"])
+        self.assertFalse(get_volume_bars(**query, volume="20")["items"][0]["complete"])
+        for invalid in ("0", "-1", "NaN", "Infinity", "abc"):
+            with self.assertRaises(ValueError):
+                get_volume_bars(**query, volume=invalid)
+
     def test_ticks(self):
         from rbot.ai.flow import get_ticks, get_tick_bars, analyze_tick_flow
         first, _ = interval(DATES["start"], DATES["end"])
@@ -155,6 +206,15 @@ class Local(unittest.TestCase):
                 self.assertNotIn("index_history",names)
                 self.assertTrue({"get_ticks","get_tick_bars","analyze_tick_flow"} <= names)
                 first,_ = interval(DATES["start"],DATES["end"])
+                for name, args in [
+                    ("get_ohlc", dict(interval_us=90_000000)),
+                    ("get_volume_bars", dict(from_us=first, to_us=first+2, volume="2")),
+                    ("get_trade_context", dict(trade_id="48")),
+                ]:
+                    result = await client.call_tool(name, dict(**self.query, **args))
+                    self.assertFalse(result.isError, result.content)
+                    body = result.structuredContent
+                    self.assertTrue(body.get("result", body)["items"])
                 tape = await client.call_tool("get_ticks",dict(**self.query,from_us=first,to_us=first+2))
                 body = tape.structuredContent
                 self.assertEqual([t["trade_id"] for t in body.get("result",body)["items"]],["0","1"])

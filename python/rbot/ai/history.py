@@ -1,5 +1,5 @@
 """Binance spot, completed UTC days only."""
-from typing import Any, Dict
+from typing import Any, Dict, Optional
 import hashlib
 import io
 import json
@@ -94,7 +94,7 @@ def get_data_coverage(symbol: str, start: str, end: str) -> Dict[str, Any]:
                 dataset_id=hashlib.sha256(json.dumps(identity).encode()).hexdigest())
 
 
-def ticks(symbol, start, end, dataset_id, partial=False, full=False, window=None):
+def ticks(symbol, start, end, dataset_id, partial=False, full=False, window=None, id_range=None):
     import pyarrow.parquet as pq
     from bisect import bisect_left
     info = get_data_coverage(symbol, start, end)
@@ -112,11 +112,25 @@ def ticks(symbol, start, end, dataset_id, partial=False, full=False, window=None
             continue
         if row["status"] != "ok":
             continue
+        if id_range and (int(row["last_id"]) < id_range[0] or int(row["first_id"]) >= id_range[1]):
+            continue
         data = (folder / (name + "-" + row["date"] + ".parquet")).read_bytes()
         if hashlib.sha256(data).hexdigest() != row["sha256"]:
             raise ValueError("STALE_DATASET")
         source = pq.ParquetFile(io.BytesIO(data))
+        if id_range:
+            # Verification guarantees consecutive IDs within each indexed day.
+            batch_id = int(row["first_id"])
         for batch in source.iter_batches(columns=columns):
+            if id_range:
+                lower = max(0, id_range[0] - batch_id)
+                upper = min(len(batch), id_range[1] - batch_id)
+                batch_id += len(batch)
+                if upper <= 0:
+                    break
+                if upper <= lower:
+                    continue
+                batch = batch.slice(lower, upper-lower)
             if window:
                 times = batch.column(0)
                 if times[0].as_py() >= window[1]:
@@ -131,13 +145,18 @@ def ticks(symbol, start, end, dataset_id, partial=False, full=False, window=None
             yield from zip(*(col.to_pylist() for col in batch.columns))
 
 
-def bars(stream, seconds):
-    if seconds not in (60, 300, 900, 3600, 14400, 86400):
+def bars(stream, seconds, origin=0):
+    if type(seconds) is not int or seconds <= 0:
         raise ValueError("INVALID_INTERVAL")
-    width = seconds * 1000000
+    return _bars_us(stream, seconds * 1_000_000, origin)
+
+
+def _bars_us(stream, width, origin):
+    if type(width) is not int or width <= 0:
+        raise ValueError("INVALID_INTERVAL")
     bar = None
     for t, price, size in stream:
-        key = t // width * width
+        key = origin + (t-origin) // width * width
         if not bar or key != bar["timestamp"]:
             if bar:
                 yield bar
@@ -152,15 +171,46 @@ def bars(stream, seconds):
 
 def get_ohlcv(symbol: str, start: str, end: str, dataset_id: str, seconds: int = 3600,
               offset: int = 0, limit: int = 50) -> Dict[str, Any]:
-    """Binance spot bars for verified UTC dates [start,end). Empty intervals omitted."""
+    """OHLCV for any positive integer seconds, aligned to start at UTC midnight. Empty intervals omitted."""
     from itertools import islice
     page([], offset, limit)
-    stream = bars(ticks(symbol, start, end, dataset_id), seconds)
+    first, stop = interval(start, end)
+    stream = bars(ticks(symbol, start, end, dataset_id), seconds, first)
     rows = list(islice(stream, offset, offset+limit+1))
     return dict(schema_version=1, dataset_id=dataset_id, seconds=seconds, symbol=symbol,
-                items=[{k: v if k == "timestamp" else str(v) for k,v in r.items()}
+                items=[dict({k: v if k == "timestamp" else str(v) for k,v in r.items()},
+                            complete=r["timestamp"]+seconds*1000000 <= stop)
                        for r in rows[:limit]],
                 next_offset=offset+limit if len(rows)>limit else None)
+
+
+def get_ohlc(symbol: str, start: str, end: str, dataset_id: str, interval_us: int,
+             from_us: Optional[int] = None, to_us: Optional[int] = None,
+             limit: int = 50) -> Dict[str, Any]:
+    """Build OHLC directly from trades. Any positive microsecond interval (90s=90000000).
+    Anchor at from_us, defaulting to UTC start. End exclusive. Skip empty bars.
+    Resume with next_from_us and the same to_us. A clipped final bar has complete=false."""
+    first, stop = interval(start, end)
+    begin = first if from_us is None else from_us
+    until = stop if to_us is None else to_us
+    if not first <= begin < until <= stop:
+        raise ValueError("INVALID_WINDOW")
+    if not 1 <= limit <= 200:
+        raise ValueError("INVALID_PAGE")
+    stream = ticks(symbol, start, end, dataset_id, window=(begin, until))
+    rows = []
+    cursor = None
+    for bar in _bars_us(stream, interval_us, begin):
+        t = bar["timestamp"]
+        if len(rows) == limit:
+            cursor = t
+            break
+        close_at = t + interval_us
+        rows.append(dict(from_us=t, to_us=min(close_at, until), complete=close_at <= until,
+                         open=str(bar["open"]), high=str(bar["high"]),
+                         low=str(bar["low"]), close=str(bar["close"])))
+    return dict(schema_version=1, dataset_id=dataset_id, symbol=symbol,
+                interval_us=interval_us, items=rows, next_from_us=cursor)
 
 
 def analyze_market(symbol: str, start: str, end: str, dataset_id: str,
