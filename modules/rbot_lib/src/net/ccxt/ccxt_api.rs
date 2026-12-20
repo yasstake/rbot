@@ -5,11 +5,11 @@ const PY_CCXT: &str = include_str!("./ccxt_api.py");
 
 
 pub fn create_ccxt_none() -> Py<PyAny> {
-    let none = Python::attach(|py|{
-        Python::None(py)
-    });
+    
 
-    none
+    Python::attach(|py|{
+        Python::None(py)
+    })
 }
 
 pub fn create_ccxt_handle(exchange: &str, key: &str, secret:&str, production: bool) -> Py<PyAny> {

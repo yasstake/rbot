@@ -7,7 +7,6 @@ use rust_decimal::Decimal;
 use rust_decimal_macros::dec;
 use serde::{self, Deserialize, Serialize};
 use serde_json::{self, Value};
-use json5;
 
 // {"transaction_id":1173302044,"side":"sell","price":"9097038","amount":"0.1000","executed_at":1724716801484}
 
@@ -80,22 +79,22 @@ pub struct BitbankAssets {
     pub assets: Vec<BitbankAsset>,
 }
 
-impl Into<Coin> for BitbankAsset {
-    fn into(self) -> Coin {
+impl From<BitbankAsset> for Coin {
+    fn from(val: BitbankAsset) -> Self {
         Coin {
-            symbol: self.asset,
-            volume: self.free_amount + self.locked_amount,
-            free: self.free_amount,
-            locked: self.locked_amount,
+            symbol: val.asset,
+            volume: val.free_amount + val.locked_amount,
+            free: val.free_amount,
+            locked: val.locked_amount,
         }
     }
 }
 
-impl Into<AccountCoins> for BitbankAssets {
-    fn into(self) -> AccountCoins {
+impl From<BitbankAssets> for AccountCoins {
+    fn from(val: BitbankAssets) -> Self {
         let mut coins: Vec<Coin> = vec![];
 
-        for asset in self.assets {
+        for asset in val.assets {
             coins.push(asset.into());
         }
 
@@ -150,28 +149,28 @@ pub fn bitbank_order_status(status: &str) -> OrderStatus {
     }
 }
 
-impl Into<Order> for BitbankOrder {
-    fn into(self) -> Order {
-        let order_type = OrderType::from(&self.order_type);
-        let order_side = OrderSide::from(&self.side);
+impl From<BitbankOrder> for Order {
+    fn from(val: BitbankOrder) -> Self {
+        let order_type = OrderType::from(&val.order_type);
+        let order_side = OrderSide::from(&val.side);
 
         Order {
             category: "spot".to_string(),
-            symbol: self.pair,
-            create_time: bitbank_timestamp_to_microsec(self.ordered_at),
-            status: bitbank_order_status(&self.status),
-            order_id: self.order_id.to_string(),
+            symbol: val.pair,
+            create_time: bitbank_timestamp_to_microsec(val.ordered_at),
+            status: bitbank_order_status(&val.status),
+            order_id: val.order_id.to_string(),
             client_order_id: "".to_string(),
             order_side,
             order_type,
-            order_price: self.price,
-            order_size: self.start_amount,
-            remain_size: self.remaining_amount,
-            transaction_id: self.order_id.to_string(),
-            update_time: bitbank_timestamp_to_microsec(self.canceled_at.or(self.executed_at).unwrap_or(self.ordered_at)),
-            execute_price: self.average_price,
-            execute_size: self.executed_amount,
-            quote_vol: self.average_price * self.executed_amount,
+            order_price: val.price,
+            order_size: val.start_amount,
+            remain_size: val.remaining_amount,
+            transaction_id: val.order_id.to_string(),
+            update_time: bitbank_timestamp_to_microsec(val.canceled_at.or(val.executed_at).unwrap_or(val.ordered_at)),
+            execute_price: val.average_price,
+            execute_size: val.executed_amount,
+            quote_vol: val.average_price * val.executed_amount,
             commission: dec![0.0],
             fee_detail: Default::default(),
             commission_asset: "".to_string(),
@@ -232,22 +231,22 @@ fn depth_id<'de, D: serde::Deserializer<'de>>(d: D) -> Result<u64, D::Error> {
     }
 }
 
-impl Into<BoardTransfer> for BitbankDepth {
-    fn into(self) -> BoardTransfer {
+impl From<BitbankDepth> for BoardTransfer {
+    fn from(val: BitbankDepth) -> Self {
         BoardTransfer {
             snapshot: true,
-            last_update_time: bitbank_timestamp_to_microsec(self.timestamp),
-            first_update_id: self.sequence_id,
-            last_update_id: self.sequence_id,
-            bids: self.bids,
-            asks: self.asks,
+            last_update_time: bitbank_timestamp_to_microsec(val.timestamp),
+            first_update_id: val.sequence_id,
+            last_update_id: val.sequence_id,
+            bids: val.bids,
+            asks: val.asks,
         }
     }
 }
 
-impl Into<BoardTransfer> for BitbankRestResponse {
-    fn into(self) -> BoardTransfer {
-        let depth = serde_json::from_value::<BitbankDepth>(self.data.clone()).unwrap();
+impl From<BitbankRestResponse> for BoardTransfer {
+    fn from(val: BitbankRestResponse) -> Self {
+        let depth = serde_json::from_value::<BitbankDepth>(val.data.clone()).unwrap();
         depth.into()
     }
 }
@@ -265,10 +264,10 @@ pub struct BitbankTransaction {
     timestamp: i64,
 }
 
-impl Into<Vec<Trade>> for BitbankRestResponse {
-    fn into(self) -> Vec<Trade> {
+impl From<BitbankRestResponse> for Vec<Trade> {
+    fn from(val: BitbankRestResponse) -> Self {
         let transactions =
-            serde_json::from_value::<Vec<BitbankTransaction>>(self.data["transactions"].clone())
+            serde_json::from_value::<Vec<BitbankTransaction>>(val.data["transactions"].clone())
                 .unwrap();
         transactions
             .into_iter()
@@ -277,34 +276,34 @@ impl Into<Vec<Trade>> for BitbankRestResponse {
     }
 }
 
-impl Into<Trade> for BitbankTransaction {
-    fn into(self) -> Trade {
-        let timestamp = bitbank_timestamp_to_microsec(self.timestamp);
-        let order_side = OrderSide::from(&self.side);
-        let id = format!("{:?}", self.transaction_id);
+impl From<BitbankTransaction> for Trade {
+    fn from(val: BitbankTransaction) -> Self {
+        let timestamp = bitbank_timestamp_to_microsec(val.timestamp);
+        let order_side = OrderSide::from(&val.side);
+        let id = format!("{:?}", val.transaction_id);
 
         Trade {
             time: timestamp,
             order_side,
-            price: self.price,
-            size: self.size,
+            price: val.price,
+            size: val.size,
             status: LogStatus::FixArchiveBlock,
             id,
         }
     }
 }
 
-impl Into<Vec<Kline>> for BitbankRestResponse {
-    fn into(self) -> Vec<Kline> {
-        let candlestick = &self.data["candlestick"][0]["ohlcv"];
+impl From<BitbankRestResponse> for Vec<Kline> {
+    fn from(val: BitbankRestResponse) -> Self {
+        let candlestick = &val.data["candlestick"][0]["ohlcv"];
         let mut klines: Vec<Kline> = Vec::new();
 
         for kline in candlestick.as_array().unwrap() {
-            let open = Decimal::from_str(&kline[0].as_str().unwrap()).unwrap();
-            let high = Decimal::from_str(&kline[1].as_str().unwrap()).unwrap();
-            let low = Decimal::from_str(&kline[2].as_str().unwrap()).unwrap();
-            let close = Decimal::from_str(&kline[3].as_str().unwrap()).unwrap();
-            let volume = Decimal::from_str(&kline[4].as_str().unwrap()).unwrap();
+            let open = Decimal::from_str(kline[0].as_str().unwrap()).unwrap();
+            let high = Decimal::from_str(kline[1].as_str().unwrap()).unwrap();
+            let low = Decimal::from_str(kline[2].as_str().unwrap()).unwrap();
+            let close = Decimal::from_str(kline[3].as_str().unwrap()).unwrap();
+            let volume = Decimal::from_str(kline[4].as_str().unwrap()).unwrap();
             let timestamp = bitbank_timestamp_to_microsec(kline[5].as_i64().unwrap());
 
             klines.push(Kline {
@@ -353,33 +352,33 @@ impl BitbankPublicWsMessage {
 
         if room_name.starts_with("depth_diff_") {
             let depth_diff = serde_json::from_value::<BitbankSnapshot>(data.clone())?;
-            return Ok(
+            Ok(
                 BitbankPublicWsMessage {
                     room_name: room_name.to_string(),
                     data: BitbankPublicWsMessageData::Snapshot(depth_diff),
                 }
-            );
+            )
         }
         else if room_name.starts_with("depth_whole_") {
             let depth_whole = serde_json::from_value::<BitbankDepth>(data.clone())?;
-            return Ok(
+            Ok(
                 BitbankPublicWsMessage {
                     room_name: room_name.to_string(),
                     data: BitbankPublicWsMessageData::Board(depth_whole),
                 }
-            );
+            )
         }
         else if room_name.starts_with("transactions_") {
             let transactions = serde_json::from_value::<BitbankTransactions>(data.clone())?;
-            return Ok(
+            Ok(
                 BitbankPublicWsMessage {
                     room_name: room_name.to_string(),
                     data: BitbankPublicWsMessageData::Transactions(transactions),
                 }
-            );
+            )
         }
         else {
-            return Err(anyhow::anyhow!("Invalid room name: {}", room_name));
+            Err(anyhow::anyhow!("Invalid room name: {}", room_name))
         }
     }
 }
@@ -434,13 +433,13 @@ pub struct BitbankAssetUpdate {
     pub withdrawing_amount: Decimal,
 }
 
-impl Into<Coin> for BitbankAssetUpdate {
-    fn into(self) -> Coin {
+impl From<BitbankAssetUpdate> for Coin {
+    fn from(val: BitbankAssetUpdate) -> Self {
         Coin {
-            symbol: self.asset,
-            volume: self.free_amount + self.locked_amount,
-            free: self.free_amount,
-            locked: self.locked_amount,
+            symbol: val.asset,
+            volume: val.free_amount + val.locked_amount,
+            free: val.free_amount,
+            locked: val.locked_amount,
         }
     }
 }
@@ -493,9 +492,9 @@ pub enum BitbankPrivateWsMessage {
 }
 
 
-impl Into<MultiMarketMessage> for BitbankPublicWsMessage {
-    fn into(self) -> MultiMarketMessage {
-        match self.data {
+impl From<BitbankPublicWsMessage> for MultiMarketMessage {
+    fn from(val: BitbankPublicWsMessage) -> Self {
+        match val.data {
             BitbankPublicWsMessageData::Board(board) => MultiMarketMessage::Orderbook(board.into()),
             BitbankPublicWsMessageData::Snapshot(diff) => MultiMarketMessage::Orderbook(BoardTransfer {
                 snapshot: false,
@@ -524,9 +523,9 @@ impl Into<MultiMarketMessage> for BitbankPublicWsMessage {
 
 
 
-impl Into<MultiMarketMessage> for BitbankPrivateWsMessage {
-    fn into(self) -> MultiMarketMessage {
-        match self {
+impl From<BitbankPrivateWsMessage> for MultiMarketMessage {
+    fn from(val: BitbankPrivateWsMessage) -> Self {
+        match val {
             BitbankPrivateWsMessage::AssetUpdate { params } => {
                 let coins = params.into_iter()
                     .map(|a| Coin {
@@ -817,8 +816,8 @@ mod test_bitbank_message {
         assert_eq!(btc_asset.withdrawing_amount, Decimal::ZERO);
         assert_eq!(btc_asset.withdrawal_fee.min, Some("20.0".to_string()));
         assert_eq!(btc_asset.withdrawal_fee.max, Some("50.0".to_string()));
-        assert_eq!(btc_asset.stop_deposit, false);
-        assert_eq!(btc_asset.stop_withdrawal, false);
+        assert!(!btc_asset.stop_deposit);
+        assert!(!btc_asset.stop_withdrawal);
         
         let network = btc_asset.network_list.as_ref().unwrap().first().unwrap();
         assert_eq!(network.asset, "jpy");

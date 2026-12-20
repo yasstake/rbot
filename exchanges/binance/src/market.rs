@@ -53,12 +53,12 @@ rbot_market::python_exchange! { Binance,
         let api = BinanceRestApi::new(&server_config);
 
         Self {
-            production: production,
+            production,
             enable_order: false,
-            server_config: server_config,
+            server_config,
             user_handler: None,
             user_feed: Default::default(),
-            api: api,
+            api,
         }
     }
 

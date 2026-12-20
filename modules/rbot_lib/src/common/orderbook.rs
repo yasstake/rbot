@@ -35,6 +35,12 @@ pub struct OrderBookList {
     books: HashMap<String, Arc<Mutex<OrderBookRaw>>>,
 }
 
+impl Default for OrderBookList {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl OrderBookList {
     pub fn make_path(config: &MarketConfig) -> String {
         Self::make_path_from_str(&config.exchange_name, &config.trade_category, &config.trade_symbol)
@@ -62,16 +68,14 @@ impl OrderBookList {
     pub fn get(&self, key: &String) -> Option<OrderBook> {
         let board = self.books.get(key);
 
-        if board.is_none() {
-            return None;
-        }
+        board?;
 
         let (exchange, category, symbol) = Self::parse_path(key);
 
         Some(OrderBook {
             exchage: exchange,
-            category: category,
-            symbol: symbol,
+            category,
+            symbol,
             board: board.unwrap().clone(),
         })
     }
@@ -159,6 +163,12 @@ pub struct BoardTransfer {
     pub snapshot: bool,
 }
 
+impl Default for BoardTransfer {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl BoardTransfer {
     pub fn new() -> Self {
         BoardTransfer {
@@ -219,9 +229,9 @@ impl BoardTransfer {
         let sizes = Series::new("size".into(), sizes);
         let sum = Series::new("sum".into(), cusum_col);
 
-        let df = DataFrame::new_infer_height(vec![prices.into(), sizes.into(), sum.into()]).unwrap();
+        
 
-        df
+        DataFrame::new_infer_height(vec![prices.into(), sizes.into(), sum.into()]).unwrap()
     }
 
     pub fn to_dataframe(&mut self) -> anyhow::Result<(DataFrame, DataFrame)> {
@@ -252,8 +262,8 @@ impl BoardItem {
 
     pub fn from_decimal(price: Decimal, size: Decimal) -> Self {
         BoardItem {
-            price: price,
-            size: size,
+            price,
+            size,
         }
     }
 }
@@ -269,7 +279,7 @@ impl Board {
     pub fn new(max_depth: u32, asc: bool) -> Self {
         Board {
             asc,
-            max_depth: max_depth,
+            max_depth,
             board: HashMap::new(),
         }
     }
@@ -393,14 +403,14 @@ impl OrderBookRaw {
         let bids = self.bids.get();
         let asks = self.asks.get();
 
-        if bids.len() == 0 || asks.len() == 0 {
+        if bids.is_empty() || asks.is_empty() {
             return Err(anyhow::anyhow!("board has no data"));
         }
 
         let bid_price = bids.first().unwrap().price;
         let ask_price = asks.first().unwrap().price;
 
-        return Ok((bid_price, ask_price));
+        Ok((bid_price, ask_price))
     }
 
     pub fn get_asks(&self) -> Vec<BoardItem> {
@@ -461,9 +471,9 @@ impl OrderBook {
 
         OrderBook {
             exchage: exchange_name,
-            category: category,
-            symbol: symbol,
-            board: board,
+            category,
+            symbol,
+            board,
         }
     }
 
@@ -497,9 +507,9 @@ impl OrderBook {
 
         Ok(OrderBook {
             exchage: exchange_name,
-            category: category,
-            symbol: symbol,
-            board: board,
+            category,
+            symbol,
+            board,
         })
     }
 
@@ -629,8 +639,8 @@ impl OrderBook {
                 &self.category,
                 symbol,
                 create_time,
-                &order_id,
-                &client_order_id.to_string(),
+                order_id,
+                client_order_id,
                 side,
                 OrderType::Market,
                 order_status,

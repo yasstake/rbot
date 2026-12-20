@@ -23,9 +23,9 @@ pub enum BinanceWsRawMessage {
     reply(BinanceSubscriptionReply),
 }
 
-impl Into<BinancePublicWsMessage> for BinanceWsRawMessage {
-    fn into(self) -> BinancePublicWsMessage {
-        match self {
+impl From<BinanceWsRawMessage> for BinancePublicWsMessage {
+    fn from(val: BinanceWsRawMessage) -> Self {
+        match val {
             BinanceWsRawMessage::message(m) => m,
             BinanceWsRawMessage::reply(r) => {
                 BinancePublicWsMessage::Control(if let Some(msg) = r.result {
@@ -66,9 +66,9 @@ impl BinancePublicWsMessage {
     }
 }
 
-impl Into<MultiMarketMessage> for BinancePublicWsMessage {
-    fn into(self) -> MultiMarketMessage {
-        match self {
+impl From<BinancePublicWsMessage> for MultiMarketMessage {
+    fn from(val: BinancePublicWsMessage) -> Self {
+        match val {
             BinancePublicWsMessage::Trade(trade) => {
                 let mut trades: Vec<Trade> = vec![];
 
@@ -118,14 +118,14 @@ pub struct BinanceTradeMessage {
 
 impl BinanceTradeMessage {
     pub fn to_trade(&self) -> Trade {
-        return Trade {
+        Trade {
             time: msec_to_microsec(self.time),
             price: self.price,
             size: self.size,
             order_side: taker_side(self.is_buyer_maker),
             status: LogStatus::UnFix,
             id: self.id.to_string(),
-        };
+        }
     }
 
     pub fn __str__(&self) -> String {
@@ -160,14 +160,14 @@ pub struct BinanceWsTradeMessage {
 
 impl BinanceWsTradeMessage {
     pub fn to_trade(&self) -> Trade {
-        return Trade {
+        Trade {
             time: msec_to_microsec(self.time),
             price: Decimal::from_str(&self.p).unwrap(), // self.p.parse::<f64>().unwrap(),
             size: Decimal::from_str(&self.q).unwrap(),  // parse::<f64>().unwrap(),
             order_side: taker_side(Some(self.m)),
             status: LogStatus::UnFix,
             id: self.t.to_string(),
-        };
+        }
     }
 
     pub fn __str__(&self) -> String {
@@ -190,16 +190,16 @@ pub struct BinanceRestBoard {
     pub asks: Vec<BoardItem>,
 }
 
-impl Into<BoardTransfer> for BinanceRestBoard {
-    fn into(self) -> BoardTransfer {
+impl From<BinanceRestBoard> for BoardTransfer {
+    fn from(val: BinanceRestBoard) -> Self {
         let mut board = BoardTransfer::new();
         board.snapshot = true;
-        board.first_update_id = self.last_update_id;
-        board.last_update_id = self.last_update_id;
+        board.first_update_id = val.last_update_id;
+        board.last_update_id = val.last_update_id;
         // Spot depth has no event time. Record receipt in microseconds.
         board.last_update_time = rbot_lib::common::NOW();
-        board.bids = self.bids;
-        board.asks = self.asks;
+        board.bids = val.bids;
+        board.asks = val.asks;
         board
     }
 }
@@ -231,16 +231,16 @@ impl BinanceWsBoardUpdate {
     }
 }
 
-impl Into<BoardTransfer> for BinanceWsBoardUpdate {
-    fn into(self) -> BoardTransfer {
+impl From<BinanceWsBoardUpdate> for BoardTransfer {
+    fn from(val: BinanceWsBoardUpdate) -> Self {
         let mut board = BoardTransfer::new();
 
-        board.first_update_id = self.U;
-        board.last_update_id = self.u;
-        board.last_update_time = msec_to_microsec(self.event_time as i64);
+        board.first_update_id = val.U;
+        board.last_update_id = val.u;
+        board.last_update_time = msec_to_microsec(val.event_time as i64);
 
-        board.bids = self.bids;
-        board.asks = self.asks;
+        board.bids = val.bids;
+        board.asks = val.asks;
         board
     }
 }
@@ -410,7 +410,7 @@ impl BinanceOrderResponse {
 
         let mut orders: Vec<Order> = vec![];
 
-        if 0 < self.fills.len() {
+        if !self.fills.is_empty() {
             let mut total_filled_size: Decimal = dec![0.0];
 
             for fill in self.fills.iter() {
@@ -418,7 +418,7 @@ impl BinanceOrderResponse {
                 order.execute_price = fill.price;
                 order.execute_size = fill.qty;
 
-                total_filled_size = total_filled_size + fill.qty;
+                total_filled_size += fill.qty;
                 order.remain_size = order.order_size - total_filled_size;
 
                 if order.status == OrderStatus::Filled && order.remain_size != dec![0.0] {
@@ -633,7 +633,7 @@ impl BinanceAccountUpdate {
             coins.push(coin);
         }
 
-        AccountCoins { coins: coins }
+        AccountCoins { coins }
     }
 }
 

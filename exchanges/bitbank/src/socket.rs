@@ -3,7 +3,6 @@ use log::debug;
 use pubnub::subscribe::Subscriber;
 use pubnub::{dx::subscribe::Update, subscribe::EventSubscriber, Keyset, PubNubClientBuilder};
 use rbot_lib::common::{init_debug_log, ExchangeConfig};
-use serde_json;
 use std::time::Duration;
 use tokio::time::sleep;
 

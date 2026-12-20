@@ -2,7 +2,6 @@ use actix_web::{get, web, App, HttpResponse, HttpServer, Responder};
 
 use rbot_lib::common::{get_orderbook_bin, get_orderbook_json, get_orderbook_list, MarketConfig, OrderBook, OrderBookList};
 use serde_derive::Deserialize;
-use log;
 
 #[get("/")]
 async fn greet() -> impl Responder {
@@ -89,7 +88,7 @@ pub fn start_board_server() -> anyhow::Result<()> {
 pub fn get_rest_orderbook(config: &MarketConfig) -> anyhow::Result<OrderBook> {
     let path = OrderBookList::make_path(config);
 
-    let r = reqwest::blocking::get(&format!("http://localhost:8080/board/vec/{}", path))?.bytes()?;
+    let r = reqwest::blocking::get(format!("http://localhost:8080/board/vec/{}", path))?.bytes()?;
 
     let board = OrderBook::from_bin(config, r.to_vec())?;
 

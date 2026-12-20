@@ -33,15 +33,15 @@ use super::db_full_path;
 use super::OHLCV_WINDOW_SEC;
 
 pub fn ohlcv_floor_fix_time(t: MicroSec, unit_sec: i64) -> MicroSec {
-    return FLOOR_SEC(t, unit_sec);
+    FLOOR_SEC(t, unit_sec)
 }
 
 pub fn ohlcv_start(t: MicroSec) -> MicroSec {
-    return FLOOR_SEC(t, OHLCV_WINDOW_SEC);
+    FLOOR_SEC(t, OHLCV_WINDOW_SEC)
 }
 
 pub fn ohlcv_end(t: MicroSec) -> MicroSec {
-    return CEIL(t, OHLCV_WINDOW_SEC);
+    CEIL(t, OHLCV_WINDOW_SEC)
 }
 
 pub struct TradeDb {
@@ -120,7 +120,7 @@ impl TradeDb {
         let tx = self
             .connection
             .transaction_with_behavior(rusqlite::TransactionBehavior::Deferred)
-            .with_context(|| format!("begin transaction error"))?;
+            .with_context(|| "begin transaction error".to_string())?;
 
         Ok(tx)
     }
@@ -214,11 +214,11 @@ impl TradeDb {
         let insert_len = Self::insert_transaction(&tx, trades)?;
         tx.commit()?;
 
-        Ok(insert_len as i64)
+        Ok(insert_len)
     }
 
     pub fn is_wal_mode(name: &str) -> anyhow::Result<bool> {
-        let conn = Connection::open(name.to_string())?;
+        let conn = Connection::open(name)?;
 
         let result = conn
             .pragma_query_value(None, "journal_mode", |row| {
@@ -226,12 +226,12 @@ impl TradeDb {
                 log::debug!("journal_mode = {}", value);
                 Ok(value)
             })
-            .with_context(|| format!("is_wal_mode error"))?;
+            .with_context(|| "is_wal_mode error".to_string())?;
 
         if result == "wal" {
-            return Ok(true);
+            Ok(true)
         } else {
-            return Ok(false);
+            Ok(false)
         }
     }
 
@@ -250,13 +250,13 @@ impl TradeDb {
             return Ok(false);
         }
 
-        let conn = Connection::open(name.to_string())?;
+        let conn = Connection::open(name)?;
         conn.pragma_update(None, "journal_mode", "wal")
-            .with_context(|| format!("set_wal_mode error"))?;
+            .with_context(|| "set_wal_mode error".to_string())?;
 
         let _ = conn.close();
 
-        return Ok(true);
+        Ok(true)
     }
 
     pub fn open(config: &MarketConfig, production: bool) -> anyhow::Result<Self> {
@@ -314,8 +314,8 @@ impl TradeDb {
             loop {
                 match rx.recv() {
                     Ok(mut trades) => {
-                        if db.first_ws_message {
-                            if trades.len() != 0
+                        if db.first_ws_message
+                            && !trades.is_empty()
                                 && (trades[0].status == LogStatus::UnFix
                                     || trades[0].status == LogStatus::UnFixStart)
                             {
@@ -323,7 +323,6 @@ impl TradeDb {
 
                                 db.first_ws_message = false;
                             }
-                        }
 
                         let result = db.insert_records(&trades);
 
@@ -343,12 +342,12 @@ impl TradeDb {
 
         self.handle = Some(handle);
 
-        return Ok(self.tx.clone().unwrap());
+        Ok(self.tx.clone().unwrap())
     }
 
     /// check if database file is exsit
     fn is_db_file_exsist(path: &PathBuf) -> bool {
-        return path.exists();
+        path.exists()
     }
 
     fn create_table_if_not_exists(&mut self) -> anyhow::Result<()> {
@@ -377,7 +376,7 @@ impl TradeDb {
 
         self.connection
             .execute("VACUUM", ())
-            .with_context(|| format!("database VACUUM error"))?;
+            .with_context(|| "database VACUUM error".to_string())?;
 
         Ok(())
     }
@@ -396,7 +395,7 @@ impl TradeDb {
             Ok(())
         })?;
 
-        return Ok(buffer.to_dataframe());
+        Ok(buffer.to_dataframe())
     }
 
     // 時間選択は左側は含み、右側は含まない。
@@ -443,11 +442,11 @@ impl TradeDb {
                     price: Decimal::from_f64(row.get_unwrap(2)).unwrap(),
                     size: Decimal::from_f64(row.get_unwrap(3)).unwrap(),
                     order_side: bs,
-                    status: status,
+                    status,
                     id: row.get_unwrap(5),
                 })
             })
-            .with_context(|| format!("select trade error"))?;
+            .with_context(|| "select trade error".to_string())?;
 
         for trade in _transaction_iter {
             match trade {
@@ -482,7 +481,7 @@ impl TradeDb {
                     price: Decimal::from_f64(row.get_unwrap(2)).unwrap(),
                     size: Decimal::from_f64(row.get_unwrap(3)).unwrap(),
                     order_side: bs,
-                    status: status,
+                    status,
                     id: row.get_unwrap(5),
                 })
             })
@@ -500,7 +499,7 @@ impl TradeDb {
             }
         }
 
-        return Ok(trades);
+        Ok(trades)
     }
 
     /// Retrieves the earliest time stamp from the trades table in the SQLite database.
@@ -520,7 +519,7 @@ impl TradeDb {
             0
         };
 
-        return time;
+        time
     }
 
     /// select max(end) timestamp in db
@@ -542,7 +541,7 @@ impl TradeDb {
             0
         };
 
-        return time;
+        time
     }
 
     /// 最後のWSの起動時間を探して返す。
@@ -560,7 +559,7 @@ impl TradeDb {
 
         let trades = trades.unwrap();
 
-        if trades.len() != 0 {
+        if !trades.is_empty() {
             return Some(trades[0].clone());
         }
         None
@@ -578,7 +577,7 @@ impl TradeDb {
 
         let trades = trades.unwrap();
 
-        if trades.len() != 0 {
+        if !trades.is_empty() {
             return Some(trades[0].clone());
         }
         None
@@ -607,7 +606,7 @@ impl TradeDb {
         chunk.append(&mut c);
         log::debug!("chunk after {:?}", chunk);
 
-        return Ok(chunk);
+        Ok(chunk)
     }
 
     /// Find un-downloaded data chunks before db data.
@@ -688,7 +687,7 @@ impl TradeDb {
         "#;
 
         let mut statement = self.connection.prepare(sql).unwrap();
-        let param = vec![start_time, allow_size];
+        let param = [start_time, allow_size];
 
         let chunk_iter = statement
             .query_map(params_from_iter(param.iter()), |row| {
@@ -701,7 +700,7 @@ impl TradeDb {
                     end: start_time + missing_width,
                 })
             })
-            .with_context(|| format!("select_time_chunks_in_db error"))?;
+            .with_context(|| "select_time_chunks_in_db error".to_string())?;
 
         let mut index = 0;
         for chunk in chunk_iter {
@@ -719,7 +718,7 @@ impl TradeDb {
             }
         }
 
-        return Ok(chunks);
+        Ok(chunks)
     }
 
     /// make a list of days with in time gap chunks
@@ -750,7 +749,7 @@ impl TradeDb {
             }
         }
 
-        return days;
+        days
     }
 
     pub fn make_time_days_chunk_from_days(
@@ -802,7 +801,7 @@ impl TradeDb {
         log::debug!("GAP TIME: {:?}", time_gap);
         log::debug!("GAP DAYS: {:?}", days_gap);
 
-        return days_gap;
+        days_gap
     }
 }
 

@@ -72,7 +72,7 @@ fn dot_env_reader(exchange_name: &str, production: bool, key: &str) -> String {
         return "".to_string();
     }
 
-    return value.unwrap().clone();
+    value.unwrap().clone()
 }
 
 pub fn env_api_key(exchange_name: &str, production: bool) -> SecretString {
@@ -83,7 +83,7 @@ pub fn env_api_key(exchange_name: &str, production: bool) -> SecretString {
 
     let key = dot_env_reader(&exchange_name, production, API_KEY);
 
-    if key == "" {
+    if key.is_empty() {
         println!(
             "API KEY environment variable [{}_API_KEY{}] is not set",
             exchange_name,
@@ -107,7 +107,7 @@ pub fn env_api_secret(exchange_name: &str, production: bool) -> SecretString {
 
     let secret = &dot_env_reader(&exchange_name, production, API_SECRET);
 
-    if secret == "" {
+    if secret.is_empty() {
         println!(
             "API SECRET environment variable [{}_API_SECRET{}] is not set",
             exchange_name,
@@ -120,7 +120,7 @@ pub fn env_api_secret(exchange_name: &str, production: bool) -> SecretString {
         );
     }
 
-    SecretString::new(&secret)
+    SecretString::new(secret)
 }
 
 /// Get the multicast address of the rbot.
@@ -201,7 +201,7 @@ def is_notebook() -> bool:
 
         log::debug!("all pass result can be trudted.");
 
-        return r.unwrap();
+        r.unwrap()
     })
 }
 

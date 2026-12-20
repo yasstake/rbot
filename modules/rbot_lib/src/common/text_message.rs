@@ -15,7 +15,7 @@ pub fn get_agent_message() -> Vec<String> {
     let message = lock.clone();
     lock.clear();
 
-    if lock.len() != 0 {
+    if !lock.is_empty() {
         println!("GET!! {:?}", message);
     }
 

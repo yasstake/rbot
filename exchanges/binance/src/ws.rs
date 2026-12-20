@@ -72,10 +72,10 @@ impl WsOpMessage for BinanceWsOpMessage {
     }
 
     fn to_string(&self) -> String {
-        if self.params.len() == 0 {
-            return "".to_string();
+        if self.params.is_empty() {
+            "".to_string()
         } else {
-            return serde_json::to_string(&self).unwrap();
+            serde_json::to_string(&self).unwrap()
         }
     }
 }

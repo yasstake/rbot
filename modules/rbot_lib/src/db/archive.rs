@@ -63,10 +63,10 @@ impl Clone for TradeArchive {
         let mut archive = Self {
             config: self.config.clone(),
             directory: self.directory.clone(),
-            last_archive_check_time: self.last_archive_check_time.clone(),
-            latest_archive_date: self.latest_archive_date.clone(),
-            start_time: self.start_time.clone(),
-            end_time: self.end_time.clone(),
+            last_archive_check_time: self.last_archive_check_time,
+            latest_archive_date: self.latest_archive_date,
+            start_time: self.start_time,
+            end_time: self.end_time,
             end_time_update_t: 0,
         };
 
@@ -109,7 +109,7 @@ impl TradeArchive {
         );
         log::debug!("E: {:?} ({:?})", my.end_time(), time_string(my.end_time()));
 
-        return my;
+        my
     }
 
     pub fn start_time(&self) -> MicroSec {
@@ -127,7 +127,7 @@ impl TradeArchive {
 
         log::debug!("check file exists {:?}", archive_path);
 
-        return archive_path.exists();
+        archive_path.exists()
     }
 
     /// download historical data from the web and store csv in the Archive directory
@@ -249,9 +249,9 @@ impl TradeArchive {
         let order_side = Series::new(KEY::order_side.into(), Vec::<String>::new());
         let id = Series::new(KEY::id.into(), Vec::<String>::new());
 
-        let df = DataFrame::new_infer_height(vec![time.into(), order_side.into(), price.into(), size.into(), id.into()]).unwrap();
+        
 
-        return df;
+        DataFrame::new_infer_height(vec![time.into(), order_side.into(), price.into(), size.into(), id.into()]).unwrap()
     }
 
     /// generate 0 row empty archive(stored in disk) df
@@ -400,7 +400,7 @@ impl TradeArchive {
 
         let all_dates = self.list_dates()?;
 
-        if all_dates.len() == 0 {
+        if all_dates.is_empty() {
             return Err(anyhow!(
                 "no data in archive from {} -> to {}",
                 date_string(start_time),
@@ -415,7 +415,7 @@ impl TradeArchive {
 
         dates.sort();
 
-        return Ok(dates);
+        Ok(dates)
     }
 
     /// get the date of the file. 0 if the file does not exist
@@ -490,9 +490,9 @@ impl TradeArchive {
 
         let archive_name = format!("{}-{}.{}", self.config.trade_symbol, date, EXTENSION);
 
-        let archive_path = archive_directory.join(archive_name);
+        
 
-        return archive_path;
+        archive_directory.join(archive_name)
     }
 
     pub async fn web_archive_to_parquet<T, F>(
@@ -567,8 +567,8 @@ where
     let fname = response
         .url()
         .path_segments()
-        .and_then(|segments| segments.last())
-        .and_then(|name| if name.is_empty() { None } else { Some(name) })
+        .and_then(|mut segments| segments.next_back())
+        .filter(|&name| !name.is_empty())
         .unwrap_or("tmp.bin");
 
     let path = tmp_dir.join(fname);

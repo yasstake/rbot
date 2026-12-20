@@ -8,7 +8,7 @@ pub struct BitbankConfig {}
 impl BitbankConfig {
     #[new]
     pub fn new() -> Self {
-        return BitbankConfig {};
+        BitbankConfig {}
     }
 
     #[classattr]

@@ -53,7 +53,7 @@ pub fn calc_class(config: &MarketConfig, profit: f64, duration_min: i64) -> Stri
 
     let monthly_profit = monthly_profit.floor() as i64;
 
-        return format!(
+        format!(
             "PROFIT: {:>6}[{}]/({}[min]={:.2}[Month]) => {:>}[{}]/Month [{}]",
             format_number(profit as i64),
             config.home_currency,
@@ -62,7 +62,7 @@ pub fn calc_class(config: &MarketConfig, profit: f64, duration_min: i64) -> Stri
             format_number(monthly_profit),
             config.home_currency,
             class_string
-        );
+        )
 }
 
 #[cfg(test)]

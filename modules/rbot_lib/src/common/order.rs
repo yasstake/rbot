@@ -79,22 +79,22 @@ pub fn string_to_status(s: &str) -> OrderStatus {
     }
     let order_status: OrderStatus = s.parse().unwrap_or(OrderStatus::Unknown);
 
-    return order_status;
+    order_status
 }
 
 
 #[pymethods]
 impl OrderStatus {
     pub fn __str__(&self) -> String {
-        return self.to_string();
+        self.to_string()
     }
 
     pub fn __repr__(&self) -> String {
-        return self.to_string();
+        self.to_string()
     }
 
     pub fn _html_repr_(&self) -> String {
-        return self.to_string();
+        self.to_string()
     }
 
     fn __eq__(&self, other: &str) -> bool {
@@ -171,10 +171,10 @@ impl From<&str> for OrderSide {
 #[pymethods]
 impl OrderSide {
     pub fn __repr__(&self) -> String {
-        return self.to_string();
+        self.to_string()
     }
     pub fn _html_repr_(&self) -> String {
-        return self.to_string();
+        self.to_string()
     }
 
     pub fn __eq__(&self, other: &str) -> bool {
@@ -263,8 +263,10 @@ impl From<&String> for OrderType {
 
 #[derive(Debug, Clone, Copy, PartialEq, Display, Serialize, Deserialize)]
 #[pyclass(eq, eq_int, from_py_object)]
+#[derive(Default)]
 pub enum LogStatus {
     UnFixStart,       // WebSocketデータの取得開始ポイント
+    #[default]
     UnFix,           // データはWebSocketなどから取得されたが、まだ確定していない
     Virtual,           // 4本足から作成したデータ
     FixArchiveBlock,   // アーカイブから取得されたデータ
@@ -273,11 +275,6 @@ pub enum LogStatus {
     Unknown,            // 未知のステータス / 未確定のステータス
 }
 
-impl Default for LogStatus {
-    fn default() -> Self {
-        LogStatus::UnFix
-    }
-}
 
 impl From<&str> for LogStatus {
     fn from(status: &str) -> Self {
@@ -349,14 +346,14 @@ impl Trade {
         status: LogStatus,
         id: &str,
     ) -> Self {
-        return Trade {
+        Trade {
             time: time_microsecond,
             order_side,
             price,
             size,
             status,
             id: id.to_string(),
-        };
+        }
     }
 
 
@@ -453,28 +450,28 @@ impl Trade {
 }
 
 
-impl Into<String> for &Trade {
-    fn into(self) -> String {
-        self.__str__()
+impl From<&Trade> for String {
+    fn from(val: &Trade) -> Self {
+        val.__str__()
     }
 }
 
-impl Into<MarketMessage> for &Trade {
-    fn into(self) -> MarketMessage {
-        MarketMessage::Trade(self.clone())
+impl From<&Trade> for MarketMessage {
+    fn from(val: &Trade) -> Self {
+        MarketMessage::Trade(val.clone())
     }
 }
 
 impl Default for Trade {
     fn default() -> Self {
-        return Trade {
+        Trade {
             time: 0,
             order_side: OrderSide::Buy,
             price: dec![0.0],
             size: dec![0.0],
             status: LogStatus::UnFix,
             id: "".to_string(),
-        };
+        }
     }
 }
 
@@ -493,7 +490,7 @@ pub struct AccountChange {
 
 impl AccountChange {
     pub fn new() -> Self {
-        return AccountChange {
+        AccountChange {
             commission_home: Decimal::new(0, 0),
             commission_foreign: Decimal::new(0, 0),
             home_change: Decimal::new(0, 0),
@@ -502,13 +499,13 @@ impl AccountChange {
             free_foreign_change: Decimal::new(0, 0),
             lock_home_change: Decimal::new(0, 0),
             lock_foreign_change: Decimal::new(0, 0),
-        };
+        }
     }
 }
 
 impl Default for AccountChange {
     fn default() -> Self {
-        return AccountChange::new();
+        AccountChange::new()
     }
 }
 
@@ -523,23 +520,23 @@ pub struct Coin {
 
 impl Default for Coin {
     fn default() -> Self {
-        return Coin {
+        Coin {
             symbol: "".to_string(),
             volume: dec![0.0],
             free: dec![0.0],
             locked: dec![0.0],
-        };
+        }
     }
 }
 
 impl Coin {
     fn new(symbol: &str) -> Self {
-        return Coin {
+        Coin {
             symbol: symbol.to_string(),
             volume: dec![0.0],
             free: dec![0.0],
             locked: dec![0.0],
-        };
+        }
     }
 }
 
@@ -547,22 +544,22 @@ impl Coin {
 impl Coin {
     #[getter]
     pub fn get_symbol(&self) -> String {
-        return self.symbol.clone();
+        self.symbol.clone()
     }
 
     #[getter]
     pub fn get_volume(&self) -> f64 {
-        return self.volume.to_f64().unwrap();
+        self.volume.to_f64().unwrap()
     }
 
     #[getter]
     pub fn get_free(&self) -> f64 {
-        return self.free.to_f64().unwrap();
+        self.free.to_f64().unwrap()
     }
 
     #[getter]
     pub fn get_locked(&self) -> f64 {
-        return self.locked.to_f64().unwrap();
+        self.locked.to_f64().unwrap()
     }
 
     pub fn __repr__(&self) -> String {
@@ -631,7 +628,7 @@ impl AccountCoins {
             }
         }
 
-        return AccountPair { home, foreign };
+        AccountPair { home, foreign }
     }
 
     pub fn diff_update(&mut self, symbol: &str, volume: Decimal, free: Decimal, locked: Decimal) {
@@ -683,34 +680,18 @@ impl AccountCoins {
             }
         }
 
-        return Ok(Coin::new(key));
+        Ok(Coin::new(key))
     }
 }
 
 #[pyclass(from_py_object)]
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[derive(Default)]
 pub struct AccountPair {
     pub home: Coin,
     pub foreign: Coin,
 }
 
-impl Default for AccountPair {
-    fn default() -> Self {
-        AccountPair {
-            home: Coin::default(),
-            foreign: Coin::default(),
-        }
-        /*
-        home: dec![0.0],
-        home_free: dec![0.0],
-        home_locked: dec![0.0],
-
-        foreign: dec![0.0],
-        foreign_free: dec![0.0],
-        foreign_locked: dec![0.0],
-        */
-    }
-}
 
 #[pymethods]
 impl AccountPair {
@@ -733,27 +714,27 @@ impl AccountPair {
     }
     #[getter]
     pub fn get_home(&self) -> f64 {
-        return self.home.volume.to_f64().unwrap();
+        self.home.volume.to_f64().unwrap()
     }
     #[getter]
     pub fn get_home_free(&self) -> f64 {
-        return self.home.free.to_f64().unwrap();
+        self.home.free.to_f64().unwrap()
     }
     #[getter]
     pub fn get_home_locked(&self) -> f64 {
-        return self.home.locked.to_f64().unwrap();
+        self.home.locked.to_f64().unwrap()
     }
     #[getter]
     pub fn get_foreign(&self) -> f64 {
-        return self.foreign.volume.to_f64().unwrap();
+        self.foreign.volume.to_f64().unwrap()
     }
     #[getter]
     pub fn get_foreign_free(&self) -> f64 {
-        return self.foreign.free.to_f64().unwrap();
+        self.foreign.free.to_f64().unwrap()
     }
     #[getter]
     pub fn get_foreign_locked(&self) -> f64 {
-        return self.foreign.locked.to_f64().unwrap();
+        self.foreign.locked.to_f64().unwrap()
     }
 }
 
@@ -849,9 +830,9 @@ impl Order {
             client_order_id: client_order_id.to_string(),
             order_side,
             order_type,
-            order_price: price.clone(),
-            order_size: size.clone(),
-            remain_size: size.clone(),
+            order_price: price,
+            order_size: size,
+            remain_size: size,
             transaction_id: "".to_string(),
             update_time: 0,
             execute_price: dec![0.0],
@@ -923,85 +904,85 @@ impl Order {
         self.commission_asset = order.commission_asset.clone();
         self.is_maker = order.is_maker;
 
-        if order.message.len() > 0 {
+        if !order.message.is_empty() {
             self.message = order.message.clone();
         }
     }
 
     #[getter]
     pub fn get_order_price(&self) -> f64 {
-        return self.order_price.to_f64().unwrap();
+        self.order_price.to_f64().unwrap()
     }
     //#[pyo3(get)]
     #[getter]
     pub fn get_order_size(&self) -> f64 {
-        return self.order_size.to_f64().unwrap();
+        self.order_size.to_f64().unwrap()
     }
 
     #[getter]
     pub fn get_remain_size(&self) -> f64 {
-        return self.remain_size.to_f64().unwrap();
+        self.remain_size.to_f64().unwrap()
     }
 
     #[getter]
     pub fn get_execute_price(&self) -> f64 {
-        return self.execute_price.to_f64().unwrap();
+        self.execute_price.to_f64().unwrap()
     }
 
     #[getter]
     pub fn get_execute_size(&self) -> f64 {
-        return self.execute_size.to_f64().unwrap();
+        self.execute_size.to_f64().unwrap()
     }
 
     #[getter]
     pub fn get_quote_vol(&self) -> f64 {
-        return self.quote_vol.to_f64().unwrap();
+        self.quote_vol.to_f64().unwrap()
     }
 
     #[getter]
     pub fn get_commission(&self) -> f64 {
-        return self.commission.to_f64().unwrap();
+        self.commission.to_f64().unwrap()
     }
     #[getter]
     pub fn get_commission_home(&self) -> f64 {
-        return self.commission_home.to_f64().unwrap();
+        self.commission_home.to_f64().unwrap()
     }
 
     #[getter]
     pub fn get_commission_foreign(&self) -> f64 {
-        return self.commission_foreign.to_f64().unwrap();
+        self.commission_foreign.to_f64().unwrap()
     }
     #[getter]
     pub fn home_change(&self) -> f64 {
-        return self.home_change.to_f64().unwrap();
+        self.home_change.to_f64().unwrap()
     }
     #[getter]
     pub fn get_foreign_change(&self) -> f64 {
-        return self.foreign_change.to_f64().unwrap();
+        self.foreign_change.to_f64().unwrap()
     }
     #[getter]
     pub fn get_free_home_change(&self) -> f64 {
-        return self.free_home_change.to_f64().unwrap();
+        self.free_home_change.to_f64().unwrap()
     }
 
     #[getter]
     pub fn get_free_foreign_change(&self) -> f64 {
-        return self.free_foreign_change.to_f64().unwrap();
+        self.free_foreign_change.to_f64().unwrap()
     }
 
     #[getter]
     pub fn get_lock_home_change(&self) -> f64 {
-        return self.lock_home_change.to_f64().unwrap();
+        self.lock_home_change.to_f64().unwrap()
     }
     #[getter]
     pub fn get_lock_foreign_change(&self) -> f64 {
-        return self.lock_foreign_change.to_f64().unwrap();
+        self.lock_foreign_change.to_f64().unwrap()
     }
 }
 
-impl Into<MarketMessage> for &Order {
-    fn into(self) -> MarketMessage {
-        MarketMessage::Order(self.clone())
+impl From<&Order> for MarketMessage {
+    fn from(val: &Order) -> Self {
+        MarketMessage::Order(val.clone())
     }
 }
 
@@ -1161,7 +1142,7 @@ pub fn ordervec_to_dataframe(orders: Vec<Order>) -> DataFrame {
     let date_time = time.into_datetime(TimeUnit::Microseconds, None);
     let df = df.with_column(date_time.into_column()).unwrap();
 
-    return df.clone();
+    df.clone()
 }
 
 impl Order {
@@ -1186,7 +1167,7 @@ impl Order {
     }
 
     fn calc_quote_vol(&self) -> Decimal {
-        return self.order_price * self.order_size;
+        self.order_price * self.order_size
     }
 
     fn calc_home_lock_size_new(&self) -> Decimal {
@@ -1215,7 +1196,7 @@ impl Order {
         let commission = self.commission;
         let commission_asset = self.commission_asset.clone();
 
-        if self.commission_asset == "" {
+        if self.commission_asset.is_empty() {
             match config.fee_type {
                 FeeType::Home => {
                     self.commission_home = commission;
@@ -1422,14 +1403,14 @@ impl Kline {
         close: Decimal,
         volume: Decimal,
     ) -> Self {
-        return Kline {
+        Kline {
             timestamp,
             open,
             high,
             low,
             close,
             volume,
-        };
+        }
     }
 
     /// OHLCをTradeに4分割する。
@@ -1438,7 +1419,7 @@ impl Kline {
 
         let vol = self.volume / Decimal::from(4);
         let vol = vol.round_dp(2);
-        let remain_vol = self.volume.clone() - (vol * dec![3.0]);
+        let remain_vol = self.volume - (vol * dec![3.0]);
         let tick = SEC(window_sec / 4);
 
         let t = Trade::new(
@@ -1519,9 +1500,9 @@ mod order_tests {
     use super::*;
     fn create_config() -> MarketConfig {
         let exchange = ExchangeConfig::open("binance", true).unwrap();
-        let config = exchange.open_market("BTC/USDT").unwrap();
+        
 
-        config
+        exchange.open_market("BTC/USDT").unwrap()
     }
 
     fn create_order() -> Order {

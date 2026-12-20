@@ -10,8 +10,8 @@ pub static RUNTIME: Lazy<tokio::runtime::Runtime> =
 
 #[allow(non_snake_case)]
 pub fn BLOCK_ON<F: Future>(f: F) -> F::Output {
-    let result = RUNTIME.block_on(f);
-    result
+    
+    RUNTIME.block_on(f)
 }
 
 #[allow(non_snake_case)]

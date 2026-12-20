@@ -13,7 +13,7 @@ pub fn python_capabilities<'py>(
     } else {
         config.extract::<MarketConfig>()?
     };
-    Ok(api.capabilities(Some(&config)).to_python(py)?)
+    api.capabilities(Some(&config)).to_python(py)
 }
 
 #[doc(hidden)]

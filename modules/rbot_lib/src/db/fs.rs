@@ -57,7 +57,7 @@ pub fn __delete_data_root() {
 pub fn project_dir() -> String {
     let proj_dir = ProjectDirs::from("net", "takibi", "rbot").unwrap();
 
-    return proj_dir.data_dir().to_str().unwrap().to_string();
+    proj_dir.data_dir().to_str().unwrap().to_string()
 }
 
 
@@ -78,7 +78,7 @@ pub fn db_path_root(exchange_name: &str, category: &str, symbol: &str, productio
 
     let _ = fs::create_dir_all(&db_root);
 
-    return db_root;
+    db_root
 }
 
 pub fn db_full_path(exchange_name: &str, category: &str, symbol: &str, production: bool) -> PathBuf {
@@ -86,9 +86,9 @@ pub fn db_full_path(exchange_name: &str, category: &str, symbol: &str, productio
 
     let db_name = format!("{}-{}.db", category, symbol);
     
-    let db_path = db_path_root.join(db_name);
+    
 
-    return db_path;
+    db_path_root.join(db_name)
 }
 
 

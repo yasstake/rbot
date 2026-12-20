@@ -22,8 +22,8 @@ pub struct CcxtOrderBook {
 }
 
 
-impl Into<BoardTransfer> for CcxtOrderBook {
-    fn into(self) -> BoardTransfer {
+impl From<CcxtOrderBook> for BoardTransfer {
+    fn from(_val: CcxtOrderBook) -> Self {
         todo!()
     }
 }
@@ -99,15 +99,15 @@ pub struct CcxtTrade {
 
 
 
-impl Into<Trade> for CcxtTrade {
-    fn into(self) -> Trade {
+impl From<CcxtTrade> for Trade {
+    fn from(val: CcxtTrade) -> Self {
         Trade {
-            time: self.timestamp * 1_000,
-            order_side: OrderSide::from(&self.side),
-            price: self.price,
-            size: self.amount,
+            time: val.timestamp * 1_000,
+            order_side: OrderSide::from(&val.side),
+            price: val.price,
+            size: val.amount,
             status: LogStatus::UnFix,
-            id: self.id,
+            id: val.id,
         }
     }
 }

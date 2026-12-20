@@ -28,15 +28,15 @@ pub struct BroadcastMessage {
 
 impl BroadcastMessage {
     pub fn filter(&self, exchange: &str, category: &str, symbol: &str) -> bool {
-        (self.exchange == exchange || exchange == "")
-            && (self.category == category || category == "")
-            && (self.symbol == symbol || symbol == "")
+        (self.exchange == exchange || exchange.is_empty())
+            && (self.category == category || category.is_empty())
+            && (self.symbol == symbol || symbol.is_empty())
     }
 }
 
-impl Into<MarketMessage> for BroadcastMessage {
-    fn into(self) -> MarketMessage {
-        self.msg
+impl From<BroadcastMessage> for MarketMessage {
+    fn from(val: BroadcastMessage) -> Self {
+        val.msg
     }
 }
 
@@ -76,13 +76,13 @@ impl UdpSender {
         let multicast_addr: SocketAddr = multicast_addr.parse().unwrap();
 
         Self {
-            socket: socket,
+            socket,
             multicast_addr: multicast_addr.into(),
         }
     }
 
     pub fn send(&self, message: &str) -> Result<usize, std::io::Error> {
-        log::debug!("UDP send: [{:?}], {}", &self.multicast_addr, message);
+        log::debug!("UDP send: [{:?}], {}", self.multicast_addr, message);
         self.socket
             .send_to(message.as_bytes(), &self.multicast_addr)
     }
@@ -99,9 +99,9 @@ impl UdpSender {
         let symbol = symbol.to_string();
 
         let message = BroadcastMessage {
-            exchange: exchange,
-            category: category,
-            symbol: symbol,
+            exchange,
+            category,
+            symbol,
             msg: message.clone(),
         };
 
@@ -171,8 +171,8 @@ impl UdpReceiver {
         let buf = [MaybeUninit::uninit(); UDP_SIZE]; // Initialize the buffer with a properly sized array
 
         Self {
-            socket: socket,
-            buf: buf,
+            socket,
+            buf,
         }
     }
 

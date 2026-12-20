@@ -250,9 +250,9 @@ impl MarketConfig {
             exchange_name:exchange_name.to_string(),
             trade_category:trade_category.to_string(),
             trade_symbol:trade_symbol.to_string(),
-            price_unit:price_unit,
-            size_unit:size_unit,
-            min_size:min_size,
+            price_unit,
+            size_unit,
+            min_size,
             min_cost: None,
             contract_size: None,
             active: None,
@@ -274,7 +274,7 @@ impl MarketConfig {
 
     #[getter]
     pub fn get_price_unit(&self) -> Decimal {
-        self.price_unit.clone()
+        self.price_unit
     }
 
     #[setter]
@@ -284,7 +284,7 @@ impl MarketConfig {
 
     #[getter]
     pub fn get_size_unit(&self) -> Decimal {
-        self.size_unit.clone()
+        self.size_unit
     }
 
     #[setter]
@@ -294,7 +294,7 @@ impl MarketConfig {
 
     #[getter]
     pub fn get_maker_fee(&mut self) -> Decimal {
-        self.maker_fee.clone()
+        self.maker_fee
     }
 
     #[setter]
@@ -304,7 +304,7 @@ impl MarketConfig {
 
     #[getter]
     pub fn get_taker_fee(&mut self) -> Decimal {
-        self.taker_fee.clone()
+        self.taker_fee
     }
 
     pub fn key_string(&self, production: bool) -> String {

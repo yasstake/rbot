@@ -52,12 +52,12 @@ impl RestApi for BinanceRestApi {
 
     async fn send_get_board_snapshot(&self, _: RestDispatch, config: &MarketConfig) -> anyhow::Result<BoardTransfer> {
         let path = "/api/v3/depth";
-        let params = format!("symbol={}&limit=1000", &config.trade_symbol);
+        let params = format!("symbol={}&limit=1000", config.trade_symbol);
 
         let message = self
             .get(path, &params)
             .await
-            .with_context(|| format!("get_board_snapshot error"))?;
+            .with_context(|| "get_board_snapshot error".to_string())?;
 
         let board: BinanceRestBoard = serde_json::from_value(message)?;
 
@@ -66,15 +66,15 @@ impl RestApi for BinanceRestApi {
 
     /// https://binance-docs.github.io/apidocs/spot/en/#recent-trades-list
     async fn send_get_recent_trades(&self, _: RestDispatch, config: &MarketConfig) -> anyhow::Result<Vec<Trade>> {
-        log::debug!("get_recent_trades: {:?}", &config.trade_symbol);
+        log::debug!("get_recent_trades: {:?}", config.trade_symbol);
 
         let path = "/api/v3/trades";
-        let params = format!("symbol={}&limit=1000", &config.trade_symbol);
+        let params = format!("symbol={}&limit=1000", config.trade_symbol);
 
         let messasge = self
             .get(path, &params)
             .await
-            .with_context(|| format!("get_recent_trades error"))?;
+            .with_context(|| "get_recent_trades error".to_string())?;
 
         log::debug!("get_recent_trades: {:?}", messasge);
 
@@ -157,7 +157,7 @@ impl RestApi for BinanceRestApi {
         let message = self
             .post_sign(path, body.as_str())
             .await
-            .with_context(|| format!("new_order error"))?;
+            .with_context(|| "new_order error".to_string())?;
 
         let order: BinanceOrderResponse = serde_json::from_value(message)?;
 
@@ -174,7 +174,7 @@ impl RestApi for BinanceRestApi {
         let message = self
             .delete_sign(path, body.as_str())
             .await
-            .with_context(|| format!("cancel_order error"))?;
+            .with_context(|| "cancel_order error".to_string())?;
 
         let response: BinanceCancelOrderResponse = serde_json::from_value(message)?;
 
@@ -195,9 +195,9 @@ impl RestApi for BinanceRestApi {
         let query = format!("symbol={}", config.trade_symbol);
 
         let message = self
-            .get_sign(&path, Some(&query))
+            .get_sign(path, Some(&query))
             .await
-            .with_context(|| format!("open_orders error"))?;
+            .with_context(|| "open_orders error".to_string())?;
 
         let orders: Vec<BinanceOrderStatus> = serde_json::from_value(message)?;
 
@@ -212,7 +212,7 @@ impl RestApi for BinanceRestApi {
         let message = self
             .get_sign(path, None)
             .await
-            .with_context(|| format!("get_account error"))?;
+            .with_context(|| "get_account error".to_string())?;
 
         let account: BinanceAccountInformation = serde_json::from_value(message)?;
 
@@ -227,7 +227,7 @@ impl RestApi for BinanceRestApi {
 
         // TODO: implement other than spot
         if category == "spot" {
-            return format!(
+            format!(
                 "{}/data/spot/daily/trades/{}/{}-trades-{:04}-{:02}-{:02}.zip",
                 self.server_config.get_historical_web_base(),
                 config.trade_symbol,
@@ -235,11 +235,11 @@ impl RestApi for BinanceRestApi {
                 yyyy,
                 mm,
                 dd
-            );
+            )
         } else if category == "linear" {
             // https://data.binance.vision/data/futures/um/daily/trades/BTCUSDT/BTCUSDT-trades-2024-08-23.zip
 
-            return format!(
+            format!(
                 "{}/data/futures/um/daily/trades/{}/{}-trades-{:04}-{:02}-{:02}.zip",
                 self.server_config.get_historical_web_base(),
                 config.trade_symbol,
@@ -247,11 +247,11 @@ impl RestApi for BinanceRestApi {
                 yyyy,
                 mm,
                 dd
-            );
+            )
         }
         else {
             log::error!("Unknown category category{}, config={:?}, web_base={}", category, config, self.server_config.get_historical_web_base());
-            return "".to_string();
+            "".to_string()
         }
     }
 
@@ -288,7 +288,7 @@ impl RestApi for BinanceRestApi {
         let mut size = df.select_at_idx(2).unwrap().cast(&DataType::Float64)?;
         size.rename(KEY::size.into());
 
-        let df = DataFrame::new_infer_height(vec![timestamp.into(), side.into(), price.into(), size.into(), id.into()])?;
+        let df = DataFrame::new_infer_height(vec![timestamp.into(), side.into(), price, size, id.into()])?;
 
         Ok(df)
 
@@ -305,7 +305,7 @@ impl BinanceRestApi {
 
         let response = rest_get(&server.get_public_api(), &query, vec![], None, None)
             .await
-            .with_context(|| format!("rest_get error: {}/{}", &server.get_public_api(), &query))?;
+            .with_context(|| format!("rest_get error: {}/{}", server.get_public_api(), query))?;
 
         log::debug!("path{} / body: {}", path, response);
 
@@ -369,7 +369,7 @@ impl BinanceRestApi {
 
         let sign = hmac_sign(secret_key, &message);
 
-        return format!("{}&signature={}", message, sign);
+        format!("{}&signature={}", message, sign)
     }
 
     pub async fn delete_sign(&self, path: &str, body: &str) -> anyhow::Result<Value> {
@@ -393,9 +393,9 @@ impl BinanceRestApi {
 
     fn order_side_string(side: OrderSide) -> String {
         if side == OrderSide::Buy {
-            return "BUY".to_string();
+            "BUY".to_string()
         } else if side == OrderSide::Sell {
-            return "SELL".to_string();
+            "SELL".to_string()
         } else {
             panic!("Unknown order side");
         }
@@ -620,7 +620,7 @@ mod binance_api_test {
         println!("url={}", url);
 
 
-        assert!(url != "");
+        assert!(!url.is_empty());
     }
 }
 

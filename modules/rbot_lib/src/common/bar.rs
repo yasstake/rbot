@@ -30,6 +30,12 @@ pub struct PyRestBar {
     verbose_print: bool,
 }
 
+impl Default for PyRestBar {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl PyRestBar {
     pub fn new() -> Self {
         let none = Python::attach(|py|{
@@ -122,6 +128,12 @@ pub struct PyFileBar {
     bar: Py<PyAny>,
     enable: bool,
     verbose_print: bool,
+}
+
+impl Default for PyFileBar {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl PyFileBar {
@@ -235,6 +247,12 @@ pub struct PyRunningBar {
     bar: Py<PyAny>,
     enable: bool,
     verbose_print: bool,
+}
+
+impl Default for PyRunningBar {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl PyRunningBar {

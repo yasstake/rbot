@@ -55,7 +55,7 @@ pub struct BybitConfig {}
 impl BybitConfig {
     #[new]
     pub fn new() -> Self {
-        return BybitConfig {};
+        BybitConfig {}
     }
 
 

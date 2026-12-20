@@ -153,7 +153,7 @@ impl RestApi for BitbankRestApi {
 
         let params = serde_json::to_string(&param).unwrap();
 
-        let response = self.post_sign(&path, Some(&params))
+        let response = self.post_sign(path, Some(&params))
             .await
             .with_context(|| format!("new_order error: {}{}", server.get_private_api(), path))?;
 
@@ -175,7 +175,7 @@ impl RestApi for BitbankRestApi {
 
         let params = serde_json::to_string(&params).unwrap();
 
-            let response = self.post_sign(&path, Some(&params))
+            let response = self.post_sign(path, Some(&params))
             .await
             .with_context(|| {
                 format!("cancel_order error: {}{}", server.get_private_api(), path)
@@ -200,7 +200,7 @@ impl RestApi for BitbankRestApi {
 
         let params = format!("pair={}", config.trade_symbol);
 
-        let response = self.get_sign(&path, Some(&params)).await
+        let response = self.get_sign(path, Some(&params)).await
         .with_context(|| format!("open_orders error: {}{}", server.get_private_api(), path))?;
 
         log::debug!("open_orders response: {:?}", response);
@@ -216,7 +216,7 @@ impl RestApi for BitbankRestApi {
 
         let response = self.get_sign(path, None)
             .await
-            .with_context(|| format!("get_account error: {}{}", &host, path))?;
+            .with_context(|| format!("get_account error: {}{}", host, path))?;
 
         let assets: BitbankAssets = serde_json::from_value(response.data.clone())?;
         Ok(assets.into())
@@ -272,10 +272,10 @@ impl RestApi for BitbankRestApi {
 
         let mut df = buffer.to_dataframe();
 
-        let rec = df_to_parquet(&mut df, &parquet_file)?;
+        let rec = df_to_parquet(&mut df, parquet_file)?;
         log::debug!("done {} [rec]", rec);
 
-        return Ok(rec);
+        Ok(rec)
     }
 }
 
@@ -300,7 +300,7 @@ impl BitbankRestApi {
             .with_context(|| format!("get error: {}/{}", host, path))?;
 
         let v: BitbankRestResponse = serde_json::from_str(&response)
-            .with_context(|| format!("parse error in get"))?;
+            .with_context(|| "parse error in get".to_string())?;
 
         if v.success == 0 {
             return Err(anyhow!("get error: status=0, {:?}", v.data));
@@ -312,12 +312,12 @@ impl BitbankRestApi {
     async fn post(&self, _host: &str, path: &str, headers: Vec<(&str, &str)>, params: &str) -> anyhow::Result<BitbankRestResponse> {
         let server = &self.server_config;
         
-        let response = rest_post(&server.get_private_api(), &path, headers, params)
+        let response = rest_post(&server.get_private_api(), path, headers, params)
             .await
             .with_context(|| format!("post error: {}{}", server.get_private_api(), path))?;
 
         let v: BitbankRestResponse = serde_json::from_str(&response)
-            .with_context(|| format!("parse error in post"))?;
+            .with_context(|| "parse error in post".to_string())?;
 
         if v.success == 0 {
             return Err(anyhow!("post error: status=0, {:?}", v.data));
@@ -352,7 +352,7 @@ impl BitbankRestApi {
         let signature = hmac_sign(&api_secret, &message);
         headers.push(("ACCESS-SIGNATURE", &signature));
 
-        let response = self.get(&server.get_private_api(), &path, headers, params).await
+        let response = self.get(&server.get_private_api(), path, headers, params).await
             .with_context(|| format!("get_sign error: {}{}", server.get_private_api(), path))?;
 
         Ok(response)
@@ -389,10 +389,10 @@ impl BitbankRestApi {
 
         
 
-        let response = self.post(&server.get_private_api(), &path, headers, params.unwrap_or(""))
+        let response = self.post(&server.get_private_api(), path, headers, params.unwrap_or(""))
             .await
             .with_context(|| format!("post_sign error: {}{}", 
-            server.get_private_api(), &path))?;
+            server.get_private_api(), path))?;
 
         Ok(response)
     }
