@@ -19,7 +19,7 @@ impl NonceCounter {
         Self::default()
     }
 
-    pub fn next(&self) -> u64 {
+    pub fn next(&self) -> anyhow::Result<u64> {
         let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map(|d| d.as_millis() as u64)
@@ -27,18 +27,22 @@ impl NonceCounter {
         self.next_at(now)
     }
 
-    /// Returns `max(now_ms, last + 1)` and records it.
-    pub fn next_at(&self, now_ms: u64) -> u64 {
+    /// Returns `max(now_ms, last + 1)` and records it. Fails instead of
+    /// repeating a nonce once `u64::MAX` has been handed out.
+    pub fn next_at(&self, now_ms: u64) -> anyhow::Result<u64> {
         let mut current = self.last.load(Ordering::Relaxed);
         loop {
-            let candidate = now_ms.max(current.saturating_add(1));
+            let next = current
+                .checked_add(1)
+                .ok_or_else(|| anyhow::anyhow!("nonce counter exhausted"))?;
+            let candidate = now_ms.max(next);
             match self.last.compare_exchange_weak(
                 current,
                 candidate,
                 Ordering::AcqRel,
                 Ordering::Relaxed,
             ) {
-                Ok(_) => return candidate,
+                Ok(_) => return Ok(candidate),
                 Err(actual) => current = actual,
             }
         }
@@ -54,10 +58,18 @@ mod tests {
     #[test]
     fn follows_clock_and_never_repeats() {
         let c = NonceCounter::new();
-        assert_eq!(c.next_at(1_000), 1_000);
-        assert_eq!(c.next_at(1_000), 1_001);
-        assert_eq!(c.next_at(999), 1_002, "clock going back must not reuse");
-        assert_eq!(c.next_at(5_000), 5_000);
+        assert_eq!(c.next_at(1_000).unwrap(), 1_000);
+        assert_eq!(c.next_at(1_000).unwrap(), 1_001);
+        assert_eq!(c.next_at(999).unwrap(), 1_002, "clock going back must not reuse");
+        assert_eq!(c.next_at(5_000).unwrap(), 5_000);
+    }
+
+    #[test]
+    fn fails_instead_of_repeating_at_max() {
+        let c = NonceCounter::new();
+        assert_eq!(c.next_at(u64::MAX).unwrap(), u64::MAX);
+        assert!(c.next_at(42).is_err());
+        assert!(c.next_at(u64::MAX).is_err());
     }
 
     #[test]
@@ -66,7 +78,7 @@ mod tests {
         let handles: Vec<_> = (0..8)
             .map(|_| {
                 let c = c.clone();
-                std::thread::spawn(move || (0..1_000).map(|_| c.next_at(42)).collect::<Vec<_>>())
+                std::thread::spawn(move || (0..1_000).map(|_| c.next_at(42).unwrap()).collect::<Vec<_>>())
             })
             .collect();
         let all: Vec<u64> = handles.into_iter().flat_map(|h| h.join().unwrap()).collect();
@@ -76,7 +88,7 @@ mod tests {
 
     #[test]
     fn real_clock_is_milliseconds() {
-        let n = NonceCounter::new().next();
+        let n = NonceCounter::new().next().unwrap();
         // 2023-11-14 .. 2100-01-01 in milliseconds.
         assert!((1_700_000_000_000..4_102_444_800_000).contains(&n));
     }
