@@ -130,10 +130,7 @@ impl OrderSide {
     }
 
     pub fn is_buy_side(&self) -> bool {
-        match &self {
-            OrderSide::Buy => true,
-            _ => false,
-        }
+        matches!(self, OrderSide::Buy)
     }
 }
 
@@ -221,10 +218,7 @@ impl OrderType {
 
 impl OrderType {
     pub fn is_maker(&self) -> bool {
-        match self {
-            OrderType::Limit => true,
-            _ => false,
-        }
+        matches!(self, OrderType::Limit)
     }
 }
 

@@ -7,7 +7,7 @@ use crate::{
         DAYS, FLOOR_DAY, MIN, NOW, TODAY,
     },
     db::{append_df, parquet_to_df, KEY},
-    net::{check_exist, RestApi},
+    net::RestApi,
 };
 use anyhow::{anyhow, Context};
 use arrow::temporal_conversions::MICROSECONDS;
@@ -380,7 +380,6 @@ impl TradeArchive {
         Ok(count)
     }
 
-    ///
     pub fn select_dates(
         &mut self,
         start_time: MicroSec,
@@ -599,22 +598,6 @@ where
     file_buffer.flush().await?;
 
     Ok(path)
-}
-
-/// check if achive date is avairable at specified date
-async fn has_web_archive<T>(api: &T, config: &MarketConfig, date: MicroSec) -> anyhow::Result<bool>
-where
-    T: RestApi,
-{
-    let url = api.history_web_url(config, date);
-    let result = check_exist(url.as_str()).await;
-
-    if result.is_err() {
-        log::info!("archive not found: url = {}", url);
-        return Ok(false);
-    }
-
-    Ok(result.unwrap())
 }
 
 #[cfg(test)]

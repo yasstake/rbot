@@ -147,13 +147,13 @@ pub fn env_rbot_multicast_port() -> i64 {
         );
         return DEFAULT_MULTICAST_PORT;
     }
-    let port = port.unwrap().parse::<i64>();
-    if port.is_err() {
-        log::warn!("RBOT_MULTICAST_PORT is not a number {}", port.unwrap_err());
-        return DEFAULT_MULTICAST_PORT;
+    match port.unwrap().parse::<i64>() {
+        Ok(port) => port,
+        Err(e) => {
+            log::warn!("RBOT_MULTICAST_PORT is not a number {}", e);
+            DEFAULT_MULTICAST_PORT
+        }
     }
-
-    port.unwrap()
 }
 
 pub fn is_notebook() -> bool {

@@ -1,4 +1,3 @@
-use std::mem::MaybeUninit;
 use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4};
 use std::str::FromStr;
 
@@ -120,8 +119,10 @@ const UDP_SIZE: usize = 4096;
 
 #[derive(Debug)]
 pub struct UdpReceiver {
-    socket: Socket,
-    buf: [MaybeUninit<u8>; UDP_SIZE],
+    // Received through std's UdpSocket so the buffer is plain initialized bytes
+    // (socket2's recv_from needs MaybeUninit and an unsafe cast to read it).
+    socket: std::net::UdpSocket,
+    buf: [u8; UDP_SIZE],
 }
 
 impl UdpReceiver {
@@ -168,7 +169,8 @@ impl UdpReceiver {
             log::error!("join_multicast_v4 error");
         }
 
-        let buf = [MaybeUninit::uninit(); UDP_SIZE]; // Initialize the buffer with a properly sized array
+        let socket: std::net::UdpSocket = socket.into();
+        let buf = [0u8; UDP_SIZE];
 
         Self {
             socket,
@@ -179,10 +181,7 @@ impl UdpReceiver {
     pub fn receive(&mut self) -> Result<String, std::io::Error> {
         let (amt, _addr) = self.socket.recv_from(&mut self.buf)?;
 
-        let msg = &self.buf[..amt];
-        let m = unsafe { std::mem::transmute::<_, &[u8]>(msg) };
-
-        let msg = std::str::from_utf8(m)
+        let msg = std::str::from_utf8(&self.buf[..amt])
             .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
         Ok(msg.to_string())
     }
@@ -198,10 +197,7 @@ impl UdpReceiver {
     pub async fn async_receive(&mut self) -> Result<String, std::io::Error> {
         let (amt, _addr) = self.socket.recv_from(&mut self.buf)?;
 
-        let msg = &self.buf[..amt];
-        let m = unsafe { std::mem::transmute::<_, &[u8]>(msg) };
-
-        let msg = std::str::from_utf8(m)
+        let msg = std::str::from_utf8(&self.buf[..amt])
             .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
         Ok(msg.to_string())
     }

@@ -119,10 +119,9 @@ where
     }
 
     pub async fn connect(&mut self) -> anyhow::Result<()> {
-        let url = if self.url_generator.is_some() {
-            (self.url_generator.as_ref().unwrap())(&self.server, &self.config)
-        } else {
-            self.url.clone()
+        let url = match self.url_generator.as_ref() {
+            Some(url_generator) => url_generator(&self.server, &self.config),
+            None => self.url.clone(),
         };
 
         let (socket, _) = connect_async(url).await?;
@@ -291,14 +290,9 @@ where
 
         self.send_message(Message::Close(None)).await;
 
-        let write_stream = self.write_sream.as_mut();
-
-        if write_stream.is_some() {
-            let write_stream = write_stream.unwrap();
-
-            let r = write_stream.lock().await.close().await;
-            if r.is_err() {
-                log::warn!("Error: in close stream. {:?}", r.err().unwrap());
+        if let Some(write_stream) = self.write_sream.as_mut() {
+            if let Err(e) = write_stream.lock().await.close().await {
+                log::warn!("Error: in close stream. {:?}", e);
             }
         }
 
@@ -462,8 +456,8 @@ where
     }
 
     pub async fn connect_next(&mut self, url: Option<String>) {
-        if url.is_some() {
-            self.url = url.unwrap();
+        if let Some(url) = url {
+            self.url = url;
         }
 
         self.next_client = Some(SimpleWebsocket::new(
@@ -491,23 +485,14 @@ where
     }
 
     pub async fn send_text(&mut self, message: &str) {
-        if self.client.is_some() {
+        if let Some(client) = self.client.as_mut() {
             log::debug!("SEND main: {:?}", message);
-            self.client
-                .as_mut()
-                .unwrap()
-                .send_text(message.to_string())
-                .await;
+            client.send_text(message.to_string()).await;
         }
 
-        if self.next_client.is_some() {
+        if let Some(next_client) = self.next_client.as_mut() {
             log::debug!("SEND next: {:?}", message);
-
-            self.next_client
-                .as_mut()
-                .unwrap()
-                .send_text(message.to_string())
-                .await;
+            next_client.send_text(message.to_string()).await;
         }
     }
 
@@ -604,25 +589,28 @@ where
                 self.switch().await;
 
                 loop {
-                    let message = self._receive_message().await;
+                    let message = match self._receive_message().await {
+                        Ok(message) => message,
+                        Err(e) => {
+                            log::warn!(
+                                "Disconnected from server before sync complete {}: {:?}",
+                                self.url,
+                                e
+                            );
+                            // _receive_message has already closed the client and set it to
+                            // None on error, so unwrapping it here always panicked.
+                            if let Some(client) = self.client.as_mut() {
+                                client.close().await;
+                            }
+                            self.client = None;
 
-                    if message.is_err() {
-                        log::warn!(
-                            "Disconnected from server before sync complete {}: {:?}",
-                            self.url,
-                            message.unwrap_err()
-                        );
-                        self.client.as_mut().unwrap().close().await;
-                        self.client = None;
-
-                        self.last_message = "".to_string();
-                        self.sync_mode = false;
-                        self.sync_records = 0;
-                        log::warn!("few records may be lost");
-                        break;
-                    }
-
-                    let message = message.unwrap();
+                            self.last_message = "".to_string();
+                            self.sync_mode = false;
+                            self.sync_records = 0;
+                            log::warn!("few records may be lost");
+                            break;
+                        }
+                    };
 
                     if let ReceiveMessage::Text(m) = message {
                         log::debug!("SYNC: {}", m);

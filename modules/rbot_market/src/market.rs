@@ -332,10 +332,8 @@ where
         let db = self.get_db();
         let mut lock = db.lock().unwrap();
 
-        let trade = lock.latest_db_rec(search_before);
-
-        if trade.is_some() {
-            return Ok(trade.unwrap());
+        if let Some(trade) = lock.latest_db_rec(search_before) {
+            return Ok(trade);
         }
 
         Err(anyhow!(
@@ -945,10 +943,7 @@ where
             )
         }
 
-        let archive_end = self.get_archive_info();
-        if archive_end.is_ok() {
-            let (_start, end) = archive_end.unwrap();
-
+        if let Ok((_start, end)) = self.get_archive_info() {
             if time_from < end {
                 time_from = end;
             }

@@ -230,7 +230,7 @@ mod test_market_hub {
                     assert_eq!(message, i.to_string());
                 }
                 else {
-                    assert!(false);
+                    panic!("unexpected message type");
                 }
             }
         }
@@ -251,9 +251,8 @@ mod test_market_hub {
                 msg: MarketMessage::make_message(&format!("message {}", i)),
             };
             let r = tx.send(msg.clone());
-            if r.is_err() {
-                log::debug!("send error: {:?}", r);
-                assert!(false, "send error{:?}", r);
+            if let Err(e) = r {
+                panic!("send error {e:?}");
             }
         }
 
@@ -278,35 +277,21 @@ mod test_market_hub {
 
         log::debug!("-------rx1--------");
         for i in 10..20 {
-            let r = rx.recv();
-            if r.is_err() {
-                log::debug!("error: {:?}", r);
-            } else {
-                let r = r.unwrap();
-                if let MarketMessage::Message(m) = r {
-                    assert_eq!(m, i.to_string());
-                    log::debug!("message: {:?}", m);
-                }
-                else {
-                    assert!(false, "unexpected message type");
-                }
+            // A receive error used to be logged and skipped, so the test passed without
+            // checking anything. Every message sent after subscribing must arrive.
+            match rx.recv().expect("receive error") {
+                MarketMessage::Message(m) => assert_eq!(m, i.to_string()),
+                other => panic!("unexpected message type: {other:?}"),
             }
         }
 
         log::debug!("-------rx2--------");
         for i in 10..20 {
-            let r = rx2.recv();
-            if r.is_err() {
-                log::debug!("error: {:?}", r);
-            } else {
-                let r = r.unwrap();
-                if let MarketMessage::Message(m) = r {
-                    assert_eq!(m, i.to_string());
-                    log::debug!("message: {:?}", m);
-                }
-                else {
-                    assert!(false, "unexpected message type");
-                }
+            // A receive error used to be logged and skipped, so the test passed without
+            // checking anything. Every message sent after subscribing must arrive.
+            match rx2.recv().expect("receive error") {
+                MarketMessage::Message(m) => assert_eq!(m, i.to_string()),
+                other => panic!("unexpected message type: {other:?}"),
             }
         }
 

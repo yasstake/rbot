@@ -183,7 +183,7 @@ impl Runner {
         self.verbose = verbose;
         self.execute_mode = ExecuteMode::Dry;
 
-        self.update_market_info(&market)?;
+        self.update_market_info(market)?;
         self.update_agent_info(agent)?;
         self.check_requirements(exchange, agent, client, no_download)?;
 
@@ -207,7 +207,7 @@ impl Runner {
                 &mut |_, _| {},
             )
         } else {
-            self.prepare_data(exchange, &market, no_download)?;
+            self.prepare_data(exchange, market, no_download)?;
 
             let receiver = MARKET_HUB.subscribe(&exchange_name, &category, &symbol, &agent_id)?;
 
@@ -237,7 +237,7 @@ impl Runner {
         client: bool,
         no_download: bool,
     ) -> anyhow::Result<Py<Session>> {
-        self.update_market_info(&market)?;
+        self.update_market_info(market)?;
         self.update_agent_info(agent)?;
 
         self.execute_time = execute_time;
@@ -488,7 +488,7 @@ impl Runner {
         let agent_name = agent_name.extract::<String>().unwrap();
         log::info!("Agent name: {}", agent_name);
 
-        self.agent_id = format!("{}", agent_name);
+        self.agent_id = agent_name.to_string();
 
         Ok(())
     }
@@ -513,12 +513,10 @@ impl Runner {
                 log_memory,
             )?;
 
-            if log_file.is_some() {
-                let log_file = log_file.unwrap();
-
+            if let Some(log_file) = log_file {
                 if session.open_log(&log_file).is_err() {
-                    log::error!("Failed to open log file: {}", &log_file);
-                    println!("Failed to open log file: {}", &log_file);
+                    log::error!("Failed to open log file: {}", log_file);
+                    println!("Failed to open log file: {}", log_file);
                 };
             } else if !log_memory {
                 log::warn!(
@@ -538,7 +536,7 @@ impl Runner {
     ) -> anyhow::Result<()> {
         Python::attach(|py| {
             let mut session = py_session.borrow_mut(py);
-            session.on_message(&message);
+            session.on_message(message);
             self.last_timestamp = session.get_timestamp();
 
             Ok(())
@@ -553,12 +551,7 @@ impl Runner {
         interval_sec: i64,
     ) -> anyhow::Result<()> {
         Python::attach(|py| {
-            let result = self.on_message(&py, agent, &py_session, &message, interval_sec);
-            if result.is_err() {
-                return Err(result.unwrap_err());
-            }
-
-            Ok(())
+            self.on_message(&py, agent, py_session, message, interval_sec)
         })?;
 
         Ok(())
@@ -671,7 +664,7 @@ impl Runner {
 
         let py_session = self.create_session(exchange, market, client_mode, log_memory, log_file)?;
 
-        self.call_agent_on_init(&agent, &py_session)?;
+        self.call_agent_on_init(agent, &py_session)?;
         let interval_sec = self.get_clock_interval(&py_session)?;
 
         // An opt-in tape observer sees the original IDs, including warm-up prints.
@@ -908,7 +901,7 @@ impl Runner {
     }
 
     pub fn on_message(
-        self: &mut Self,
+        &mut self,
         py: &Python,
         agent: &Bound<PyAny>,
         py_session: &Py<Session>,
@@ -936,7 +929,7 @@ impl Runner {
 
         // on_clockの後にsessionを更新する。
         let mut session = py_session.borrow_mut(*py);
-        let new_orders = session.on_message(&message);
+        let new_orders = session.on_message(message);
         self.last_timestamp = session.get_timestamp();
         drop(session);
 
@@ -959,7 +952,7 @@ impl Runner {
                 // IN Real run, account message is from user stream.
                 // AccountUpdateはFilledかPartiallyFilledのみ発生。
                 if self.has_account_update {
-                    self.call_agent_on_account_update(py, agent, py_session, &account)?;
+                    self.call_agent_on_account_update(py, agent, py_session, account)?;
                 }
             }
             _ => {
@@ -999,7 +992,7 @@ impl Runner {
         session.update_psudo_account_by_order(order)
     }
 
-    fn get_clock_interval(self: &mut Self, py_session: &Py<Session>) -> Result<i64, PyErr> {
+    fn get_clock_interval(&mut self, py_session: &Py<Session>) -> Result<i64, PyErr> {
         Python::attach(|py| {
             let session = py_session.borrow_mut(py);
             let interval_sec = session.get_clock_interval_sec();
@@ -1016,7 +1009,7 @@ impl Runner {
     }
 
     fn call_agent_on_init(
-        self: &mut Self,
+        &mut self,
         agent: &Bound<PyAny>,
         py_session: &Py<Session>,
     ) -> anyhow::Result<()> {
@@ -1039,7 +1032,7 @@ impl Runner {
     }
 
     fn call_agent_on_tick(
-        self: &mut Self,
+        &mut self,
         py: &Python,
         agent: &Bound<PyAny>,
         py_session: &Py<Session>,
@@ -1055,7 +1048,7 @@ impl Runner {
     }
 
     fn call_agent_on_update(
-        self: &mut Self,
+        &mut self,
         py: &Python,
         agent: &Bound<PyAny>,
         py_session: &Py<Session>,
@@ -1071,7 +1064,7 @@ impl Runner {
     }
 
     fn call_agent_on_clock(
-        self: &mut Self,
+        &mut self,
         py: &Python,
         agent: &Bound<PyAny>,
         py_session: &Py<Session>,
@@ -1088,7 +1081,7 @@ impl Runner {
     }
 
     fn call_agent_on_account_update(
-        self: &mut Self,
+        &mut self,
         py: &Python,
         agent: &Bound<PyAny>,
         py_session: &Py<Session>,
@@ -1102,7 +1095,7 @@ impl Runner {
             log::error!("call_agent_on_account_update: log_account failed");
         }
 
-        log::debug!("call_agent_on_account_update: {:?}", &account_pair);
+        log::debug!("call_agent_on_account_update: {:?}", account_pair);
         let py_account = Py::new(*py, account.clone()).unwrap();
 
         agent.call_method1("on_account_update", (session, py_account))?;
@@ -1113,7 +1106,7 @@ impl Runner {
 
     /// When backtest, the account infomation is from session.
     fn call_agent_on_account_update_backtest(
-        self: &mut Self,
+        &mut self,
         py: &Python,
         agent: &Bound<PyAny>,
         py_session: &Py<Session>,
@@ -1126,7 +1119,7 @@ impl Runner {
         if session.log_account(&account_pair).is_err() {
             log::error!("call_agent_on_account_update_dummy: log_account failed");
         }
-        log::debug!("call_agent_on_account_update_dummy: {:?}", &account);
+        log::debug!("call_agent_on_account_update_dummy: {:?}", account);
 
         let py_account = Py::new(*py, account).unwrap();
 

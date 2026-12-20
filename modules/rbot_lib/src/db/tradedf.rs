@@ -49,10 +49,8 @@ fn get_trade_dataframe_cache(
     let key = format!("{}/{}", super::get_data_root(), config.key_string(production));
 
     let lock = TRADE_DATAFRAME_CACHE.lock().unwrap();
-    let trade_dataframe = lock.get(&key);
-
-    if trade_dataframe.is_some() {
-        return Ok(trade_dataframe.unwrap().clone());
+    if let Some(trade_dataframe) = lock.get(&key) {
+        return Ok(trade_dataframe.clone());
     }
 
     Err(anyhow!("no TradeDataFrame [key={}] found", key))
@@ -74,10 +72,8 @@ impl TradeDataFrame {
     }
 
     pub fn get(config: &MarketConfig, production: bool) -> anyhow::Result<Arc<Mutex<Self>>> {
-        let trade_dataframe = get_trade_dataframe_cache(config, production);
-
-        if trade_dataframe.is_ok() {
-            return Ok(trade_dataframe.unwrap());
+        if let Ok(trade_dataframe) = get_trade_dataframe_cache(config, production) {
+            return Ok(trade_dataframe);
         }
 
         let trade_dataframe = TradeDataFrame::open(config, production)?;

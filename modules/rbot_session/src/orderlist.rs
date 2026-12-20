@@ -26,10 +26,10 @@ impl OrderList {
             }
         };
 
-        return Self {
+        Self {
             asc,
             list: Vec::new(),
-        };
+        }
     }
 
     /// Returns the index of the given order in the list, if it exists.
@@ -42,18 +42,15 @@ impl OrderList {
     ///
     /// An `Option` containing the index of the order in the list, or `None` if the order is not found.
     pub fn index(&self, order: &Order) -> Option<usize> {
-        return self.index_by_id(&order.order_id);
+        self.index_by_id(&order.order_id)
     }
 
     pub fn index_by_id(&self, order_id: &str) -> Option<usize> {
-        return self.list.iter().position(|x| x.order_id == order_id);
+        self.list.iter().position(|x| x.order_id == order_id)
     }
 
     pub fn get_item_by_id(&self, order_id: &str) -> Option<Order> {
-        match self.index_by_id(order_id) {
-            Some(index) => Some(self.list[index].clone()),
-            None => None
-        }
+        self.index_by_id(order_id).map(|index| self.list[index].clone())
     }
 
     pub fn get_old_orders(&self, time_before: MicroSec) -> Vec<Order> {
@@ -87,10 +84,10 @@ impl OrderList {
             Some(index) => {
                 self.list[index] = order;
                 self.sort();
-                return true;
+                true
             }
             None => {
-                return false;
+                false
             }
         }
     }
@@ -135,15 +132,15 @@ impl OrderList {
 
     /// Returns the number of orders in the list.
     pub fn len(&self) -> usize {
-        return self.list.len();
+        self.list.len()
     }
 
     /// Returns the total remaining size of all orders in the list.
     pub fn remain_size(&self) -> Decimal {
-        return self
+        self
             .list
             .iter()
-            .fold(dec![0.0], |acc, x| acc + x.remain_size);
+            .fold(dec![0.0], |acc, x| acc + x.remain_size)
     }
 
     pub fn __repr__(&self) -> String {
@@ -160,7 +157,6 @@ impl OrderList {
     /// The orders in the list are updated to reflect the remaining size of the order after the trade.
     /// For Buy Trade, it consumes the Sell order list which below the trade price only.
     /// For Sell Trade, it consumes the Buy order list which above the trade price only.
-
     pub fn consume_trade(&mut self, trade: &Trade) -> Vec<Order> {
         let mut filled_orders = Vec::new();
         let mut remaining = trade.size;

@@ -47,13 +47,6 @@ pub struct TimeIndicator {
     pub value2: Option<f64>
 }
 
-pub struct TimeIndicatorVec(Vec<TimeIndicator>);
-
-impl Default for TimeIndicatorVec {
-    fn default() -> Self {
-        TimeIndicatorVec(vec![])
-    }
-}
 
 #[derive(Debug, Serialize, Deserialize, PartialEq, Clone)]
 pub struct Position {
@@ -136,13 +129,13 @@ impl SingleLogRecord {
     }
 }
 
-impl Into<Vec<SingleLogRecord>> for LogRecord {
-    fn into(self) -> Vec<SingleLogRecord> {
+impl From<LogRecord> for Vec<SingleLogRecord> {
+    fn from(val: LogRecord) -> Self {
         let mut result = vec![];
 
-        for msg in self.data {
+        for msg in val.data {
             result.push(SingleLogRecord {
-                timestamp: self.timestamp,
+                timestamp: val.timestamp,
                 data: msg,
             });
         }
@@ -203,16 +196,16 @@ pub fn account_logrec_to_df(accounts: Vec<SingleLogRecord>) -> DataFrame {
     let date_time = time.into_datetime(TimeUnit::Microseconds, None);
     let df = df.with_column(date_time.into_column()).unwrap();
 
-    return df.clone();
+    df.clone()
 }
 
 
-impl Into<LogRecord> for Vec<SingleLogRecord> {
-    fn into(self) -> LogRecord {
+impl From<Vec<SingleLogRecord>> for LogRecord {
+    fn from(val: Vec<SingleLogRecord>) -> Self {
         let mut result = LogRecord::new(0);
-        let timestamp: MicroSec = self[0].timestamp;
+        let timestamp: MicroSec = val[0].timestamp;
 
-        for msg in self {
+        for msg in val {
             if timestamp != msg.timestamp {
                 log::error!("timestamp is not same");
             }
@@ -416,7 +409,7 @@ impl Logger {
         let user_indicator_json = serde_json::to_string(&self.user_indicator).unwrap();
         let account_json = serde_json::to_string(&self.account).unwrap();
 
-        return format!(
+        format!(
             "Logger(order={}, system_indicator={}, user_indicator={}, account={})",
             order_json, system_indicator_json, user_indicator_json, account_json
         )
@@ -494,33 +487,15 @@ impl Logger {
         let mut transaction_id: Vec<String> = vec![];        
         let mut log_id:Vec<i64> = vec![];
 
-        if indicator.is_some() {
-            let indicator = indicator.unwrap();
+        if let Some(indicator) = indicator {
             for i in indicator {
                 timestamp.push(i.timestamp);
                 value.push(i.value);
-
-                if i.value2.is_some() {
-                    value2.push(i.value2.unwrap());
-                }
-                else {
-                    value2.push(0.0);
-                }
+                value2.push(i.value2.unwrap_or(0.0));
 
                 if has_transaction_id {
-                    if i.order_id.is_some() {
-                        order_id.push(i.order_id.clone().unwrap());
-                    }
-                    else {
-                        order_id.push("".to_string());
-                    }
-
-                    if i.transaction_id.is_some() {
-                        transaction_id.push(i.transaction_id.clone().unwrap());
-                    }
-                    else {
-                        transaction_id.push("".to_string());
-                    }
+                    order_id.push(i.order_id.clone().unwrap_or_default());
+                    transaction_id.push(i.transaction_id.clone().unwrap_or_default());
                 }
 
                 log_id.push(i.log_id);
@@ -572,10 +547,10 @@ impl Logger {
         let indicator = Indicator {
             name: key.to_string(),
             id: id.unwrap_or_default(),
-            order_id: order_id,
-            transaction_id: transaction_id,
-            value: value,
-            value2: value2,
+            order_id,
+            transaction_id,
+            value,
+            value2,
         };
         self.log_message(timestamp, &LogMessage::UserIndicator(indicator))
     }
@@ -593,10 +568,10 @@ impl Logger {
         let indicator = Indicator {
             name: key.to_string(),
             id: id.unwrap_or_default(),            
-            order_id: order_id,
-            transaction_id: transaction_id,
-            value: value,
-            value2: value2,
+            order_id,
+            transaction_id,
+            value,
+            value2,
         };
         self.log_message(timestamp, &LogMessage::SystemIndicator(indicator))
     }
@@ -677,7 +652,7 @@ impl Logger {
             LogMessage::UserIndicator(indicator) => {
                 log::debug!("store user indicator: {:?}", indicator);
                 let time_indicator = TimeIndicator {
-                    timestamp: timestamp,
+                    timestamp,
                     log_id: indicator.id,
                     order_id: indicator.order_id,                    
                     transaction_id: indicator.transaction_id,
@@ -697,7 +672,7 @@ impl Logger {
             LogMessage::SystemIndicator(indicator) => {
                 log::debug!("store SYSTEM indicator: {:?}", indicator);
                 let time_indicator = TimeIndicator {
-                    timestamp: timestamp,
+                    timestamp,
                     log_id: indicator.id,
                     order_id: indicator.order_id,
                     transaction_id: indicator.transaction_id,
@@ -755,8 +730,7 @@ impl Logger {
         }
 
         // write to file
-        if self.log_file.is_some() {
-            let log_file = self.log_file.as_mut().unwrap();
+        if let Some(log_file) = self.log_file.as_mut() {
             let json = self.log_buffer.as_ref().unwrap().to_string();
             log_file.write_all(json.as_bytes())?;
             log_file.write_all("\n".as_bytes())?;
@@ -781,13 +755,13 @@ impl Logger {
     }
 
     fn log_path(file_name: &str) -> String {
-        let file_name = if file_name.ends_with(".log") {
+        
+
+        if file_name.ends_with(".log") {
             file_name.to_string()
         } else {
             file_name.to_string() + ".log"
-        };
-
-        file_name
+        }
     }
 }
 
