@@ -26,6 +26,9 @@ use rbot_lib::net::WebSocketClient;
 use rust_decimal_macros::dec;
 use std::cmp::Ordering;
 use std::sync::{Arc, Mutex, RwLock};
+
+/// Serializes archive downloads in this process (see `async_download_archive`).
+static ARCHIVE_DOWNLOAD_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 use std::thread::sleep;
 use std::time::Duration;
 
@@ -679,17 +682,25 @@ where
     ) -> anyhow::Result<i64> {
         let db = self.get_db();
         let api = self.get_restapi();
-        let lock = db.lock();
-
-        if lock.is_err() {
-            log::error!("db get lock failure ");
-            return Err(anyhow!("db get lock error"));
-        }
-
-        let mut lock = lock.unwrap();
-
         api.capabilities(Some(&self.get_config())).require(Capability::Archive)?;
-        let count = lock.download_archive(api, ndays, force, verbose).await?;
+
+        // Only one archive download at a time in this process, so two downloads never
+        // write the same parquet file. This is separate from the DB lock.
+        let _download_guard = ARCHIVE_DOWNLOAD_LOCK.lock().await;
+
+        // Take a working copy of the archive under a short DB lock, then download into the
+        // copy with the DB unlocked, so readers (get_db_info, ohlcv, ...) and the realtime
+        // writer are not blocked for the whole download.
+        let mut archive = db
+            .lock()
+            .map_err(|_| anyhow!("db get lock error"))?
+            .get_archive();
+
+        let count = archive.download(api, ndays, force, verbose).await?;
+
+        let mut lock = db.lock().map_err(|_| anyhow!("db get lock error"))?;
+        lock.set_archive(archive);
+
         let archive_end = lock.get_archive_end_time();
 
         // Only expire the contiguous archive interval. Midnight belongs to the next day.
