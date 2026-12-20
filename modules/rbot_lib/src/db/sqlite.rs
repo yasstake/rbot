@@ -116,7 +116,7 @@ impl TradeDb {
     }
 
     /// begin transaction
-    fn begin_transaction(&mut self) -> anyhow::Result<Transaction> {
+    fn begin_transaction(&mut self) -> anyhow::Result<Transaction<'_>> {
         let tx = self
             .connection
             .transaction_with_behavior(rusqlite::TransactionBehavior::Deferred)

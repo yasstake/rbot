@@ -6,7 +6,7 @@ use rbot_lib::common::{MarketConfig, ExchangeConfig};
 use crate::BYBIT;
 
 
-#[pyclass]
+#[pyclass(from_py_object)]
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct BybitServerConfig {
 }
@@ -45,7 +45,7 @@ impl BybitServerConfig {
 
 
 #[derive(Debug, Clone, Serialize)]
-#[pyclass]
+#[pyclass(from_py_object)]
 pub struct BybitConfig {}
 
 // 取引ペアーの制限については以下を参照

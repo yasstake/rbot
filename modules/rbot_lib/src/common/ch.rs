@@ -114,7 +114,7 @@ pub enum MultiMarketMessage {
 const CHANNEL_SIZE: usize = 4096;
 
 
-#[pyclass]
+#[pyclass(from_py_object)]
 #[derive(Debug, Clone)]
 pub struct MarketStream {
     pub reciver: Receiver<MarketMessage>,

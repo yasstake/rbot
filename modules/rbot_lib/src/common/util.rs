@@ -19,7 +19,7 @@ use super::env_rbot_db_root;
 
 
 
-#[pyclass]
+#[pyclass(from_py_object)]
 #[derive(Clone, Deserialize)]
 pub struct SecretString {
     secret: String,

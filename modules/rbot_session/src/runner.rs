@@ -21,7 +21,7 @@ use rbot_lib::{
 
 use rbot_server::start_board_server;
 
-#[pyclass]
+#[pyclass(from_py_object)]
 #[derive(Debug, Clone)]
 pub struct Runner {
     has_on_init: bool,

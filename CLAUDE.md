@@ -10,7 +10,7 @@ This file should be updated periodically to reflect the current state of the pro
 
 rbot is a Python crypto trading bot framework written in Rust, designed for tick-based backtesting and live trading. The core architecture includes:
 
-- **Exchange modules** (`exchanges/`) - Exchange-specific implementations (Binance, Bybit, Bitbank, Bitflyer)
+- **Exchange modules** (`exchanges/`) - Exchange-specific implementations. Binance, Bybit and Bitbank are built into the Python package; Bitflyer is a workspace member but not linked into `rbot`; Hyperliquid is commented out of the workspace
 - **Core library** (`modules/rbot_lib/`) - Common utilities, database, networking components
 - **Session management** (`modules/rbot_session/`) - Trading session, order management, and Python interface
 - **Market data** (`modules/rbot_market/`) - Market data handling and abstraction
@@ -35,14 +35,15 @@ Successfully tested Bitbank BTC/JPY market data download functionality:
 
 ### Environment Setup Notes
 - Virtual environment activation: `source .venv/bin/activate`
-- Current rbot version: 0.1.8
+- Current rbot version: 0.4.0-alpha.1 (`Cargo.toml`)
 - Database uses hybrid storage: Parquet for historical data, SQLite for recent data
 
 ## Build and Development Commands
 
 ### Rust Development
 ```bash
-`.venv/bin/python3 -m pip install .`
+# Install into the local venv
+.venv/bin/python3 -m pip install .
 
 # Run offline tests (what CI runs; needs `pip install tqdm` for the progress bar tests)
 cargo test --workspace
@@ -107,6 +108,8 @@ Each market directory contains the files below;
 - Test files are organized in `test/` directory
 - Exchange-specific tests in subdirectories (`binance_test/`, `bybit_test/`, etc.)
 - Integration tests in `test/00_suite/`
+- Offline Python checks run by CI in `test/offline/` (wheel, recovery, AI/MCP, new-exchange template)
+- CI (`.github/workflows/offline-tests.yml`) runs `cargo test --workspace` and `cargo clippy --workspace --all-targets` (clippy errors fail, warnings pass)
 - Manual testing notebooks in `test/manual/`
 
 

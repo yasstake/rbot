@@ -98,7 +98,7 @@ async fn test_main2() -> Result<(), Box<dyn std::error::Error>> {
 
     println!("keys: {:?}", keys);
 
-    use pubnub::subscribe::{EventEmitter, SubscriptionParams};
+    use pubnub::subscribe::EventEmitter;
     let subscribe_key = PUBNUB_SUB_KEY;
 
     let client = PubNubClientBuilder::with_reqwest_transport()

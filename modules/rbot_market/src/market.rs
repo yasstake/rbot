@@ -47,7 +47,6 @@ use rbot_lib::{
     db::df::KEY,
 };
 
-use pyo3::prelude::*;
 
 macro_rules! check_if_enable_order {
     ($s: expr) => {

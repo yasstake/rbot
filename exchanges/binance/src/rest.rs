@@ -8,10 +8,10 @@ use crate::{
 };
 
 use anyhow::anyhow;
-use polars::{chunked_array::ops::ChunkCast as _, datatypes::DataType, frame::DataFrame, prelude::NamedFrom as _, series::Series};
+use polars::{datatypes::DataType, frame::DataFrame, prelude::NamedFrom as _, series::Series};
 use rbot_lib::{
     common::{
-        flush_log, hmac_sign, split_yyyymmdd, AccountCoins, BoardTransfer, Kline, LogStatus,
+        flush_log, hmac_sign, split_yyyymmdd, AccountCoins, BoardTransfer, LogStatus,
         MarketConfig, MicroSec, Order, OrderSide, OrderType, ExchangeConfig, Trade, NOW,
     }, db::KEY, net::{rest_delete, rest_get, rest_post, RestApi, RestPage}
 };

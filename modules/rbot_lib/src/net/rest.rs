@@ -5,8 +5,6 @@ use std::path::PathBuf;
 
 use anyhow::anyhow;
 use anyhow::Context;
-use parquet::column::page::Page;
-use polars::lazy::frame::LazyFrame;
 use pyo3::Py;
 use pyo3::PyAny;
 use pyo3::Python;
@@ -28,7 +26,6 @@ use polars::frame::DataFrame;
 use reqwest::Method;
 use rust_decimal::Decimal;
 //use crate::db::KEY::low;
-use async_trait::async_trait;
 
 use super::Capability;
 use super::create_ccxt_none;
@@ -137,9 +134,9 @@ pub trait RestApi {
     async fn send_get_trades(
         &self, _: RestDispatch,
         config: &MarketConfig,
-        start_time: MicroSec,
-        end_time: MicroSec,
-        page: &RestPage
+        _start_time: MicroSec,
+        _end_time: MicroSec,
+        _page: &RestPage
     ) -> anyhow::Result<(Vec<Trade>, RestPage)> {
         let ccxt = self.get_ccxt_handle();
 

@@ -65,7 +65,7 @@ where
 
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[pyclass]
+#[pyclass(from_py_object)]
 pub struct BybitRestResponse {
     #[serde(rename="retCode")]
     pub return_code: i64,
@@ -86,7 +86,7 @@ impl BybitRestResponse {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[pyclass]
+#[pyclass(from_py_object)]
 pub struct BybitRestBoard {
     #[serde(rename = "ts")]
     pub timestamp: BybitTimestamp,
@@ -119,7 +119,7 @@ impl Into<BoardTransfer> for BybitRestBoard {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[pyclass]
+#[pyclass(from_py_object)]
 pub struct BybitKline {
     pub timestamp: BybitTimestamp,
     pub open: Decimal,
@@ -199,7 +199,7 @@ impl BybitKline {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[pyclass]
+#[pyclass(from_py_object)]
 pub struct BybitKlines {
     category: String,
     symbol: String,
@@ -291,7 +291,7 @@ impInto<Vec<Trade>> for BybitKlines {
 */
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[pyclass]
+#[pyclass(from_py_object)]
 pub struct BybitKlinesResponse {
     #[serde(rename = "category")]
     category: String,
@@ -332,7 +332,7 @@ impl Into<Vec<Kline>> for BybitKlinesResponse {
 
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[pyclass]
+#[pyclass(from_py_object)]
 pub struct BybitTrade {
     #[serde(rename = "execId")]
     pub exec_id: String,
@@ -352,7 +352,7 @@ pub struct BybitTrade {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[pyclass]
+#[pyclass(from_py_object)]
 pub struct BybitTradeResponse {
     pub category: String,
     #[serde(rename = "list")]
@@ -429,7 +429,7 @@ impl Into<Vec<Trade>> for BybitTradeResponse {
 */
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[pyclass]
+#[pyclass(from_py_object)]
 pub struct BybitOrderStatus {
     #[serde(default)]
     pub category: String,
@@ -548,7 +548,7 @@ impl Into<Order> for &BybitOrderStatus {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[pyclass]
+#[pyclass(from_py_object)]
 pub struct BybitMultiOrderStatus {
     pub list: Vec<BybitOrderStatus>,
     pub nextPageCursor: String,
@@ -571,7 +571,7 @@ impl Into<Vec<Order>> for BybitMultiOrderStatus {
 }
 
 #[derive(Debug, Clone)]
-#[pyclass]
+#[pyclass(from_py_object)]
 pub struct BybitAccountInformation {}
 
 /*------------- WS --------------------------- */

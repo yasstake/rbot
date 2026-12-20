@@ -17,7 +17,7 @@ use async_stream::stream;
 
 use crate::common::{env_rbot_multicast_addr, env_rbot_multicast_port, MarketMessage};
 
-#[pyclass]
+#[pyclass(from_py_object)]
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct BroadcastMessage {
     pub exchange: String,
