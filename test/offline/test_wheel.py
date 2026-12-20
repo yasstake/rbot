@@ -8,7 +8,7 @@ import tempfile
 import unittest
 from types import SimpleNamespace
 
-from rbot import OrderStatus, MarketCatalog, Binance, Bitbank, Bybit, Hyperliquid, ExecuteMode, ExchangeConfig, FeeType, MarketConfig, Runner, Session, set_data_root
+from rbot import OrderSide, OrderStatus, MarketCatalog, Binance, Bitbank, Bybit, Hyperliquid, ExecuteMode, ExchangeConfig, FeeType, MarketConfig, Runner, Session, set_data_root
 
 
 class OfflineSessionTest(unittest.TestCase):
@@ -176,6 +176,55 @@ class OfflineSessionTest(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "trades_range.*unsupported"):
                 market._download_range(0, 0, False)
 
+    def test_hyperliquid_history_backtest(self):
+        import json
+        from pathlib import Path
+        from datetime import datetime, timezone
+        day_us = 86400_000000
+        day = (int(datetime.now(timezone.utc).timestamp() * 1e6) // day_us - 3) * day_us
+        with tempfile.TemporaryDirectory() as directory:
+            set_data_root(directory)
+            folder = Path(directory) / "node_fills_by_block" / "day"
+            folder.mkdir(parents=True)
+            lines = []
+            for i in range(288):  # a fill every 5 minutes, both sides, plus another coin
+                fill = dict(coin="SOL", px=str(100 + i % 7), sz="1.5", side="B" if i % 2 else "A",
+                            time=(day // 1000) + i * 300_000 + 1, tid=i + 1, crossed=True, oid=i)
+                events = [["0xtaker", fill], ["0xmaker", dict(fill, crossed=False, side="A")],
+                          ["0xother", dict(fill, coin="ETH", tid=10_000 + i)]]
+                lines.append(json.dumps(dict(local_time="", block_time="", block_number=i, events=events)))
+            (folder / "0").write_text("\n".join(lines))
+
+            exchange = Hyperliquid()
+            market = exchange.open_market("SOL/USDC:USDC")
+            self.assertEqual(market.archive_recorded(), [])
+            reports = market.import_node_fills(str(folder.parent))
+            self.assertEqual([(r["status"], r["records"], r["hours"]) for r in reports],
+                             [("archived", "288", "24")])
+            self.assertEqual(market.import_node_fills(str(folder))[0]["status"], "exists")
+            self.assertEqual(market.archive_info, (day, day + day_us))
+            with self.assertRaisesRegex(RuntimeError, "publishes a trade archive"):
+                Binance().open_market("BTC/USDT").archive_recorded()
+
+            class Agent:
+                def __init__(self):
+                    self.ticks = 0
+                    self.seen = []
+                    self.orders = []
+                def on_backtest_trade(self, trade):
+                    self.seen.append(trade.id)
+                def on_tick(self, session, side, price, size):
+                    self.ticks += 1
+                    if self.ticks in (10, 200):
+                        self.orders += session.market_order("Buy" if self.ticks == 10 else "Sell", Decimal("1"))
+            agent = Agent()
+            session = Runner().back_test(exchange=exchange, market=market, agent=agent,
+                                         start_time=day, end_time=day + day_us - 1)
+            self.assertEqual(agent.seen, [str(i + 1) for i in range(288)])
+            self.assertEqual(agent.ticks, 287)  # the first trade warms the session up
+            self.assertEqual(session.position, 0)
+            self.assertEqual([o.order_side for o in agent.orders], [OrderSide.Buy, OrderSide.Sell])
+
     def test_ccxt_identity(self):
         exchange = Bybit()
         config = ExchangeConfig.open_exchange_market("bybit", "BTC/USDT")
@@ -185,7 +234,9 @@ class OfflineSessionTest(unittest.TestCase):
             exchange.capabilities("BTCUSDT")
         market = SimpleNamespace(config=ExchangeConfig.open_exchange_market("bybit", "BTC/USDT"))
         agent = SimpleNamespace(on_tick=lambda *args: None)
-        with self.assertRaisesRegex(RuntimeError, "archive.*spot archive"):
+        # download() skips the archive Bybit spot declares unsupported, so the
+        # requirement check passes and the run reaches the (fake) market.
+        with self.assertRaisesRegex(AttributeError, "open_market_stream"):
             Runner().dry_run(exchange=exchange, market=market, agent=agent)
 
     def test_shared_bindings(self):

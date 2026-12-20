@@ -267,7 +267,9 @@ impl TradeDb {
             production,
         );
 
-        let create_new = Self::is_db_file_exsist(&db_path);
+        // The schema used to be created only when the file already existed, so a
+        // brand-new DB had no `trades` table until the next process opened it.
+        let create_new = !Self::is_db_file_exsist(&db_path);
 
         let conn = Connection::open(db_path)?;
 
@@ -286,9 +288,7 @@ impl TradeDb {
             handle: None,
         };
 
-        if create_new {
-            db.create_table_if_not_exists()?;
-        }
+        db.create_table_if_not_exists()?;
 
         Ok(db)
     }

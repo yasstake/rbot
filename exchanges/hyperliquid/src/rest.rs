@@ -84,7 +84,7 @@ impl RestApi for HyperliquidRestApi {
             return caps;
         }
         caps.enable(&[BoardSnapshot, BoardStream, TradeStream, Klines])
-            .reject(Archive, "Hyperliquid has no public trade archive; record with the market stream")
+            .reject(Archive, "Hyperliquid has no public trade archive; record with the market stream and use archive_recorded() or import_node_fills()")
             .reject(RecentTrades, "Hyperliquid has no public recent-trades REST endpoint")
             .reject(TradesRange, "only candle-based range backfill is available")
             .reject(SwapQuote, "order book exchange")

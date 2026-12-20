@@ -3177,6 +3177,7 @@ dependencies = [
  "anyhow",
  "futures",
  "log",
+ "lz4_flex",
  "polars",
  "pyo3",
  "pyo3-polars",
@@ -3187,6 +3188,7 @@ dependencies = [
  "rust_decimal_macros",
  "serde",
  "serde_json",
+ "tempfile",
  "tokio",
 ]
 

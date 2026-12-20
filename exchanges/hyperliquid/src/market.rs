@@ -90,6 +90,29 @@ rbot_market::python_market! { HyperliquidMarket, HyperliquidPublicWsClient,
     pub fn new(server_config: &ExchangeConfig, config: &MarketConfig) -> Self {
         BLOCK_ON(async { Self::async_new(server_config, config).await.unwrap() })
     }
+
+    /// Build archive days from Hyperliquid node fill files that the user
+    /// downloaded from `s3://hl-mainnet-node-data` (requester pays). `path` is
+    /// one file or a directory read recursively; `.lz4` files are decompressed.
+    /// Returns one report per UTC day, as `archive_recorded` does.
+    #[pyo3(signature = (path, *, force=false, allow_partial=false))]
+    pub fn import_node_fills(
+        &mut self,
+        path: std::path::PathBuf,
+        force: bool,
+        allow_partial: bool,
+    ) -> anyhow::Result<Vec<rbot_lib::db::DayReport>> {
+        let mut reader = crate::node_fills::NodeFillReader::new(&self.config.trade_symbol);
+        let files = crate::node_fills::node_fill_files(&path)?;
+        anyhow::ensure!(!files.is_empty(), "no node fill files under {}", path.display());
+        for file in files {
+            reader.add_file(&file)?;
+        }
+        let mut archive = self.db.lock().map_err(|_| anyhow::anyhow!("db get lock error"))?.get_archive();
+        let reports = archive.write_local_trades(reader.into_trades(), force, allow_partial)?;
+        self.db.lock().map_err(|_| anyhow::anyhow!("db get lock error"))?.set_archive(archive);
+        Ok(reports)
+    }
 }
 
 rbot_market::market_adapter! { HyperliquidMarket, HyperliquidRestApi, HyperliquidPublicWsClient, HYPERLIQUID_BOARD_DEPTH, StreamSnapshot,

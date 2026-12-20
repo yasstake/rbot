@@ -11,6 +11,7 @@ rbot_market = { workspace = true }
 anyhow = { workspace = true }
 futures = { workspace = true }
 log = { workspace = true }
+lz4_flex = "0.14"
 polars = { workspace = true }
 pyo3 = { workspace = true }
 pyo3-polars = { workspace = true }
@@ -21,3 +22,4 @@ tokio = { workspace = true }
 
 [dev-dependencies]
 rust_decimal_macros = { workspace = true }
+tempfile = { workspace = true }

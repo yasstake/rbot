@@ -269,6 +269,14 @@ macro_rules! python_market {
                 lock.verify_data(start, end)
             }
 
+            /// Archive the trades recorded in the DB, one parquet file per
+            /// completed UTC day, for exchanges without a public archive.
+            #[pyo3(signature = (start=0, end=0, *, force=false, allow_partial=false))]
+            fn archive_recorded(&mut self, start: MicroSec, end: MicroSec, force: bool, allow_partial: bool)
+                -> anyhow::Result<Vec<rbot_lib::db::DayReport>> {
+                MarketImpl::archive_recorded(self, start, end, force, allow_partial)
+            }
+
             #[pyo3(signature = (start, end, *, include_unverified=false))]
             fn repair_data(&mut self, start: MicroSec, end: MicroSec, include_unverified: bool)
                 -> anyhow::Result<Vec<rbot_lib::db::DayReport>> {
