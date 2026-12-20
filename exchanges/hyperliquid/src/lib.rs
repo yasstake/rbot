@@ -12,6 +12,7 @@ mod market;
 mod message;
 pub mod node_fills;
 mod rest;
+pub mod trading;
 mod ws;
 
 pub use market::*;

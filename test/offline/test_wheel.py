@@ -149,15 +149,19 @@ class OfflineSessionTest(unittest.TestCase):
 
     def test_hyperliquid_market_data(self):
         data = {"board_snapshot", "board_stream", "trade_stream", "klines"}
+        trading = {"limit_order", "market_order", "cancel_order", "open_orders",
+                   "client_order_id", "account", "user_stream"}
         declined = {"archive", "recent_trades", "trades_range", "swap_quote"}
         for production in (False, True):
             with self.subTest(production=production):
                 exchange = Hyperliquid(production)
                 self.assertIs(exchange.production, production)
+                # orders are verified on testnet only
+                supported = data if production else data | trading
                 for symbol in ("BTC/USDC:USDC", "HYPE/USDC"):
                     caps = exchange.capabilities(symbol)
                     for key, entry in caps.items():
-                        code = ("supported" if key in data
+                        code = ("supported" if key in supported
                                 else "unsupported" if key in declined else "unverified")
                         self.assertEqual(entry["code"], code, (symbol, key))
                 config = ExchangeConfig.open_exchange_market("hyperliquid", "BTC/USDC:USDC")
@@ -167,8 +171,9 @@ class OfflineSessionTest(unittest.TestCase):
                 with self.assertRaisesRegex(Exception, "significant figures"):
                     config.validate_limit_order("Buy", Decimal("95123.5"), Decimal("0.001"))
                 exchange.enable_order_with_my_own_risk = True
-                with self.assertRaisesRegex(RuntimeError, "limit_order.*unverified"):
-                    exchange.limit_order(config, "Buy", 95000, 0.001)
+                if production:
+                    with self.assertRaisesRegex(RuntimeError, "limit_order.*unverified"):
+                        exchange.limit_order(config, "Buy", 95000, 0.001)
         with tempfile.TemporaryDirectory() as directory:
             set_data_root(directory)
             market = Hyperliquid().open_market("BTC/USDC:USDC")

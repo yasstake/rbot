@@ -1,14 +1,28 @@
 // Copyright(c) 2026. yasstake. All rights reserved.
 
+use std::collections::HashMap;
+
 use anyhow::Context as _;
+use once_cell::sync::Lazy;
 use rbot_lib::common::{
-    matches_ccxt_market, BoardTransfer, ExchangeConfig, Kline, MarketConfig, MicroSec, FLOOR_SEC,
-    MICRO_SECOND,
+    matches_ccxt_market, AccountCoins, BoardTransfer, ExchangeConfig, Kline, MarketConfig,
+    MicroSec, Order, OrderSide, OrderType, FLOOR_SEC, MICRO_SECOND, NOW,
 };
 use rbot_lib::net::{rest_post, Capabilities, RestApi, RestDispatch, RestPage};
+use rbot_wallet::hyperliquid::{
+    exchange_request, sign_l1_action, wire_decimal, Action, CancelWire, Grouping, OrderTypeWire,
+    OrderWire, Tif,
+};
+use rbot_wallet::{EvmWallet, NonceCounter};
+use rust_decimal::Decimal;
 use serde::de::DeserializeOwned;
 
 use crate::message::{HyperliquidBook, HyperliquidCandle};
+use crate::trading;
+
+/// One nonce sequence for the process. Hyperliquid wants one API wallet per
+/// process, and a shared counter keeps two exchange objects from colliding.
+static NONCE: Lazy<NonceCounter> = Lazy::new(NonceCounter::new);
 
 /// Categories this adapter serves. HIP-3 builder markets are not in the catalog yet.
 const CATEGORIES: [&str; 2] = ["linear", "spot"];
@@ -16,13 +30,61 @@ const KLINE_SEC: i64 = 60;
 
 pub struct HyperliquidRestApi {
     server_config: ExchangeConfig,
+    /// Coin name -> asset id, loaded from `meta` / `spotMeta` on first use.
+    assets: tokio::sync::Mutex<Option<HashMap<String, u32>>>,
 }
 
 impl HyperliquidRestApi {
     pub fn new(server_config: &ExchangeConfig) -> Self {
         Self {
             server_config: server_config.clone(),
+            assets: tokio::sync::Mutex::new(None),
         }
+    }
+
+    /// Account address: `HYPERLIQUID_API_KEY`. Queries use it.
+    pub fn user(&self) -> anyhow::Result<String> {
+        let user = self.server_config.get_api_key().extract();
+        anyhow::ensure!(!user.is_empty(), "set HYPERLIQUID_API_KEY to the account address");
+        Ok(user.to_ascii_lowercase())
+    }
+
+    /// API wallet: `HYPERLIQUID_API_SECRET`. It signs, and cannot withdraw.
+    fn wallet(&self) -> anyhow::Result<EvmWallet> {
+        let key = self.server_config.get_api_secret().extract();
+        anyhow::ensure!(!key.is_empty(), "set HYPERLIQUID_API_SECRET to the API wallet private key");
+        EvmWallet::from_private_key(&key)
+    }
+
+    pub async fn asset_id(&self, coin: &str) -> anyhow::Result<u32> {
+        let mut cache = self.assets.lock().await;
+        if cache.is_none() {
+            let meta = self.info::<serde_json::Value>(serde_json::json!({"type": "meta"})).await?;
+            let spot = self.info::<serde_json::Value>(serde_json::json!({"type": "spotMeta"})).await?;
+            *cache = Some(trading::asset_ids(meta, spot)?);
+        }
+        cache
+            .as_ref()
+            .and_then(|ids| ids.get(coin).copied())
+            .with_context(|| format!("Hyperliquid has no asset {coin}"))
+    }
+
+    /// Sign and send an L1 action to `/exchange`.
+    async fn exchange(&self, action: &Action) -> anyhow::Result<serde_json::Value> {
+        let wallet = self.wallet()?;
+        let nonce = NONCE.next()?;
+        let mainnet = self.server_config.is_production();
+        let signature = sign_l1_action(&wallet, action, None, nonce, None, mainnet)?;
+        let body = exchange_request(action, nonce, &signature, None, None);
+        let text = rest_post(
+            &self.server_config.get_private_api(),
+            "/exchange",
+            vec![("Content-Type", "application/json")],
+            &body.to_string(),
+        )
+        .await
+        .context("Hyperliquid exchange request")?;
+        serde_json::from_str(&text).with_context(|| format!("Hyperliquid exchange response {text}"))
     }
 
     async fn info<T: DeserializeOwned>(&self, body: serde_json::Value) -> anyhow::Result<T> {
@@ -73,9 +135,10 @@ impl RestApi for HyperliquidRestApi {
         use rbot_lib::net::Capability::*;
         let exchange = self.server_config.get_exchange_name();
         let caps = Capabilities::new(&exchange, config);
+        // Orders are verified on testnet only; mainnet follows in phase 5.
+        let trading = !self.server_config.is_production();
         let Some(c) = config else {
-            // Account-wide operations arrive with order support (phase 3).
-            return caps;
+            return if trading { caps.enable(&[Account]) } else { caps };
         };
         if !exchange.eq_ignore_ascii_case(&c.exchange_name)
             || !matches_ccxt_market(c)
@@ -83,6 +146,11 @@ impl RestApi for HyperliquidRestApi {
         {
             return caps;
         }
+        let caps = if trading {
+            caps.enable(&[LimitOrder, MarketOrder, CancelOrder, OpenOrders, ClientOrderId, Account, UserStream])
+        } else {
+            caps
+        };
         caps.enable(&[BoardSnapshot, BoardStream, TradeStream, Klines])
             .reject(Archive, "Hyperliquid has no public trade archive; record with the market stream and use archive_recorded() or import_node_fills()")
             .reject(RecentTrades, "Hyperliquid has no public recent-trades REST endpoint")
@@ -139,6 +207,112 @@ impl RestApi for HyperliquidRestApi {
     fn klines_width(&self) -> i64 {
         KLINE_SEC
     }
+
+    async fn send_new_order(
+        &self,
+        _: RestDispatch,
+        config: &MarketConfig,
+        side: OrderSide,
+        price: Decimal,
+        size: Decimal,
+        order_type: OrderType,
+        client_order_id: Option<&str>,
+    ) -> anyhow::Result<Vec<Order>> {
+        let coin = config.trade_symbol.as_str();
+        let asset = self.asset_id(coin).await?;
+        let (price, tif) = match order_type {
+            OrderType::Limit => (price, Tif::Gtc),
+            OrderType::Market => {
+                let book = self.get_board_snapshot(config).await?;
+                let best = match side {
+                    OrderSide::Buy => book.asks.first(),
+                    _ => book.bids.first(),
+                }
+                .map(|item| item.price)
+                .context("empty order book")?;
+                (config.round_price(trading::market_order_price(side, best)?)?, Tif::Ioc)
+            }
+            OrderType::Unknown => anyhow::bail!("unknown order type"),
+        };
+        let cloid = client_order_id.map(trading::register_client_id);
+        let action = Action::Order {
+            orders: vec![OrderWire {
+                a: asset,
+                b: side == OrderSide::Buy,
+                p: wire_decimal(price),
+                s: wire_decimal(size),
+                r: false,
+                t: OrderTypeWire::Limit { tif },
+                c: cloid,
+            }],
+            grouping: Grouping::Na,
+        };
+        let reply = self.exchange(&action).await?;
+        let placed = trading::PlacedOrder {
+            coin,
+            side,
+            order_type,
+            price,
+            size,
+            client_order_id: client_order_id.unwrap_or(""),
+            now: NOW(),
+        };
+        Ok(vec![trading::parse_order_reply(&reply, &placed)?])
+    }
+
+    async fn send_cancel_order(
+        &self,
+        _: RestDispatch,
+        config: &MarketConfig,
+        order_id: &str,
+    ) -> anyhow::Result<Order> {
+        let oid: u64 = order_id.parse().context("Hyperliquid order ids are numbers")?;
+        let asset = self.asset_id(&config.trade_symbol).await?;
+        let reply = self.exchange(&Action::Cancel { cancels: vec![CancelWire { a: asset, o: oid }] }).await?;
+        trading::check_cancel_reply(&reply)?;
+        self.query_order(serde_json::json!(oid))
+            .await?
+            .context("canceled order not found")
+    }
+
+    async fn send_lookup_order(
+        &self,
+        _: RestDispatch,
+        _config: &MarketConfig,
+        id: &str,
+        by_client: bool,
+    ) -> anyhow::Result<Option<Order>> {
+        let key = if by_client {
+            serde_json::json!(trading::register_client_id(id))
+        } else {
+            serde_json::json!(id.parse::<u64>().context("Hyperliquid order ids are numbers")?)
+        };
+        self.query_order(key).await
+    }
+
+    async fn send_open_orders(&self, _: RestDispatch, config: &MarketConfig) -> anyhow::Result<Vec<Order>> {
+        let raw = self
+            .info(serde_json::json!({"type": "frontendOpenOrders", "user": self.user()?}))
+            .await?;
+        trading::parse_open_orders(raw, &config.trade_symbol)
+    }
+
+    async fn send_get_account(&self, _: RestDispatch) -> anyhow::Result<AccountCoins> {
+        let user = self.user()?;
+        let perp = self.info(serde_json::json!({"type": "clearinghouseState", "user": user})).await?;
+        let spot = self.info(serde_json::json!({"type": "spotClearinghouseState", "user": user})).await?;
+        trading::parse_account(perp, spot)
+    }
+}
+
+impl HyperliquidRestApi {
+    /// `orderStatus` by oid (number) or cloid (hex string).
+    async fn query_order(&self, oid: serde_json::Value) -> anyhow::Result<Option<Order>> {
+        let raw = self
+            .info(serde_json::json!({"type": "orderStatus", "user": self.user()?, "oid": oid}))
+            .await?;
+        trading::parse_order_status(raw)
+    }
 }
 
 #[cfg(test)]
@@ -165,7 +339,7 @@ mod tests {
             for op in [Capability::Archive, Capability::RecentTrades, Capability::TradesRange] {
                 assert!(matches!(caps.support(op), Support::Unsupported(_)), "{symbol} {op:?}");
             }
-            // Orders arrive in a later phase.
+            // Mainnet orders are verified in a later phase.
             for op in [Capability::LimitOrder, Capability::MarketOrder, Capability::Account] {
                 assert_eq!(caps.support(op), Support::Unverified, "{symbol} {op:?}");
             }
@@ -175,6 +349,21 @@ mod tests {
         config.trade_symbol = "ETH".into();
         assert_eq!(api.capabilities(Some(&config)).support(Capability::BoardStream), Support::Unverified);
         assert_eq!(api.capabilities(None).support(Capability::Account), Support::Unverified);
+    }
+
+    #[test]
+    fn testnet_enables_orders() {
+        let api = HyperliquidRestApi::new(&ExchangeConfig::open("hyperliquid", false).unwrap());
+        let config = get_market_config("hyperliquid", "BTC/USDC:USDC").unwrap();
+        let caps = api.capabilities(Some(&config));
+        use Capability::*;
+        for op in [LimitOrder, MarketOrder, CancelOrder, OpenOrders, ClientOrderId, Account, UserStream] {
+            assert_eq!(caps.support(op), Support::Supported, "{op:?}");
+        }
+        for op in [Positions, Funding, Leverage, ScheduleCancel] {
+            assert_eq!(caps.support(op), Support::Unverified, "{op:?}");
+        }
+        assert_eq!(api.capabilities(None).support(Account), Support::Supported);
     }
 
     #[test]
@@ -214,5 +403,32 @@ mod tests {
         let end = rbot_lib::common::NOW();
         let (klines, _) = api.get_klines(&config, end - 3_600 * MICRO_SECOND, end, &RestPage::New).await.unwrap();
         assert!(!klines.is_empty());
+    }
+
+    /// Testnet only: a resting buy 20% under the best bid, looked up, listed
+    /// and cancelled. Needs HYPERLIQUID_API_KEY / HYPERLIQUID_API_SECRET for
+    /// a testnet account with an approved API wallet and some test USDC.
+    #[ignore = "requires testnet API keys and network access"]
+    #[tokio::test]
+    async fn live_testnet_limit_order_round_trip() {
+        use rbot_lib::common::{OrderSide, OrderStatus, OrderType};
+        let api = HyperliquidRestApi::new(&ExchangeConfig::open("hyperliquid", false).unwrap());
+        assert!(!api.get_exchange().is_production());
+        let config = api.get_exchange().open_market("ETH/USDC:USDC").unwrap();
+        let book = api.get_board_snapshot(&config).await.unwrap();
+        let price = config.round_price(book.bids[0].price * Decimal::new(8, 1)).unwrap();
+        let size = config.round_size(Decimal::new(20, 0) / price + config.size_unit).unwrap();
+        let placed = api
+            .new_order(&config, OrderSide::Buy, price, size, OrderType::Limit, Some("rbot-test-0001"))
+            .await
+            .unwrap();
+        let oid = placed[0].order_id.clone();
+        assert_eq!(placed[0].status, OrderStatus::New);
+        let found = api.lookup_order(&config, "rbot-test-0001", true).await.unwrap().unwrap();
+        assert_eq!(found.order_id, oid);
+        assert!(api.open_orders(&config).await.unwrap().iter().any(|o| o.order_id == oid));
+        let canceled = api.cancel_order(&config, &oid).await.unwrap();
+        assert_eq!(canceled.status, OrderStatus::Canceled);
+        assert!(!api.get_account().await.unwrap().coins.is_empty());
     }
 }

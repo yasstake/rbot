@@ -10,7 +10,7 @@ This file should be updated periodically to reflect the current state of the pro
 
 rbot is a Python crypto trading bot framework written in Rust, designed for tick-based backtesting and live trading. The core architecture includes:
 
-- **Exchange modules** (`exchanges/`) - Exchange-specific implementations. Binance, Bybit, Bitbank and Hyperliquid (market data and local history, see `doc/hyperliquid.md`) are built into the Python package; Bitflyer is a workspace member but not linked into `rbot`
+- **Exchange modules** (`exchanges/`) - Exchange-specific implementations. Binance, Bybit, Bitbank and Hyperliquid (market data, local history, testnet orders; see `doc/hyperliquid.md`) are built into the Python package; Bitflyer is a workspace member but not linked into `rbot`
 - **Core library** (`modules/rbot_lib/`) - Common utilities, database, networking components
 - **Session management** (`modules/rbot_session/`) - Trading session, order management, and Python interface
 - **Market data** (`modules/rbot_market/`) - Market data handling and abstraction
@@ -93,7 +93,7 @@ pytest -v test/
 - **Logger**: Stores execution results in Polars DataFrames for analysis
 
 ### DEX support
-- Plan: Hyperliquid perps first, then Aster. `exchanges/hyperliquid` has market data (phase 1) and local history (phase 2); orders come next on top of `rbot_wallet`
+- Plan: Hyperliquid perps first, then Aster. `exchanges/hyperliquid` has market data (phase 1), local history (phase 2) and testnet orders/account/user stream (phase 3, `trading.rs`); mainnet order capabilities stay unverified until phase 5
 - `MarketImpl::async_download` skips archive / recent trades when an adapter declares them unsupported (not when unverified); Runner dry_run/real_run only needs them declared
 - Without a public archive, archive days come from `market.archive_recorded()` (DB) or `HyperliquidMarket.import_node_fills()` (S3 node fill files); both go through `TradeArchive::write_local_day` (`modules/rbot_lib/src/db/archive/local.rs`)
 - Hyperliquid catalog entries carry `price_sig_figs = 5`; `scripts/catalog/generate.py::hyperliquid_price_rule` derives `price_unit` from szDecimals

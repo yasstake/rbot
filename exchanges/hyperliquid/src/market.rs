@@ -16,13 +16,13 @@ use rust_decimal::Decimal;
 
 use crate::{HyperliquidPublicWsClient, HyperliquidRestApi, HYPERLIQUID, HYPERLIQUID_BOARD_DEPTH};
 
-/// Hyperliquid exchange. Market data only for now: order methods are
-/// declared unverified and fail before any request is sent.
+/// Hyperliquid exchange. Orders, account and the user stream are enabled
+/// on testnet (`Hyperliquid(False)`); on mainnet they stay unverified and
+/// fail before any request is sent.
 #[pyclass]
 pub struct Hyperliquid {
     enable_order: bool,
     server_config: ExchangeConfig,
-    #[allow(dead_code)]
     user_handler: Option<rbot_market::ManagedStream>,
     user_feed: rbot_lib::common::UserFeed,
     api: HyperliquidRestApi,
@@ -72,6 +72,10 @@ impl OrderInterfaceImpl<HyperliquidRestApi> for Hyperliquid {
 
     fn get_enable_order_feature(&self) -> bool {
         self.enable_order
+    }
+
+    async fn connect_user_stream(&mut self, _: rbot_market::StreamDispatch) -> anyhow::Result<()> {
+        rbot_market::managed_user_stream!(self, crate::HyperliquidPrivateWsClient)
     }
 }
 
