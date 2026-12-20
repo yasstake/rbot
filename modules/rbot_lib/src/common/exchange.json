@@ -110787,8 +110787,8 @@
             "public_api": "https://api.hyperliquid.xyz",
             "private_api": "https://api.hyperliquid.xyz",
             "historical_web_base": "",
-            "public_ws_server": "",
-            "private_ws_server": ""
+            "public_ws_server": "wss://api.hyperliquid.xyz/ws",
+            "private_ws_server": "wss://api.hyperliquid.xyz/ws"
         },
         "testnet": {
             "exchange_name": "hyperliquid",
@@ -110796,8 +110796,8 @@
             "public_api": "https://api.hyperliquid-testnet.xyz",
             "private_api": "https://api.hyperliquid-testnet.xyz",
             "historical_web_base": "",
-            "public_ws_server": "",
-            "private_ws_server": ""
+            "public_ws_server": "wss://api.hyperliquid-testnet.xyz/ws",
+            "private_ws_server": "wss://api.hyperliquid-testnet.xyz/ws"
         },
         "markets": [
             {
@@ -110810,10 +110810,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 1.0,
                 "min_size": 1.0,
-                "price_unit": 1e-05,
+                "price_unit": "0.00000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": ""
+                "settle_currency": "",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "HFUN/USDC",
@@ -110825,10 +110826,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.01,
                 "min_size": 0.01,
-                "price_unit": 0.001,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": ""
+                "settle_currency": "",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "LICK/USDC",
@@ -110840,10 +110842,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 1.0,
                 "min_size": 1.0,
-                "price_unit": 1e-08,
+                "price_unit": "0.00000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": ""
+                "settle_currency": "",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "MANLET/USDC",
@@ -110855,10 +110858,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 1.0,
                 "min_size": 1.0,
-                "price_unit": 1e-06,
+                "price_unit": "0.00000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": ""
+                "settle_currency": "",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "JEFF/USDC",
@@ -110870,10 +110874,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 1.0,
                 "min_size": 1.0,
-                "price_unit": 0.001,
+                "price_unit": "0.00000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": ""
+                "settle_currency": "",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "SIX/USDC",
@@ -110885,10 +110890,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.01,
                 "min_size": 0.01,
-                "price_unit": 1e-05,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": ""
+                "settle_currency": "",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "WAGMI/USDC",
@@ -110900,10 +110906,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.01,
                 "min_size": 0.01,
-                "price_unit": 1e-06,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": ""
+                "settle_currency": "",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "CAPPY/USDC",
@@ -110915,10 +110922,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 1.0,
                 "min_size": 1.0,
-                "price_unit": 1e-08,
+                "price_unit": "0.00000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": ""
+                "settle_currency": "",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "POINTS/USDC",
@@ -110930,10 +110938,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 1.0,
                 "min_size": 1.0,
-                "price_unit": 1e-06,
+                "price_unit": "0.00000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": ""
+                "settle_currency": "",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "TRUMP/USDC",
@@ -110945,10 +110954,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.01,
                 "min_size": 0.01,
-                "price_unit": 1e-06,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": ""
+                "settle_currency": "",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "GMEOW/USDC",
@@ -110960,10 +110970,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 1.0,
                 "min_size": 1.0,
-                "price_unit": 1e-08,
+                "price_unit": "0.00000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": ""
+                "settle_currency": "",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "PEPE/USDC",
@@ -110975,10 +110986,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.01,
                 "min_size": 0.01,
-                "price_unit": 1e-06,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": ""
+                "settle_currency": "",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "XULIAN/USDC",
@@ -110990,10 +111002,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 1.0,
                 "min_size": 1.0,
-                "price_unit": 1e-08,
+                "price_unit": "0.00000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": ""
+                "settle_currency": "",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "RUG/USDC",
@@ -111005,10 +111018,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 1.0,
                 "min_size": 1.0,
-                "price_unit": 1e-07,
+                "price_unit": "0.00000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": ""
+                "settle_currency": "",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "ILIENS/USDC",
@@ -111020,10 +111034,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 1.0,
                 "min_size": 1.0,
-                "price_unit": 1e-08,
+                "price_unit": "0.00000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": ""
+                "settle_currency": "",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "FUCKY/USDC",
@@ -111035,10 +111050,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.01,
                 "min_size": 0.01,
-                "price_unit": 1e-06,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": ""
+                "settle_currency": "",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "CZ/USDC",
@@ -111050,10 +111066,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.01,
                 "min_size": 0.01,
-                "price_unit": 1e-05,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": ""
+                "settle_currency": "",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "BAGS/USDC",
@@ -111065,10 +111082,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 1.0,
                 "min_size": 1.0,
-                "price_unit": 1e-08,
+                "price_unit": "0.00000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": ""
+                "settle_currency": "",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "ANSEM/USDC",
@@ -111080,10 +111098,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 1.0,
                 "min_size": 1.0,
-                "price_unit": 1e-06,
+                "price_unit": "0.00000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": ""
+                "settle_currency": "",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "TATE/USDC",
@@ -111095,10 +111114,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 1.0,
                 "min_size": 1.0,
-                "price_unit": 1e-06,
+                "price_unit": "0.00000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": ""
+                "settle_currency": "",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "PUMP/USDC",
@@ -111110,10 +111130,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 1.0,
                 "min_size": 1.0,
-                "price_unit": 1e-08,
+                "price_unit": "0.00000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": ""
+                "settle_currency": "",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "KOBE/USDC",
@@ -111125,10 +111146,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 1.0,
                 "min_size": 1.0,
-                "price_unit": 1e-08,
+                "price_unit": "0.00000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": ""
+                "settle_currency": "",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "HAPPY/USDC",
@@ -111140,10 +111162,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.01,
                 "min_size": 0.01,
-                "price_unit": 1e-05,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": ""
+                "settle_currency": "",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "SCHIZO/USDC",
@@ -111155,10 +111178,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.01,
                 "min_size": 0.01,
-                "price_unit": 0.0001,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": ""
+                "settle_currency": "",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "SELL/USDC",
@@ -111170,10 +111194,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 1.0,
                 "min_size": 1.0,
-                "price_unit": 1e-08,
+                "price_unit": "0.00000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": ""
+                "settle_currency": "",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "BIGBEN/USDC",
@@ -111185,10 +111210,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.01,
                 "min_size": 0.01,
-                "price_unit": 1e-06,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": ""
+                "settle_currency": "",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "CATNIP/USDC",
@@ -111200,10 +111226,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.01,
                 "min_size": 0.01,
-                "price_unit": 1e-06,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": ""
+                "settle_currency": "",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "HBOOST/USDC",
@@ -111215,10 +111242,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 1.0,
                 "min_size": 1.0,
-                "price_unit": 1e-08,
+                "price_unit": "0.00000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": ""
+                "settle_currency": "",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "SUCKY/USDC",
@@ -111230,10 +111258,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 1.0,
                 "min_size": 1.0,
-                "price_unit": 1e-08,
+                "price_unit": "0.00000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": ""
+                "settle_currency": "",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "GUP/USDC",
@@ -111245,10 +111274,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.01,
                 "min_size": 0.01,
-                "price_unit": 1e-06,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": ""
+                "settle_currency": "",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "FARMED/USDC",
@@ -111260,10 +111290,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.01,
                 "min_size": 0.01,
-                "price_unit": 1e-06,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": ""
+                "settle_currency": "",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "GPT/USDC",
@@ -111275,10 +111306,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.01,
                 "min_size": 0.01,
-                "price_unit": 1e-06,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": ""
+                "settle_currency": "",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "PURRPS/USDC",
@@ -111290,10 +111322,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 1.0,
                 "min_size": 1.0,
-                "price_unit": 1e-08,
+                "price_unit": "0.00000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": ""
+                "settle_currency": "",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "BID/USDC",
@@ -111305,10 +111338,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 1.0,
                 "min_size": 1.0,
-                "price_unit": 1e-08,
+                "price_unit": "0.00000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": ""
+                "settle_currency": "",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "HODL/USDC",
@@ -111320,10 +111354,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.01,
                 "min_size": 0.01,
-                "price_unit": 1e-06,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": ""
+                "settle_currency": "",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "VEGAS/USDC",
@@ -111335,10 +111370,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.01,
                 "min_size": 0.01,
-                "price_unit": 1e-05,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": ""
+                "settle_currency": "",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "ASI/USDC",
@@ -111350,10 +111386,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.01,
                 "min_size": 0.01,
-                "price_unit": 1e-06,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": ""
+                "settle_currency": "",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "VAPOR/USDC",
@@ -111365,10 +111402,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 1.0,
                 "min_size": 1.0,
-                "price_unit": 1e-07,
+                "price_unit": "0.00000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": ""
+                "settle_currency": "",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "PANDA/USDC",
@@ -111380,10 +111418,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 1.0,
                 "min_size": 1.0,
-                "price_unit": 1e-07,
+                "price_unit": "0.00000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": ""
+                "settle_currency": "",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "PILL/USDC",
@@ -111395,10 +111434,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.01,
                 "min_size": 0.01,
-                "price_unit": 1e-06,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": ""
+                "settle_currency": "",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "ADHD/USDC",
@@ -111410,10 +111450,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 1.0,
                 "min_size": 1.0,
-                "price_unit": 1e-07,
+                "price_unit": "0.00000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": ""
+                "settle_currency": "",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "FUN/USDC",
@@ -111425,10 +111466,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.1,
                 "min_size": 0.1,
-                "price_unit": 1e-06,
+                "price_unit": "0.0000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": ""
+                "settle_currency": "",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "LADY/USDC",
@@ -111440,10 +111482,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.01,
                 "min_size": 0.01,
-                "price_unit": 1e-06,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": ""
+                "settle_currency": "",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "MOG/USDC",
@@ -111455,10 +111498,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.01,
                 "min_size": 0.01,
-                "price_unit": 1e-06,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": ""
+                "settle_currency": "",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "HPEPE/USDC",
@@ -111470,10 +111514,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 1.0,
                 "min_size": 1.0,
-                "price_unit": 1e-07,
+                "price_unit": "0.00000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": ""
+                "settle_currency": "",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "JEET/USDC",
@@ -111485,10 +111530,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 1.0,
                 "min_size": 1.0,
-                "price_unit": 1e-08,
+                "price_unit": "0.00000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": ""
+                "settle_currency": "",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "DROP/USDC",
@@ -111500,10 +111546,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.01,
                 "min_size": 0.01,
-                "price_unit": 1e-06,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": ""
+                "settle_currency": "",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "MBAPPE/USDC",
@@ -111515,10 +111562,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.01,
                 "min_size": 0.01,
-                "price_unit": 1e-06,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": ""
+                "settle_currency": "",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "TEST/USDC",
@@ -111530,10 +111578,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 1.0,
                 "min_size": 1.0,
-                "price_unit": 1e-08,
+                "price_unit": "0.00000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": ""
+                "settle_currency": "",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "RAGE/USDC",
@@ -111545,10 +111594,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.01,
                 "min_size": 0.01,
-                "price_unit": 1e-06,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": ""
+                "settle_currency": "",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "FRAC/USDC",
@@ -111560,10 +111610,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.1,
                 "min_size": 0.1,
-                "price_unit": 1e-06,
+                "price_unit": "0.0000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": ""
+                "settle_currency": "",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "ATEHUN/USDC",
@@ -111575,10 +111626,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.01,
                 "min_size": 0.01,
-                "price_unit": 0.0001,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": ""
+                "settle_currency": "",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "COZY/USDC",
@@ -111590,10 +111642,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.01,
                 "min_size": 0.01,
-                "price_unit": 1e-05,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": ""
+                "settle_currency": "",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "ARI/USDC",
@@ -111605,10 +111658,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.01,
                 "min_size": 0.01,
-                "price_unit": 1e-06,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": ""
+                "settle_currency": "",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "WASH/USDC",
@@ -111620,10 +111674,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.01,
                 "min_size": 0.01,
-                "price_unit": 1e-05,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": ""
+                "settle_currency": "",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "ANT/USDC",
@@ -111635,10 +111690,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.01,
                 "min_size": 0.01,
-                "price_unit": 1e-06,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": ""
+                "settle_currency": "",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "NFT/USDC",
@@ -111650,10 +111706,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.01,
                 "min_size": 0.01,
-                "price_unit": 1e-05,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": ""
+                "settle_currency": "",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "RICH/USDC",
@@ -111665,10 +111722,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.01,
                 "min_size": 0.01,
-                "price_unit": 1e-05,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": ""
+                "settle_currency": "",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "LORA/USDC",
@@ -111680,10 +111738,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.01,
                 "min_size": 0.01,
-                "price_unit": 1e-06,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": ""
+                "settle_currency": "",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "CATBAL/USDC",
@@ -111695,10 +111754,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.01,
                 "min_size": 0.01,
-                "price_unit": 0.0001,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": ""
+                "settle_currency": "",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "TJIF/USDC",
@@ -111710,10 +111770,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.01,
                 "min_size": 0.01,
-                "price_unit": 1e-05,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": ""
+                "settle_currency": "",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "GUESS/USDC",
@@ -111725,10 +111786,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.01,
                 "min_size": 0.01,
-                "price_unit": 1e-06,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": ""
+                "settle_currency": "",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "MAXI/USDC",
@@ -111740,10 +111802,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.01,
                 "min_size": 0.01,
-                "price_unit": 1e-05,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": ""
+                "settle_currency": "",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "NMTD/USDC",
@@ -111755,10 +111818,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.01,
                 "min_size": 0.01,
-                "price_unit": 1e-05,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": ""
+                "settle_currency": "",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "HPUMP/USDC",
@@ -111770,10 +111834,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.01,
                 "min_size": 0.01,
-                "price_unit": 1e-05,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": ""
+                "settle_currency": "",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "PIGEON/USDC",
@@ -111785,10 +111850,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.01,
                 "min_size": 0.01,
-                "price_unit": 1e-05,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": ""
+                "settle_currency": "",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "RISE/USDC",
@@ -111800,10 +111866,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.01,
                 "min_size": 0.01,
-                "price_unit": 1e-06,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": ""
+                "settle_currency": "",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "CINDY/USDC",
@@ -111815,10 +111882,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.01,
                 "min_size": 0.01,
-                "price_unit": 1e-06,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": ""
+                "settle_currency": "",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "CHINA/USDC",
@@ -111830,10 +111898,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.01,
                 "min_size": 0.01,
-                "price_unit": 1e-05,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": ""
+                "settle_currency": "",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "STACK/USDC",
@@ -111845,10 +111914,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.01,
                 "min_size": 0.01,
-                "price_unit": 1e-05,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": ""
+                "settle_currency": "",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "FRIED/USDC",
@@ -111860,10 +111930,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.01,
                 "min_size": 0.01,
-                "price_unit": 1e-06,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": ""
+                "settle_currency": "",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "NOCEX/USDC",
@@ -111875,10 +111946,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.01,
                 "min_size": 0.01,
-                "price_unit": 1e-05,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": ""
+                "settle_currency": "",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "RANK/USDC",
@@ -111890,10 +111962,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.01,
                 "min_size": 0.01,
-                "price_unit": 1e-05,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": ""
+                "settle_currency": "",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "OMNIX/USDC",
@@ -111905,10 +111978,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.1,
                 "min_size": 0.1,
-                "price_unit": 1e-07,
+                "price_unit": "0.0000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": ""
+                "settle_currency": "",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "RIP/USDC",
@@ -111920,10 +111994,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.01,
                 "min_size": 0.01,
-                "price_unit": 1e-05,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": ""
+                "settle_currency": "",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "G/USDC",
@@ -111935,10 +112010,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.01,
                 "min_size": 0.01,
-                "price_unit": 1e-06,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": ""
+                "settle_currency": "",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "BOZO/USDC",
@@ -111950,10 +112026,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.01,
                 "min_size": 0.01,
-                "price_unit": 1e-06,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": ""
+                "settle_currency": "",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "SPH/USDC",
@@ -111965,10 +112042,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.01,
                 "min_size": 0.01,
-                "price_unit": 0.0001,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": ""
+                "settle_currency": "",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "SHOE/USDC",
@@ -111980,10 +112058,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.01,
                 "min_size": 0.01,
-                "price_unit": 1e-05,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": ""
+                "settle_currency": "",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "MONAD/USDC",
@@ -111995,10 +112074,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.1,
                 "min_size": 0.1,
-                "price_unit": 1e-07,
+                "price_unit": "0.0000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": ""
+                "settle_currency": "",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "HOPE/USDC",
@@ -112010,10 +112090,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 1.0,
                 "min_size": 1.0,
-                "price_unit": 1e-08,
+                "price_unit": "0.00000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": ""
+                "settle_currency": "",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "BUSSY/USDC",
@@ -112025,10 +112106,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.01,
                 "min_size": 0.01,
-                "price_unit": 1e-06,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": ""
+                "settle_currency": "",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "FATCAT/USDC",
@@ -112040,10 +112122,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.01,
                 "min_size": 0.01,
-                "price_unit": 1e-05,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": ""
+                "settle_currency": "",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "SHREK/USDC",
@@ -112055,10 +112138,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.01,
                 "min_size": 0.01,
-                "price_unit": 1e-05,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": ""
+                "settle_currency": "",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "PIP/USDC",
@@ -112070,10 +112154,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.01,
                 "min_size": 0.01,
-                "price_unit": 0.001,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": ""
+                "settle_currency": "",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "LQNA/USDC",
@@ -112085,10 +112170,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.01,
                 "min_size": 0.01,
-                "price_unit": 0.0001,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": ""
+                "settle_currency": "",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "NASDAQ/USDC",
@@ -112100,10 +112186,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.01,
                 "min_size": 0.01,
-                "price_unit": 1e-05,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": ""
+                "settle_currency": "",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "YEETI/USDC",
@@ -112115,10 +112202,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 1.0,
                 "min_size": 1.0,
-                "price_unit": 1e-08,
+                "price_unit": "0.00000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": ""
+                "settle_currency": "",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "SYLVI/USDC",
@@ -112130,10 +112218,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.01,
                 "min_size": 0.01,
-                "price_unit": 1e-05,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": ""
+                "settle_currency": "",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "FEIT/USDC",
@@ -112145,10 +112234,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.01,
                 "min_size": 0.01,
-                "price_unit": 1e-06,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": ""
+                "settle_currency": "",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "FRUDO/USDC",
@@ -112160,10 +112250,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.01,
                 "min_size": 0.01,
-                "price_unit": 1e-06,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": ""
+                "settle_currency": "",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "VIZN/USDC",
@@ -112175,10 +112266,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.01,
                 "min_size": 0.01,
-                "price_unit": 1e-05,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": ""
+                "settle_currency": "",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "STRICT/USDC",
@@ -112190,10 +112282,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 1.0,
                 "min_size": 1.0,
-                "price_unit": 1e-08,
+                "price_unit": "0.00000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": ""
+                "settle_currency": "",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "AUTIST/USDC",
@@ -112205,10 +112298,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.01,
                 "min_size": 0.01,
-                "price_unit": 0.0001,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": ""
+                "settle_currency": "",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "MAGA/USDC",
@@ -112220,10 +112314,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.01,
                 "min_size": 0.01,
-                "price_unit": 1e-06,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": ""
+                "settle_currency": "",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "HGOD/USDC",
@@ -112235,10 +112330,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.01,
                 "min_size": 0.01,
-                "price_unit": 1e-06,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": ""
+                "settle_currency": "",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "LIQUID/USDC",
@@ -112250,10 +112346,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.01,
                 "min_size": 0.01,
-                "price_unit": 1e-05,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": ""
+                "settle_currency": "",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "EARTH/USDC",
@@ -112265,10 +112362,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.01,
                 "min_size": 0.01,
-                "price_unit": 1e-06,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": ""
+                "settle_currency": "",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "UP/USDC",
@@ -112280,10 +112378,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.01,
                 "min_size": 0.01,
-                "price_unit": 1e-06,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": ""
+                "settle_currency": "",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "NIGGO/USDC",
@@ -112295,10 +112394,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.01,
                 "min_size": 0.01,
-                "price_unit": 1e-05,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": ""
+                "settle_currency": "",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "HOP/USDC",
@@ -112310,10 +112410,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.01,
                 "min_size": 0.01,
-                "price_unit": 1e-06,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": ""
+                "settle_currency": "",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "LUCKY/USDC",
@@ -112325,10 +112426,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 1.0,
                 "min_size": 1.0,
-                "price_unit": 1e-08,
+                "price_unit": "0.00000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": ""
+                "settle_currency": "",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "COPE/USDC",
@@ -112340,10 +112442,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.01,
                 "min_size": 0.01,
-                "price_unit": 1e-05,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": ""
+                "settle_currency": "",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "HPYH/USDC",
@@ -112355,10 +112458,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.01,
                 "min_size": 0.01,
-                "price_unit": 1e-05,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": ""
+                "settle_currency": "",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "YAP/USDC",
@@ -112370,10 +112474,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.01,
                 "min_size": 0.01,
-                "price_unit": 1e-06,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": ""
+                "settle_currency": "",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "HYPE/USDC",
@@ -112385,10 +112490,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.01,
                 "min_size": 0.01,
-                "price_unit": 0.001,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": ""
+                "settle_currency": "",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "CHEF/USDC",
@@ -112400,10 +112506,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.01,
                 "min_size": 0.01,
-                "price_unit": 1e-06,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": ""
+                "settle_currency": "",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "WOW/USDC",
@@ -112415,10 +112522,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 1.0,
                 "min_size": 1.0,
-                "price_unit": 1e-07,
+                "price_unit": "0.00000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": ""
+                "settle_currency": "",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "STEEL/USDC",
@@ -112430,10 +112538,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.01,
                 "min_size": 0.01,
-                "price_unit": 1e-06,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": ""
+                "settle_currency": "",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "RETARD/USDC",
@@ -112445,10 +112554,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.01,
                 "min_size": 0.01,
-                "price_unit": 1e-05,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": ""
+                "settle_currency": "",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "MEOW/USDC",
@@ -112460,10 +112570,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.1,
                 "min_size": 0.1,
-                "price_unit": 1e-07,
+                "price_unit": "0.0000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": ""
+                "settle_currency": "",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "NEIRO/USDC",
@@ -112475,10 +112586,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.1,
                 "min_size": 0.1,
-                "price_unit": 1e-07,
+                "price_unit": "0.0000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": ""
+                "settle_currency": "",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "PEAR/USDC",
@@ -112490,10 +112602,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.1,
                 "min_size": 0.1,
-                "price_unit": 1e-07,
+                "price_unit": "0.0000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": ""
+                "settle_currency": "",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "HOLD/USDC",
@@ -112505,10 +112618,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.01,
                 "min_size": 0.01,
-                "price_unit": 1e-06,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": ""
+                "settle_currency": "",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "MUNCH/USDC",
@@ -112520,10 +112634,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 1.0,
                 "min_size": 1.0,
-                "price_unit": 1e-08,
+                "price_unit": "0.00000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": ""
+                "settle_currency": "",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "BERA/USDC",
@@ -112535,10 +112650,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.1,
                 "min_size": 0.1,
-                "price_unit": 1e-06,
+                "price_unit": "0.0000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": ""
+                "settle_currency": "",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "GENESY/USDC",
@@ -112550,10 +112666,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.01,
                 "min_size": 0.01,
-                "price_unit": 0.0001,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": ""
+                "settle_currency": "",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "BUBZ/USDC",
@@ -112565,10 +112682,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.01,
                 "min_size": 0.01,
-                "price_unit": 1e-06,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": ""
+                "settle_currency": "",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "PICKL/USDC",
@@ -112580,10 +112698,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.01,
                 "min_size": 0.01,
-                "price_unit": 1e-06,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": ""
+                "settle_currency": "",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "SHEEP/USDC",
@@ -112595,10 +112714,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.01,
                 "min_size": 0.01,
-                "price_unit": 1e-06,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": ""
+                "settle_currency": "",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "LAUNCH/USDC",
@@ -112610,10 +112730,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.01,
                 "min_size": 0.01,
-                "price_unit": 1e-06,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": ""
+                "settle_currency": "",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "FARM/USDC",
@@ -112625,10 +112746,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.01,
                 "min_size": 0.01,
-                "price_unit": 0.0001,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": ""
+                "settle_currency": "",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "FLASK/USDC",
@@ -112640,10 +112762,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.01,
                 "min_size": 0.01,
-                "price_unit": 1e-06,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": ""
+                "settle_currency": "",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "VAULT/USDC",
@@ -112655,10 +112778,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.01,
                 "min_size": 0.01,
-                "price_unit": 1e-06,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": ""
+                "settle_currency": "",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "CAT/USDC",
@@ -112670,10 +112794,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.01,
                 "min_size": 0.01,
-                "price_unit": 1e-05,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": ""
+                "settle_currency": "",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "HYENA/USDC",
@@ -112685,10 +112810,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.01,
                 "min_size": 0.01,
-                "price_unit": 1e-05,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": ""
+                "settle_currency": "",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "DEPIN/USDC",
@@ -112700,10 +112826,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.01,
                 "min_size": 0.01,
-                "price_unit": 1e-06,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": ""
+                "settle_currency": "",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "MON/USDC",
@@ -112715,10 +112842,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.01,
                 "min_size": 0.01,
-                "price_unit": 1e-06,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": ""
+                "settle_currency": "",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "BEATS/USDC",
@@ -112730,10 +112858,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.01,
                 "min_size": 0.01,
-                "price_unit": 1e-06,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": ""
+                "settle_currency": "",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "ORA/USDC",
@@ -112745,10 +112874,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.01,
                 "min_size": 0.01,
-                "price_unit": 1e-05,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": ""
+                "settle_currency": "",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "LIQD/USDC",
@@ -112760,10 +112890,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.01,
                 "min_size": 0.01,
-                "price_unit": 1e-06,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": ""
+                "settle_currency": "",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "H/USDC",
@@ -112775,10 +112906,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.01,
                 "min_size": 0.01,
-                "price_unit": 1e-06,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": ""
+                "settle_currency": "",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "STAR/USDC",
@@ -112790,10 +112922,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.01,
                 "min_size": 0.01,
-                "price_unit": 1e-06,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": ""
+                "settle_currency": "",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "SENT/USDC",
@@ -112805,10 +112938,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.01,
                 "min_size": 0.01,
-                "price_unit": 1e-06,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": ""
+                "settle_currency": "",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "SOLV/USDC",
@@ -112820,10 +112954,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.01,
                 "min_size": 0.01,
-                "price_unit": 1e-06,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": ""
+                "settle_currency": "",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "FLY/USDC",
@@ -112835,10 +112970,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.01,
                 "min_size": 0.01,
-                "price_unit": 1e-06,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": ""
+                "settle_currency": "",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "TIME/USDC",
@@ -112850,10 +112986,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.1,
                 "min_size": 0.1,
-                "price_unit": 1e-07,
+                "price_unit": "0.0000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": ""
+                "settle_currency": "",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "SOVRN/USDC",
@@ -112865,10 +113002,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.01,
                 "min_size": 0.01,
-                "price_unit": 1e-06,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": ""
+                "settle_currency": "",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "HWTR/USDC",
@@ -112880,10 +113018,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.01,
                 "min_size": 0.01,
-                "price_unit": 1e-06,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": ""
+                "settle_currency": "",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "GOD/USDC",
@@ -112895,10 +113034,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.01,
                 "min_size": 0.01,
-                "price_unit": 1e-06,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": ""
+                "settle_currency": "",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "UBTC/USDC",
@@ -112910,10 +113050,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 1e-05,
                 "min_size": 1e-05,
-                "price_unit": 1.0,
+                "price_unit": "0.001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": ""
+                "settle_currency": "",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "HEAD/USDC",
@@ -112925,10 +113066,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.01,
                 "min_size": 0.01,
-                "price_unit": 1e-06,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": ""
+                "settle_currency": "",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "VORTX/USDC",
@@ -112940,10 +113082,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.01,
                 "min_size": 0.01,
-                "price_unit": 1e-06,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": ""
+                "settle_currency": "",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "DEFIN/USDC",
@@ -112955,10 +113098,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.01,
                 "min_size": 0.01,
-                "price_unit": 1e-06,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": ""
+                "settle_currency": "",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "JPEG/USDC",
@@ -112970,10 +113114,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.01,
                 "min_size": 0.01,
-                "price_unit": 1e-06,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": ""
+                "settle_currency": "",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "WHYPI/USDC",
@@ -112985,10 +113130,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.01,
                 "min_size": 0.01,
-                "price_unit": 1e-06,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": ""
+                "settle_currency": "",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "USDE/USDC",
@@ -113000,10 +113146,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.01,
                 "min_size": 0.01,
-                "price_unit": 1e-05,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": ""
+                "settle_currency": "",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "UETH/USDC",
@@ -113015,10 +113162,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.0001,
                 "min_size": 0.0001,
-                "price_unit": 0.1,
+                "price_unit": "0.0001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": ""
+                "settle_currency": "",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "USDXL/USDC",
@@ -113030,10 +113178,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.01,
                 "min_size": 0.01,
-                "price_unit": 1e-05,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": ""
+                "settle_currency": "",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "FEUSD/USDC",
@@ -113045,10 +113194,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.01,
                 "min_size": 0.01,
-                "price_unit": 1e-05,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": ""
+                "settle_currency": "",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "QUANT/USDC",
@@ -113060,10 +113210,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.01,
                 "min_size": 0.01,
-                "price_unit": 1e-06,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": ""
+                "settle_currency": "",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "USOL/USDC",
@@ -113075,10 +113226,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.001,
                 "min_size": 0.001,
-                "price_unit": 0.01,
+                "price_unit": "0.00001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": ""
+                "settle_currency": "",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "RAT/USDC",
@@ -113090,10 +113242,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.01,
                 "min_size": 0.01,
-                "price_unit": 1e-06,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": ""
+                "settle_currency": "",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "TILT/USDC",
@@ -113105,10 +113258,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.01,
                 "min_size": 0.01,
-                "price_unit": 1e-06,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": ""
+                "settle_currency": "",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "TREND/USDC",
@@ -113120,10 +113274,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.01,
                 "min_size": 0.01,
-                "price_unit": 1e-05,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": ""
+                "settle_currency": "",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "BUDDY/USDC",
@@ -113135,10 +113290,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.01,
                 "min_size": 0.01,
-                "price_unit": 1e-06,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": ""
+                "settle_currency": "",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "PRFI/USDC",
@@ -113150,10 +113306,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.01,
                 "min_size": 0.01,
-                "price_unit": 1e-05,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": ""
+                "settle_currency": "",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "UFART/USDC",
@@ -113165,10 +113322,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.1,
                 "min_size": 0.1,
-                "price_unit": 0.0001,
+                "price_unit": "0.0000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": ""
+                "settle_currency": "",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "FUND/USDC",
@@ -113180,10 +113338,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.01,
                 "min_size": 0.01,
-                "price_unit": 1e-05,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": ""
+                "settle_currency": "",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "DIABLO/USDC",
@@ -113195,10 +113354,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.01,
                 "min_size": 0.01,
-                "price_unit": 1e-06,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": ""
+                "settle_currency": "",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "PENIS/USDC",
@@ -113210,10 +113370,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.01,
                 "min_size": 0.01,
-                "price_unit": 1e-05,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": ""
+                "settle_currency": "",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "USDT0/USDC",
@@ -113225,10 +113386,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.01,
                 "min_size": 0.01,
-                "price_unit": 1e-05,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": ""
+                "settle_currency": "",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "PEG/USDC",
@@ -113240,10 +113402,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 1.0,
                 "min_size": 1.0,
-                "price_unit": 1e-06,
+                "price_unit": "0.00000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": ""
+                "settle_currency": "",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "USH/USDC",
@@ -113255,10 +113418,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.01,
                 "min_size": 0.01,
-                "price_unit": 1.0,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": ""
+                "settle_currency": "",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "RUB/USDC",
@@ -113270,10 +113434,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 1e-05,
                 "min_size": 1e-05,
-                "price_unit": 1.0,
+                "price_unit": "0.001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": ""
+                "settle_currency": "",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "BTC/USDC:USDC",
@@ -113285,10 +113450,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 1e-05,
                 "min_size": 1e-05,
-                "price_unit": 1.0,
+                "price_unit": "0.1",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": "USDC"
+                "settle_currency": "USDC",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "ETH/USDC:USDC",
@@ -113300,10 +113466,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.0001,
                 "min_size": 0.0001,
-                "price_unit": 0.1,
+                "price_unit": "0.01",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": "USDC"
+                "settle_currency": "USDC",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "ATOM/USDC:USDC",
@@ -113315,10 +113482,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.01,
                 "min_size": 0.01,
-                "price_unit": 0.0001,
+                "price_unit": "0.0001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": "USDC"
+                "settle_currency": "USDC",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "MATIC/USDC:USDC",
@@ -113330,10 +113498,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.1,
                 "min_size": 0.1,
-                "price_unit": 1e-05,
+                "price_unit": "0.00001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": "USDC"
+                "settle_currency": "USDC",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "DYDX/USDC:USDC",
@@ -113345,10 +113514,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.1,
                 "min_size": 0.1,
-                "price_unit": 1e-05,
+                "price_unit": "0.00001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": "USDC"
+                "settle_currency": "USDC",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "SOL/USDC:USDC",
@@ -113360,10 +113530,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.01,
                 "min_size": 0.01,
-                "price_unit": 0.01,
+                "price_unit": "0.0001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": "USDC"
+                "settle_currency": "USDC",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "AVAX/USDC:USDC",
@@ -113375,10 +113546,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.01,
                 "min_size": 0.01,
-                "price_unit": 0.001,
+                "price_unit": "0.0001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": "USDC"
+                "settle_currency": "USDC",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "BNB/USDC:USDC",
@@ -113390,10 +113562,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.001,
                 "min_size": 0.001,
-                "price_unit": 0.01,
+                "price_unit": "0.001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": "USDC"
+                "settle_currency": "USDC",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "APE/USDC:USDC",
@@ -113405,10 +113578,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.1,
                 "min_size": 0.1,
-                "price_unit": 1e-05,
+                "price_unit": "0.00001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": "USDC"
+                "settle_currency": "USDC",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "OP/USDC:USDC",
@@ -113420,10 +113594,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.1,
                 "min_size": 0.1,
-                "price_unit": 1e-05,
+                "price_unit": "0.00001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": "USDC"
+                "settle_currency": "USDC",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "LTC/USDC:USDC",
@@ -113435,10 +113610,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.01,
                 "min_size": 0.01,
-                "price_unit": 0.001,
+                "price_unit": "0.0001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": "USDC"
+                "settle_currency": "USDC",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "ARB/USDC:USDC",
@@ -113450,10 +113626,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.1,
                 "min_size": 0.1,
-                "price_unit": 1e-05,
+                "price_unit": "0.00001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": "USDC"
+                "settle_currency": "USDC",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "DOGE/USDC:USDC",
@@ -113465,10 +113642,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 1.0,
                 "min_size": 1.0,
-                "price_unit": 1e-05,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": "USDC"
+                "settle_currency": "USDC",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "INJ/USDC:USDC",
@@ -113480,10 +113658,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.1,
                 "min_size": 0.1,
-                "price_unit": 0.001,
+                "price_unit": "0.00001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": "USDC"
+                "settle_currency": "USDC",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "SUI/USDC:USDC",
@@ -113495,10 +113674,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.1,
                 "min_size": 0.1,
-                "price_unit": 0.0001,
+                "price_unit": "0.00001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": "USDC"
+                "settle_currency": "USDC",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "kPEPE/USDC:USDC",
@@ -113510,10 +113690,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 1.0,
                 "min_size": 1.0,
-                "price_unit": 1e-06,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": "USDC"
+                "settle_currency": "USDC",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "CRV/USDC:USDC",
@@ -113525,10 +113706,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.1,
                 "min_size": 0.1,
-                "price_unit": 1e-05,
+                "price_unit": "0.00001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": "USDC"
+                "settle_currency": "USDC",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "LDO/USDC:USDC",
@@ -113540,10 +113722,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.1,
                 "min_size": 0.1,
-                "price_unit": 1e-05,
+                "price_unit": "0.00001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": "USDC"
+                "settle_currency": "USDC",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "LINK/USDC:USDC",
@@ -113555,10 +113738,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.1,
                 "min_size": 0.1,
-                "price_unit": 0.001,
+                "price_unit": "0.00001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": "USDC"
+                "settle_currency": "USDC",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "STX/USDC:USDC",
@@ -113570,10 +113754,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.1,
                 "min_size": 0.1,
-                "price_unit": 1e-05,
+                "price_unit": "0.00001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": "USDC"
+                "settle_currency": "USDC",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "RNDR/USDC:USDC",
@@ -113585,10 +113770,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.1,
                 "min_size": 0.1,
-                "price_unit": 0.0001,
+                "price_unit": "0.00001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": "USDC"
+                "settle_currency": "USDC",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "CFX/USDC:USDC",
@@ -113600,10 +113786,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 1.0,
                 "min_size": 1.0,
-                "price_unit": 1e-06,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": "USDC"
+                "settle_currency": "USDC",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "FTM/USDC:USDC",
@@ -113615,10 +113802,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 1.0,
                 "min_size": 1.0,
-                "price_unit": 1e-05,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": "USDC"
+                "settle_currency": "USDC",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "GMX/USDC:USDC",
@@ -113630,10 +113818,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.01,
                 "min_size": 0.01,
-                "price_unit": 0.001,
+                "price_unit": "0.0001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": "USDC"
+                "settle_currency": "USDC",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "SNX/USDC:USDC",
@@ -113645,10 +113834,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.1,
                 "min_size": 0.1,
-                "price_unit": 1e-05,
+                "price_unit": "0.00001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": "USDC"
+                "settle_currency": "USDC",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "XRP/USDC:USDC",
@@ -113660,10 +113850,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 1.0,
                 "min_size": 1.0,
-                "price_unit": 0.0001,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": "USDC"
+                "settle_currency": "USDC",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "BCH/USDC:USDC",
@@ -113675,10 +113866,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.001,
                 "min_size": 0.001,
-                "price_unit": 0.01,
+                "price_unit": "0.001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": "USDC"
+                "settle_currency": "USDC",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "APT/USDC:USDC",
@@ -113690,10 +113882,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.01,
                 "min_size": 0.01,
-                "price_unit": 0.0001,
+                "price_unit": "0.0001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": "USDC"
+                "settle_currency": "USDC",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "AAVE/USDC:USDC",
@@ -113705,10 +113898,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.01,
                 "min_size": 0.01,
-                "price_unit": 0.01,
+                "price_unit": "0.0001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": "USDC"
+                "settle_currency": "USDC",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "COMP/USDC:USDC",
@@ -113720,10 +113914,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.01,
                 "min_size": 0.01,
-                "price_unit": 0.001,
+                "price_unit": "0.0001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": "USDC"
+                "settle_currency": "USDC",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "MKR/USDC:USDC",
@@ -113735,10 +113930,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.0001,
                 "min_size": 0.0001,
-                "price_unit": 0.1,
+                "price_unit": "0.01",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": "USDC"
+                "settle_currency": "USDC",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "WLD/USDC:USDC",
@@ -113750,10 +113946,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.1,
                 "min_size": 0.1,
-                "price_unit": 0.0001,
+                "price_unit": "0.00001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": "USDC"
+                "settle_currency": "USDC",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "FXS/USDC:USDC",
@@ -113765,10 +113962,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.1,
                 "min_size": 0.1,
-                "price_unit": 0.0001,
+                "price_unit": "0.00001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": "USDC"
+                "settle_currency": "USDC",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "HPOS/USDC:USDC",
@@ -113780,10 +113978,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 1.0,
                 "min_size": 1.0,
-                "price_unit": 1e-06,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": "USDC"
+                "settle_currency": "USDC",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "RLB/USDC:USDC",
@@ -113795,10 +113994,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 1.0,
                 "min_size": 1.0,
-                "price_unit": 1e-06,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": "USDC"
+                "settle_currency": "USDC",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "UNIBOT/USDC:USDC",
@@ -113810,10 +114010,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.001,
                 "min_size": 0.001,
-                "price_unit": 0.001,
+                "price_unit": "0.001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": "USDC"
+                "settle_currency": "USDC",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "YGG/USDC:USDC",
@@ -113825,10 +114026,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 1.0,
                 "min_size": 1.0,
-                "price_unit": 1e-05,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": "USDC"
+                "settle_currency": "USDC",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "TRX/USDC:USDC",
@@ -113840,10 +114042,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 1.0,
                 "min_size": 1.0,
-                "price_unit": 1e-05,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": "USDC"
+                "settle_currency": "USDC",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "kSHIB/USDC:USDC",
@@ -113855,10 +114058,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 1.0,
                 "min_size": 1.0,
-                "price_unit": 1e-06,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": "USDC"
+                "settle_currency": "USDC",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "UNI/USDC:USDC",
@@ -113870,10 +114074,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.1,
                 "min_size": 0.1,
-                "price_unit": 0.0001,
+                "price_unit": "0.00001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": "USDC"
+                "settle_currency": "USDC",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "SEI/USDC:USDC",
@@ -113885,10 +114090,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 1.0,
                 "min_size": 1.0,
-                "price_unit": 1e-05,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": "USDC"
+                "settle_currency": "USDC",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "RUNE/USDC:USDC",
@@ -113900,10 +114106,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.1,
                 "min_size": 0.1,
-                "price_unit": 0.0001,
+                "price_unit": "0.00001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": "USDC"
+                "settle_currency": "USDC",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "OX/USDC:USDC",
@@ -113915,10 +114122,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 1.0,
                 "min_size": 1.0,
-                "price_unit": 1e-06,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": "USDC"
+                "settle_currency": "USDC",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "FRIEND/USDC:USDC",
@@ -113930,10 +114138,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.1,
                 "min_size": 0.1,
-                "price_unit": 0.0001,
+                "price_unit": "0.00001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": "USDC"
+                "settle_currency": "USDC",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "SHIA/USDC:USDC",
@@ -113945,10 +114154,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 1.0,
                 "min_size": 1.0,
-                "price_unit": 1e-06,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": "USDC"
+                "settle_currency": "USDC",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "CYBER/USDC:USDC",
@@ -113960,10 +114170,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.1,
                 "min_size": 0.1,
-                "price_unit": 0.0001,
+                "price_unit": "0.00001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": "USDC"
+                "settle_currency": "USDC",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "ZRO/USDC:USDC",
@@ -113975,10 +114186,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.1,
                 "min_size": 0.1,
-                "price_unit": 0.0001,
+                "price_unit": "0.00001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": "USDC"
+                "settle_currency": "USDC",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "BLZ/USDC:USDC",
@@ -113990,10 +114202,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 1.0,
                 "min_size": 1.0,
-                "price_unit": 1e-06,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": "USDC"
+                "settle_currency": "USDC",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "DOT/USDC:USDC",
@@ -114005,10 +114218,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.1,
                 "min_size": 0.1,
-                "price_unit": 0.0001,
+                "price_unit": "0.00001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": "USDC"
+                "settle_currency": "USDC",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "BANANA/USDC:USDC",
@@ -114020,10 +114234,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.1,
                 "min_size": 0.1,
-                "price_unit": 0.001,
+                "price_unit": "0.00001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": "USDC"
+                "settle_currency": "USDC",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "TRB/USDC:USDC",
@@ -114035,10 +114250,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.01,
                 "min_size": 0.01,
-                "price_unit": 0.001,
+                "price_unit": "0.0001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": "USDC"
+                "settle_currency": "USDC",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "FTT/USDC:USDC",
@@ -114050,10 +114266,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.1,
                 "min_size": 0.1,
-                "price_unit": 0.0001,
+                "price_unit": "0.00001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": "USDC"
+                "settle_currency": "USDC",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "LOOM/USDC:USDC",
@@ -114065,10 +114282,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 1.0,
                 "min_size": 1.0,
-                "price_unit": 1e-06,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": "USDC"
+                "settle_currency": "USDC",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "OGN/USDC:USDC",
@@ -114080,10 +114298,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 1.0,
                 "min_size": 1.0,
-                "price_unit": 1e-06,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": "USDC"
+                "settle_currency": "USDC",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "RDNT/USDC:USDC",
@@ -114095,10 +114314,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 1.0,
                 "min_size": 1.0,
-                "price_unit": 1e-06,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": "USDC"
+                "settle_currency": "USDC",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "ARK/USDC:USDC",
@@ -114110,10 +114330,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 1.0,
                 "min_size": 1.0,
-                "price_unit": 1e-05,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": "USDC"
+                "settle_currency": "USDC",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "BNT/USDC:USDC",
@@ -114125,10 +114346,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 1.0,
                 "min_size": 1.0,
-                "price_unit": 1e-05,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": "USDC"
+                "settle_currency": "USDC",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "CANTO/USDC:USDC",
@@ -114140,10 +114362,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 1.0,
                 "min_size": 1.0,
-                "price_unit": 1e-06,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": "USDC"
+                "settle_currency": "USDC",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "REQ/USDC:USDC",
@@ -114155,10 +114378,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 1.0,
                 "min_size": 1.0,
-                "price_unit": 1e-05,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": "USDC"
+                "settle_currency": "USDC",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "BIGTIME/USDC:USDC",
@@ -114170,10 +114394,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 1.0,
                 "min_size": 1.0,
-                "price_unit": 1e-06,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": "USDC"
+                "settle_currency": "USDC",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "KAS/USDC:USDC",
@@ -114185,10 +114410,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 1.0,
                 "min_size": 1.0,
-                "price_unit": 1e-05,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": "USDC"
+                "settle_currency": "USDC",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "ORBS/USDC:USDC",
@@ -114200,10 +114426,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 1.0,
                 "min_size": 1.0,
-                "price_unit": 1e-06,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": "USDC"
+                "settle_currency": "USDC",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "BLUR/USDC:USDC",
@@ -114215,10 +114442,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 1.0,
                 "min_size": 1.0,
-                "price_unit": 1e-05,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": "USDC"
+                "settle_currency": "USDC",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "TIA/USDC:USDC",
@@ -114230,10 +114458,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.1,
                 "min_size": 0.1,
-                "price_unit": 0.0001,
+                "price_unit": "0.00001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": "USDC"
+                "settle_currency": "USDC",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "BSV/USDC:USDC",
@@ -114245,10 +114474,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.01,
                 "min_size": 0.01,
-                "price_unit": 0.001,
+                "price_unit": "0.0001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": "USDC"
+                "settle_currency": "USDC",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "ADA/USDC:USDC",
@@ -114260,10 +114490,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 1.0,
                 "min_size": 1.0,
-                "price_unit": 1e-05,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": "USDC"
+                "settle_currency": "USDC",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "TON/USDC:USDC",
@@ -114275,10 +114506,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.1,
                 "min_size": 0.1,
-                "price_unit": 0.0001,
+                "price_unit": "0.00001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": "USDC"
+                "settle_currency": "USDC",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "MINA/USDC:USDC",
@@ -114290,10 +114522,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 1.0,
                 "min_size": 1.0,
-                "price_unit": 1e-05,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": "USDC"
+                "settle_currency": "USDC",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "POLYX/USDC:USDC",
@@ -114305,10 +114538,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 1.0,
                 "min_size": 1.0,
-                "price_unit": 1e-05,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": "USDC"
+                "settle_currency": "USDC",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "GAS/USDC:USDC",
@@ -114320,10 +114554,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.1,
                 "min_size": 0.1,
-                "price_unit": 0.0001,
+                "price_unit": "0.00001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": "USDC"
+                "settle_currency": "USDC",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "PENDLE/USDC:USDC",
@@ -114335,10 +114570,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 1.0,
                 "min_size": 1.0,
-                "price_unit": 0.0001,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": "USDC"
+                "settle_currency": "USDC",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "STG/USDC:USDC",
@@ -114350,10 +114586,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 1.0,
                 "min_size": 1.0,
-                "price_unit": 1e-05,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": "USDC"
+                "settle_currency": "USDC",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "FET/USDC:USDC",
@@ -114365,10 +114602,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 1.0,
                 "min_size": 1.0,
-                "price_unit": 1e-05,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": "USDC"
+                "settle_currency": "USDC",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "STRAX/USDC:USDC",
@@ -114380,10 +114618,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 1.0,
                 "min_size": 1.0,
-                "price_unit": 0.0001,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": "USDC"
+                "settle_currency": "USDC",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "NEAR/USDC:USDC",
@@ -114395,10 +114634,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.1,
                 "min_size": 0.1,
-                "price_unit": 0.0001,
+                "price_unit": "0.00001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": "USDC"
+                "settle_currency": "USDC",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "MEME/USDC:USDC",
@@ -114410,10 +114650,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 1.0,
                 "min_size": 1.0,
-                "price_unit": 1e-06,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": "USDC"
+                "settle_currency": "USDC",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "ORDI/USDC:USDC",
@@ -114425,10 +114666,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.01,
                 "min_size": 0.01,
-                "price_unit": 0.001,
+                "price_unit": "0.0001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": "USDC"
+                "settle_currency": "USDC",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "BADGER/USDC:USDC",
@@ -114440,10 +114682,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.1,
                 "min_size": 0.1,
-                "price_unit": 1e-05,
+                "price_unit": "0.00001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": "USDC"
+                "settle_currency": "USDC",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "NEO/USDC:USDC",
@@ -114455,10 +114698,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.01,
                 "min_size": 0.01,
-                "price_unit": 0.0001,
+                "price_unit": "0.0001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": "USDC"
+                "settle_currency": "USDC",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "ZEN/USDC:USDC",
@@ -114470,10 +114714,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.01,
                 "min_size": 0.01,
-                "price_unit": 0.0001,
+                "price_unit": "0.0001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": "USDC"
+                "settle_currency": "USDC",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "FIL/USDC:USDC",
@@ -114485,10 +114730,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.1,
                 "min_size": 0.1,
-                "price_unit": 0.0001,
+                "price_unit": "0.00001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": "USDC"
+                "settle_currency": "USDC",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "PYTH/USDC:USDC",
@@ -114500,10 +114746,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 1.0,
                 "min_size": 1.0,
-                "price_unit": 1e-05,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": "USDC"
+                "settle_currency": "USDC",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "SUSHI/USDC:USDC",
@@ -114515,10 +114762,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.1,
                 "min_size": 0.1,
-                "price_unit": 1e-05,
+                "price_unit": "0.00001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": "USDC"
+                "settle_currency": "USDC",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "ILV/USDC:USDC",
@@ -114530,10 +114778,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.01,
                 "min_size": 0.01,
-                "price_unit": 0.001,
+                "price_unit": "0.0001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": "USDC"
+                "settle_currency": "USDC",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "IMX/USDC:USDC",
@@ -114545,10 +114794,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.1,
                 "min_size": 0.1,
-                "price_unit": 1e-05,
+                "price_unit": "0.00001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": "USDC"
+                "settle_currency": "USDC",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "kBONK/USDC:USDC",
@@ -114560,10 +114810,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 1.0,
                 "min_size": 1.0,
-                "price_unit": 1e-06,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": "USDC"
+                "settle_currency": "USDC",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "GMT/USDC:USDC",
@@ -114575,10 +114826,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 1.0,
                 "min_size": 1.0,
-                "price_unit": 1e-06,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": "USDC"
+                "settle_currency": "USDC",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "SUPER/USDC:USDC",
@@ -114590,10 +114842,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 1.0,
                 "min_size": 1.0,
-                "price_unit": 1e-05,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": "USDC"
+                "settle_currency": "USDC",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "USTC/USDC:USDC",
@@ -114605,10 +114858,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 1.0,
                 "min_size": 1.0,
-                "price_unit": 1e-06,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": "USDC"
+                "settle_currency": "USDC",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "NFTI/USDC:USDC",
@@ -114620,10 +114874,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.1,
                 "min_size": 0.1,
-                "price_unit": 0.0001,
+                "price_unit": "0.00001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": "USDC"
+                "settle_currency": "USDC",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "JUP/USDC:USDC",
@@ -114635,10 +114890,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 1.0,
                 "min_size": 1.0,
-                "price_unit": 1e-05,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": "USDC"
+                "settle_currency": "USDC",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "kLUNC/USDC:USDC",
@@ -114650,10 +114906,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 1.0,
                 "min_size": 1.0,
-                "price_unit": 1e-06,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": "USDC"
+                "settle_currency": "USDC",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "RSR/USDC:USDC",
@@ -114665,10 +114922,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 1.0,
                 "min_size": 1.0,
-                "price_unit": 1e-06,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": "USDC"
+                "settle_currency": "USDC",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "GALA/USDC:USDC",
@@ -114680,10 +114938,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 1.0,
                 "min_size": 1.0,
-                "price_unit": 1e-06,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": "USDC"
+                "settle_currency": "USDC",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "JTO/USDC:USDC",
@@ -114695,10 +114954,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 1.0,
                 "min_size": 1.0,
-                "price_unit": 0.0001,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": "USDC"
+                "settle_currency": "USDC",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "NTRN/USDC:USDC",
@@ -114710,10 +114970,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 1.0,
                 "min_size": 1.0,
-                "price_unit": 1e-05,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": "USDC"
+                "settle_currency": "USDC",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "ACE/USDC:USDC",
@@ -114725,10 +114986,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.01,
                 "min_size": 0.01,
-                "price_unit": 0.0001,
+                "price_unit": "0.0001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": "USDC"
+                "settle_currency": "USDC",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "MAV/USDC:USDC",
@@ -114740,10 +115002,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 1.0,
                 "min_size": 1.0,
-                "price_unit": 1e-06,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": "USDC"
+                "settle_currency": "USDC",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "WIF/USDC:USDC",
@@ -114755,10 +115018,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 1.0,
                 "min_size": 1.0,
-                "price_unit": 0.0001,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": "USDC"
+                "settle_currency": "USDC",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "CAKE/USDC:USDC",
@@ -114770,10 +115034,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.1,
                 "min_size": 0.1,
-                "price_unit": 0.0001,
+                "price_unit": "0.00001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": "USDC"
+                "settle_currency": "USDC",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "PEOPLE/USDC:USDC",
@@ -114785,10 +115050,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 1.0,
                 "min_size": 1.0,
-                "price_unit": 1e-06,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": "USDC"
+                "settle_currency": "USDC",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "ENS/USDC:USDC",
@@ -114800,10 +115066,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.01,
                 "min_size": 0.01,
-                "price_unit": 0.001,
+                "price_unit": "0.0001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": "USDC"
+                "settle_currency": "USDC",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "ETC/USDC:USDC",
@@ -114815,10 +115082,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.01,
                 "min_size": 0.01,
-                "price_unit": 0.001,
+                "price_unit": "0.0001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": "USDC"
+                "settle_currency": "USDC",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "XAI/USDC:USDC",
@@ -114830,10 +115098,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.1,
                 "min_size": 0.1,
-                "price_unit": 1e-05,
+                "price_unit": "0.00001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": "USDC"
+                "settle_currency": "USDC",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "MANTA/USDC:USDC",
@@ -114845,10 +115114,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.1,
                 "min_size": 0.1,
-                "price_unit": 1e-05,
+                "price_unit": "0.00001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": "USDC"
+                "settle_currency": "USDC",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "UMA/USDC:USDC",
@@ -114860,10 +115130,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.1,
                 "min_size": 0.1,
-                "price_unit": 0.0001,
+                "price_unit": "0.00001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": "USDC"
+                "settle_currency": "USDC",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "ONDO/USDC:USDC",
@@ -114875,10 +115146,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 1.0,
                 "min_size": 1.0,
-                "price_unit": 1e-05,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": "USDC"
+                "settle_currency": "USDC",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "ALT/USDC:USDC",
@@ -114890,10 +115162,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 1.0,
                 "min_size": 1.0,
-                "price_unit": 1e-06,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": "USDC"
+                "settle_currency": "USDC",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "ZETA/USDC:USDC",
@@ -114905,10 +115178,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.1,
                 "min_size": 0.1,
-                "price_unit": 1e-05,
+                "price_unit": "0.00001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": "USDC"
+                "settle_currency": "USDC",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "DYM/USDC:USDC",
@@ -114920,10 +115194,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.1,
                 "min_size": 0.1,
-                "price_unit": 1e-05,
+                "price_unit": "0.00001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": "USDC"
+                "settle_currency": "USDC",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "MAVIA/USDC:USDC",
@@ -114935,10 +115210,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.1,
                 "min_size": 0.1,
-                "price_unit": 1e-05,
+                "price_unit": "0.00001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": "USDC"
+                "settle_currency": "USDC",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "W/USDC:USDC",
@@ -114950,10 +115226,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.1,
                 "min_size": 0.1,
-                "price_unit": 1e-05,
+                "price_unit": "0.00001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": "USDC"
+                "settle_currency": "USDC",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "PANDORA/USDC:USDC",
@@ -114965,10 +115242,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 1e-05,
                 "min_size": 1e-05,
-                "price_unit": 0.1,
+                "price_unit": "0.1",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": "USDC"
+                "settle_currency": "USDC",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "STRK/USDC:USDC",
@@ -114980,10 +115258,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.1,
                 "min_size": 0.1,
-                "price_unit": 1e-05,
+                "price_unit": "0.00001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": "USDC"
+                "settle_currency": "USDC",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "PIXEL/USDC:USDC",
@@ -114995,10 +115274,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 1.0,
                 "min_size": 1.0,
-                "price_unit": 1e-06,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": "USDC"
+                "settle_currency": "USDC",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "AI/USDC:USDC",
@@ -115010,10 +115290,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.1,
                 "min_size": 0.1,
-                "price_unit": 1e-05,
+                "price_unit": "0.00001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": "USDC"
+                "settle_currency": "USDC",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "TAO/USDC:USDC",
@@ -115025,10 +115306,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.001,
                 "min_size": 0.001,
-                "price_unit": 0.01,
+                "price_unit": "0.001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": "USDC"
+                "settle_currency": "USDC",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "AR/USDC:USDC",
@@ -115040,10 +115322,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.01,
                 "min_size": 0.01,
-                "price_unit": 0.0001,
+                "price_unit": "0.0001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": "USDC"
+                "settle_currency": "USDC",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "MYRO/USDC:USDC",
@@ -115055,10 +115338,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 1.0,
                 "min_size": 1.0,
-                "price_unit": 1e-06,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": "USDC"
+                "settle_currency": "USDC",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "kFLOKI/USDC:USDC",
@@ -115070,10 +115354,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 1.0,
                 "min_size": 1.0,
-                "price_unit": 1e-05,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": "USDC"
+                "settle_currency": "USDC",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "BOME/USDC:USDC",
@@ -115085,10 +115370,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 1.0,
                 "min_size": 1.0,
-                "price_unit": 1e-06,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": "USDC"
+                "settle_currency": "USDC",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "ETHFI/USDC:USDC",
@@ -115100,10 +115386,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.1,
                 "min_size": 0.1,
-                "price_unit": 0.0001,
+                "price_unit": "0.00001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": "USDC"
+                "settle_currency": "USDC",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "ENA/USDC:USDC",
@@ -115115,10 +115402,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 1.0,
                 "min_size": 1.0,
-                "price_unit": 1e-05,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": "USDC"
+                "settle_currency": "USDC",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "MNT/USDC:USDC",
@@ -115130,10 +115418,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.1,
                 "min_size": 0.1,
-                "price_unit": 1e-05,
+                "price_unit": "0.00001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": "USDC"
+                "settle_currency": "USDC",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "TNSR/USDC:USDC",
@@ -115145,10 +115434,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.1,
                 "min_size": 0.1,
-                "price_unit": 1e-05,
+                "price_unit": "0.00001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": "USDC"
+                "settle_currency": "USDC",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "SAGA/USDC:USDC",
@@ -115160,10 +115450,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.1,
                 "min_size": 0.1,
-                "price_unit": 1e-05,
+                "price_unit": "0.00001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": "USDC"
+                "settle_currency": "USDC",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "MERL/USDC:USDC",
@@ -115175,10 +115466,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 1.0,
                 "min_size": 1.0,
-                "price_unit": 1e-05,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": "USDC"
+                "settle_currency": "USDC",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "HBAR/USDC:USDC",
@@ -115190,10 +115482,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 1.0,
                 "min_size": 1.0,
-                "price_unit": 1e-05,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": "USDC"
+                "settle_currency": "USDC",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "POPCAT/USDC:USDC",
@@ -115205,10 +115498,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 1.0,
                 "min_size": 1.0,
-                "price_unit": 1e-05,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": "USDC"
+                "settle_currency": "USDC",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "OMNI/USDC:USDC",
@@ -115220,10 +115514,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.01,
                 "min_size": 0.01,
-                "price_unit": 0.0001,
+                "price_unit": "0.0001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": "USDC"
+                "settle_currency": "USDC",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "EIGEN/USDC:USDC",
@@ -115235,10 +115530,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.01,
                 "min_size": 0.01,
-                "price_unit": 0.0001,
+                "price_unit": "0.0001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": "USDC"
+                "settle_currency": "USDC",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "REZ/USDC:USDC",
@@ -115250,10 +115546,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 1.0,
                 "min_size": 1.0,
-                "price_unit": 1e-06,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": "USDC"
+                "settle_currency": "USDC",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "NOT/USDC:USDC",
@@ -115265,10 +115562,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 1.0,
                 "min_size": 1.0,
-                "price_unit": 1e-06,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": "USDC"
+                "settle_currency": "USDC",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "TURBO/USDC:USDC",
@@ -115280,10 +115578,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 1.0,
                 "min_size": 1.0,
-                "price_unit": 1e-06,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": "USDC"
+                "settle_currency": "USDC",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "BRETT/USDC:USDC",
@@ -115295,10 +115594,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 1.0,
                 "min_size": 1.0,
-                "price_unit": 1e-06,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": "USDC"
+                "settle_currency": "USDC",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "IO/USDC:USDC",
@@ -115310,10 +115610,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.1,
                 "min_size": 0.1,
-                "price_unit": 0.0001,
+                "price_unit": "0.00001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": "USDC"
+                "settle_currency": "USDC",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "ZK/USDC:USDC",
@@ -115325,10 +115626,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 1.0,
                 "min_size": 1.0,
-                "price_unit": 1e-06,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": "USDC"
+                "settle_currency": "USDC",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "BLAST/USDC:USDC",
@@ -115340,10 +115642,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 1.0,
                 "min_size": 1.0,
-                "price_unit": 1e-06,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": "USDC"
+                "settle_currency": "USDC",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "LISTA/USDC:USDC",
@@ -115355,10 +115658,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 1.0,
                 "min_size": 1.0,
-                "price_unit": 1e-05,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": "USDC"
+                "settle_currency": "USDC",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "MEW/USDC:USDC",
@@ -115370,10 +115674,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 1.0,
                 "min_size": 1.0,
-                "price_unit": 1e-06,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": "USDC"
+                "settle_currency": "USDC",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "RENDER/USDC:USDC",
@@ -115385,10 +115690,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.1,
                 "min_size": 0.1,
-                "price_unit": 0.0001,
+                "price_unit": "0.00001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": "USDC"
+                "settle_currency": "USDC",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "kDOGS/USDC:USDC",
@@ -115400,10 +115706,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 1.0,
                 "min_size": 1.0,
-                "price_unit": 1e-05,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": "USDC"
+                "settle_currency": "USDC",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "POL/USDC:USDC",
@@ -115415,10 +115722,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 1.0,
                 "min_size": 1.0,
-                "price_unit": 1e-05,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": "USDC"
+                "settle_currency": "USDC",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "CATI/USDC:USDC",
@@ -115430,10 +115738,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 1.0,
                 "min_size": 1.0,
-                "price_unit": 1e-06,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": "USDC"
+                "settle_currency": "USDC",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "CELO/USDC:USDC",
@@ -115445,10 +115754,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 1.0,
                 "min_size": 1.0,
-                "price_unit": 1e-05,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": "USDC"
+                "settle_currency": "USDC",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "HMSTR/USDC:USDC",
@@ -115460,10 +115770,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 1.0,
                 "min_size": 1.0,
-                "price_unit": 1e-06,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": "USDC"
+                "settle_currency": "USDC",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "SCR/USDC:USDC",
@@ -115475,10 +115786,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.1,
                 "min_size": 0.1,
-                "price_unit": 1e-05,
+                "price_unit": "0.00001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": "USDC"
+                "settle_currency": "USDC",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "NEIROETH/USDC:USDC",
@@ -115490,10 +115802,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 1.0,
                 "min_size": 1.0,
-                "price_unit": 1e-06,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": "USDC"
+                "settle_currency": "USDC",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "kNEIRO/USDC:USDC",
@@ -115505,10 +115818,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.1,
                 "min_size": 0.1,
-                "price_unit": 1e-05,
+                "price_unit": "0.00001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": "USDC"
+                "settle_currency": "USDC",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "GOAT/USDC:USDC",
@@ -115520,10 +115834,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 1.0,
                 "min_size": 1.0,
-                "price_unit": 1e-05,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": "USDC"
+                "settle_currency": "USDC",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "MOODENG/USDC:USDC",
@@ -115535,10 +115850,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 1.0,
                 "min_size": 1.0,
-                "price_unit": 1e-05,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": "USDC"
+                "settle_currency": "USDC",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "GRASS/USDC:USDC",
@@ -115550,10 +115866,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.1,
                 "min_size": 0.1,
-                "price_unit": 0.0001,
+                "price_unit": "0.00001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": "USDC"
+                "settle_currency": "USDC",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "PURR/USDC:USDC",
@@ -115565,10 +115882,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 1.0,
                 "min_size": 1.0,
-                "price_unit": 1e-05,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": "USDC"
+                "settle_currency": "USDC",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "PNUT/USDC:USDC",
@@ -115580,10 +115898,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.1,
                 "min_size": 0.1,
-                "price_unit": 1e-05,
+                "price_unit": "0.00001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": "USDC"
+                "settle_currency": "USDC",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "XLM/USDC:USDC",
@@ -115595,10 +115914,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 1.0,
                 "min_size": 1.0,
-                "price_unit": 1e-05,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": "USDC"
+                "settle_currency": "USDC",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "CHILLGUY/USDC:USDC",
@@ -115610,10 +115930,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 1.0,
                 "min_size": 1.0,
-                "price_unit": 1e-06,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": "USDC"
+                "settle_currency": "USDC",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "SAND/USDC:USDC",
@@ -115625,10 +115946,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 1.0,
                 "min_size": 1.0,
-                "price_unit": 1e-05,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": "USDC"
+                "settle_currency": "USDC",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "IOTA/USDC:USDC",
@@ -115640,10 +115962,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 1.0,
                 "min_size": 1.0,
-                "price_unit": 1e-05,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": "USDC"
+                "settle_currency": "USDC",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "ALGO/USDC:USDC",
@@ -115655,10 +115978,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 1.0,
                 "min_size": 1.0,
-                "price_unit": 1e-05,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": "USDC"
+                "settle_currency": "USDC",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "HYPE/USDC:USDC",
@@ -115670,10 +115994,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.01,
                 "min_size": 0.01,
-                "price_unit": 0.001,
+                "price_unit": "0.0001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": "USDC"
+                "settle_currency": "USDC",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "ME/USDC:USDC",
@@ -115685,10 +116010,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.1,
                 "min_size": 0.1,
-                "price_unit": 0.0001,
+                "price_unit": "0.00001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": "USDC"
+                "settle_currency": "USDC",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "MOVE/USDC:USDC",
@@ -115700,10 +116026,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 1.0,
                 "min_size": 1.0,
-                "price_unit": 1e-05,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": "USDC"
+                "settle_currency": "USDC",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "VIRTUAL/USDC:USDC",
@@ -115715,10 +116042,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.1,
                 "min_size": 0.1,
-                "price_unit": 0.0001,
+                "price_unit": "0.00001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": "USDC"
+                "settle_currency": "USDC",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "PENGU/USDC:USDC",
@@ -115730,10 +116058,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 1.0,
                 "min_size": 1.0,
-                "price_unit": 1e-06,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": "USDC"
+                "settle_currency": "USDC",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "USUAL/USDC:USDC",
@@ -115745,10 +116074,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.1,
                 "min_size": 0.1,
-                "price_unit": 1e-05,
+                "price_unit": "0.00001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": "USDC"
+                "settle_currency": "USDC",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "FARTCOIN/USDC:USDC",
@@ -115760,10 +116090,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.1,
                 "min_size": 0.1,
-                "price_unit": 0.0001,
+                "price_unit": "0.00001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": "USDC"
+                "settle_currency": "USDC",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "AI16Z/USDC:USDC",
@@ -115775,10 +116106,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.1,
                 "min_size": 0.1,
-                "price_unit": 1e-05,
+                "price_unit": "0.00001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": "USDC"
+                "settle_currency": "USDC",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "AIXBT/USDC:USDC",
@@ -115790,10 +116122,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 1.0,
                 "min_size": 1.0,
-                "price_unit": 1e-05,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": "USDC"
+                "settle_currency": "USDC",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "ZEREBRO/USDC:USDC",
@@ -115805,10 +116138,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 1.0,
                 "min_size": 1.0,
-                "price_unit": 1e-06,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": "USDC"
+                "settle_currency": "USDC",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "BIO/USDC:USDC",
@@ -115820,10 +116154,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 1.0,
                 "min_size": 1.0,
-                "price_unit": 1e-06,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": "USDC"
+                "settle_currency": "USDC",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "GRIFFAIN/USDC:USDC",
@@ -115835,10 +116170,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 1.0,
                 "min_size": 1.0,
-                "price_unit": 1e-06,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": "USDC"
+                "settle_currency": "USDC",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "SPX/USDC:USDC",
@@ -115850,10 +116186,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.1,
                 "min_size": 0.1,
-                "price_unit": 1e-05,
+                "price_unit": "0.00001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": "USDC"
+                "settle_currency": "USDC",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "S/USDC:USDC",
@@ -115865,10 +116202,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 1.0,
                 "min_size": 1.0,
-                "price_unit": 1e-05,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": "USDC"
+                "settle_currency": "USDC",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "MORPHO/USDC:USDC",
@@ -115880,10 +116218,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.1,
                 "min_size": 0.1,
-                "price_unit": 0.0001,
+                "price_unit": "0.00001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": "USDC"
+                "settle_currency": "USDC",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "TRUMP/USDC:USDC",
@@ -115895,10 +116234,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.1,
                 "min_size": 0.1,
-                "price_unit": 0.001,
+                "price_unit": "0.00001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": "USDC"
+                "settle_currency": "USDC",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "MELANIA/USDC:USDC",
@@ -115910,10 +116250,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.1,
                 "min_size": 0.1,
-                "price_unit": 1e-05,
+                "price_unit": "0.00001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": "USDC"
+                "settle_currency": "USDC",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "ANIME/USDC:USDC",
@@ -115925,10 +116266,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 1.0,
                 "min_size": 1.0,
-                "price_unit": 1e-06,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": "USDC"
+                "settle_currency": "USDC",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "VINE/USDC:USDC",
@@ -115940,10 +116282,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 1.0,
                 "min_size": 1.0,
-                "price_unit": 1e-06,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": "USDC"
+                "settle_currency": "USDC",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "VVV/USDC:USDC",
@@ -115955,10 +116298,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.01,
                 "min_size": 0.01,
-                "price_unit": 0.0001,
+                "price_unit": "0.0001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": "USDC"
+                "settle_currency": "USDC",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "JELLY/USDC:USDC",
@@ -115970,10 +116314,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 1.0,
                 "min_size": 1.0,
-                "price_unit": 1e-06,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": "USDC"
+                "settle_currency": "USDC",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "BERA/USDC:USDC",
@@ -115985,10 +116330,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.1,
                 "min_size": 0.1,
-                "price_unit": 0.0001,
+                "price_unit": "0.00001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": "USDC"
+                "settle_currency": "USDC",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "TST/USDC:USDC",
@@ -116000,10 +116346,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 1.0,
                 "min_size": 1.0,
-                "price_unit": 1e-06,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": "USDC"
+                "settle_currency": "USDC",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "LAYER/USDC:USDC",
@@ -116015,10 +116362,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 1.0,
                 "min_size": 1.0,
-                "price_unit": 0.0001,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": "USDC"
+                "settle_currency": "USDC",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "IP/USDC:USDC",
@@ -116030,10 +116378,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.1,
                 "min_size": 0.1,
-                "price_unit": 0.0001,
+                "price_unit": "0.00001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": "USDC"
+                "settle_currency": "USDC",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "OM/USDC:USDC",
@@ -116045,10 +116394,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.1,
                 "min_size": 0.1,
-                "price_unit": 1e-05,
+                "price_unit": "0.00001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": "USDC"
+                "settle_currency": "USDC",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "KAITO/USDC:USDC",
@@ -116060,10 +116410,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 1.0,
                 "min_size": 1.0,
-                "price_unit": 0.0001,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": "USDC"
+                "settle_currency": "USDC",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "NIL/USDC:USDC",
@@ -116075,10 +116426,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 1.0,
                 "min_size": 1.0,
-                "price_unit": 1e-05,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": "USDC"
+                "settle_currency": "USDC",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "PAXG/USDC:USDC",
@@ -116090,10 +116442,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 0.001,
                 "min_size": 0.001,
-                "price_unit": 0.1,
+                "price_unit": "0.001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": "USDC"
+                "settle_currency": "USDC",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "PROMPT/USDC:USDC",
@@ -116105,10 +116458,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 1.0,
                 "min_size": 1.0,
-                "price_unit": 1e-05,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": "USDC"
+                "settle_currency": "USDC",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "BABY/USDC:USDC",
@@ -116120,10 +116474,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 1.0,
                 "min_size": 1.0,
-                "price_unit": 1e-06,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": "USDC"
+                "settle_currency": "USDC",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "WCT/USDC:USDC",
@@ -116135,10 +116490,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 1.0,
                 "min_size": 1.0,
-                "price_unit": 1e-05,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": "USDC"
+                "settle_currency": "USDC",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "HYPER/USDC:USDC",
@@ -116150,10 +116506,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 1.0,
                 "min_size": 1.0,
-                "price_unit": 1e-05,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": "USDC"
+                "settle_currency": "USDC",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "ZORA/USDC:USDC",
@@ -116165,10 +116522,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 1.0,
                 "min_size": 1.0,
-                "price_unit": 1e-06,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": "USDC"
+                "settle_currency": "USDC",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "INIT/USDC:USDC",
@@ -116180,10 +116538,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 1.0,
                 "min_size": 1.0,
-                "price_unit": 0.0001,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": "USDC"
+                "settle_currency": "USDC",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "DOOD/USDC:USDC",
@@ -116195,10 +116554,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 1.0,
                 "min_size": 1.0,
-                "price_unit": 1e-06,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": "USDC"
+                "settle_currency": "USDC",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "LAUNCHCOIN/USDC:USDC",
@@ -116210,10 +116570,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 1.0,
                 "min_size": 1.0,
-                "price_unit": 1e-05,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": "USDC"
+                "settle_currency": "USDC",
+                "price_sig_figs": 5
             },
             {
                 "symbol": "NXPC/USDC:USDC",
@@ -116225,10 +116586,11 @@
                 "quote_currency": "USDC",
                 "size_unit": 1.0,
                 "min_size": 1.0,
-                "price_unit": 0.0001,
+                "price_unit": "0.000001",
                 "maker_fee": 0.0001,
                 "taker_fee": 0.00035,
-                "settle_currency": "USDC"
+                "settle_currency": "USDC",
+                "price_sig_figs": 5
             }
         ]
     }

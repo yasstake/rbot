@@ -64,6 +64,22 @@ def normalize(name, m, mode):
     }
 
 
+HYPERLIQUID_MAX_DECIMALS = {"linear": 6, "spot": 8}
+
+
+def hyperliquid_price_rule(row):
+    """Hyperliquid prices allow 5 significant figures and MAX_DECIMALS - szDecimals decimals.
+
+    A fixed CCXT tick is only right at the price level it was captured at, so the
+    catalog keeps the decimal limit as price_unit and the figure limit separately.
+    """
+    sz_decimals = max(0, -Decimal(str(row["size_unit"])).normalize().as_tuple().exponent)
+    decimals = HYPERLIQUID_MAX_DECIMALS[row["trade_category"]] - sz_decimals
+    if decimals < 0:
+        raise ValueError(f"size precision too fine for {row['symbol']}")
+    return dict(row, price_unit=number(Decimal(1).scaleb(-decimals)), price_sig_figs=5)
+
+
 def fetch(name, responses=None):
     exchange = getattr(ccxt, name)({
         "enableRateLimit": True, "timeout": 20000,

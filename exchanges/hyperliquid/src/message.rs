@@ -1,180 +1,205 @@
-// Copyright(c) 2022-2024. yasstake. All rights reserved.
-#![allow(non_snake_case)]
-#![allow(non_camel_case_types)]
-#![allow(unused)]
+// Copyright(c) 2026. yasstake. All rights reserved.
 
-use std::collections::HashMap;
-use std::str::FromStr;
-
-use pyo3::pyclass;
-use rust_decimal::Decimal;
-use rust_decimal_macros::dec;
-use serde::Deserializer;
-use serde_derive::{Deserialize, Serialize};
-use serde_json::Value;
+//! Hyperliquid public REST (`POST /info`) and WebSocket payloads.
+//!
+//! Prices and sizes arrive as decimal strings. Times are Unix milliseconds.
 
 use rbot_lib::common::{
-    msec_to_microsec, string_to_decimal, string_to_i64, time_string, AccountCoins, AccountPair,
-    Board, BoardTransfer, BoardItem, Coin, ControlMessage, Kline, LogStatus, MarketConfig, MarketMessage,
-    MicroSec, MultiMarketMessage, Order, OrderBookRaw, OrderSide, OrderStatus, OrderType, Trade,
+    string_to_decimal, BoardItem, BoardTransfer, Kline, LogStatus, MicroSec, MultiMarketMessage,
+    OrderSide, Trade,
 };
+use rust_decimal::Decimal;
+use serde::Deserialize;
 
-use crate::HYPERLIQUID;
-
-pub type HyperliquidTimestamp = i64;
-
-pub fn hyperliquid_timestamp_to_microsec(timestamp: HyperliquidTimestamp) -> MicroSec {
-    timestamp * 1000
+fn ms_to_us(ms: u64) -> MicroSec {
+    (ms as MicroSec) * 1_000
 }
 
-pub fn microsec_to_hyperliquid_timestamp(timestamp: MicroSec) -> HyperliquidTimestamp {
-    timestamp / 1000
+#[derive(Debug, Clone, Deserialize)]
+pub struct HyperliquidLevel {
+    #[serde(deserialize_with = "string_to_decimal")]
+    pub px: Decimal,
+    #[serde(deserialize_with = "string_to_decimal")]
+    pub sz: Decimal,
+    /// Number of resting orders at this price.
+    pub n: u64,
 }
 
-pub fn hyperliquid_order_status(status: &str) -> OrderStatus {
-    match status {
-        "open" => OrderStatus::New,
-        "partiallyFilled" => OrderStatus::PartiallyFilled,
-        "canceled" => OrderStatus::Canceled,
-        "filled" => OrderStatus::Filled,
-        "rejected" => OrderStatus::Rejected,
-        _ => OrderStatus::Unknown,
-    }
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[pyclass]
-pub struct HyperliquidRestResponse {
-    pub success: bool,
-    pub error: Option<String>,
-    pub data: Value,
-}
-
-impl HyperliquidRestResponse {
-    pub fn is_success(&self) -> bool {
-        self.success
-    }
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[pyclass]
-pub struct HyperliquidRestBoard {
+/// `l2Book`: a full snapshot of up to 20 levels a side, bids first.
+/// The same shape comes from REST and from the WebSocket.
+#[derive(Debug, Clone, Deserialize)]
+pub struct HyperliquidBook {
     pub coin: String,
-    pub levels: Vec<Vec<String>>,
-    pub time: HyperliquidTimestamp,
+    pub time: u64,
+    pub levels: (Vec<HyperliquidLevel>, Vec<HyperliquidLevel>),
 }
 
-impl Into<BoardTransfer> for HyperliquidRestBoard {
-    fn into(self) -> BoardTransfer {
-        let mut bids = Vec::new();
-        let mut asks = Vec::new();
-
-        for level in self.levels {
-            if level.len() >= 3 {
-                let price = Decimal::from_str(&level[0]).unwrap_or_default();
-                let size = Decimal::from_str(&level[1]).unwrap_or_default();
-                let is_bid = &level[2] == "1";
-
-                let board_item = BoardItem {
-                    price,
-                    size,
-                };
-
-                if is_bid {
-                    bids.push(board_item);
-                } else {
-                    asks.push(board_item);
-                }
-            }
-        }
-
+impl From<HyperliquidBook> for BoardTransfer {
+    fn from(book: HyperliquidBook) -> Self {
+        let level = |l: &HyperliquidLevel| BoardItem::from_decimal(l.px, l.sz);
         BoardTransfer {
-            last_update_time: hyperliquid_timestamp_to_microsec(self.time),
-            first_update_id: 0,
-            last_update_id: 0,
-            bids,
-            asks,
+            last_update_time: ms_to_us(book.time),
+            // Each push replaces the book. The block time orders them.
+            first_update_id: book.time,
+            last_update_id: book.time,
+            bids: book.levels.0.iter().map(level).collect(),
+            asks: book.levels.1.iter().map(level).collect(),
             snapshot: true,
         }
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[pyclass]
+/// One public trade. `side` is the aggressor: "B" bought, "A" sold.
+#[derive(Debug, Clone, Deserialize)]
 pub struct HyperliquidTrade {
     pub coin: String,
     pub side: String,
-    pub px: String,
-    pub sz: String,
-    pub time: HyperliquidTimestamp,
-    pub tid: i64,
+    #[serde(deserialize_with = "string_to_decimal")]
+    pub px: Decimal,
+    #[serde(deserialize_with = "string_to_decimal")]
+    pub sz: Decimal,
+    pub time: u64,
+    pub tid: u64,
 }
 
-impl Into<Trade> for HyperliquidTrade {
-    fn into(self) -> Trade {
-        let side = match self.side.as_str() {
+impl TryFrom<HyperliquidTrade> for Trade {
+    type Error = anyhow::Error;
+
+    fn try_from(t: HyperliquidTrade) -> anyhow::Result<Self> {
+        let side = match t.side.as_str() {
             "B" => OrderSide::Buy,
             "A" => OrderSide::Sell,
-            _ => OrderSide::Unknown,
+            other => anyhow::bail!("unknown Hyperliquid trade side {other:?}"),
         };
-
-        Trade {
-            time: hyperliquid_timestamp_to_microsec(self.time),
-            order_side: side,
-            price: Decimal::from_str(&self.px).unwrap_or_default(),
-            size: Decimal::from_str(&self.sz).unwrap_or_default(),
-            status: LogStatus::Unknown,
-            id: self.tid.to_string(),
-        }
+        Ok(Trade::new(
+            ms_to_us(t.time),
+            side,
+            t.px,
+            t.sz,
+            LogStatus::UnFix,
+            &t.tid.to_string(),
+        ))
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub enum HyperliquidOrderStatus {
-    Open,
-    PartiallyFilled,
-    Filled,
-    Canceled,
-    Rejected,
+/// `candleSnapshot` item. Only the latest 5000 candles of an interval exist.
+#[derive(Debug, Clone, Deserialize)]
+pub struct HyperliquidCandle {
+    /// Open time (ms).
+    pub t: u64,
+    #[serde(deserialize_with = "string_to_decimal")]
+    pub o: Decimal,
+    #[serde(deserialize_with = "string_to_decimal")]
+    pub h: Decimal,
+    #[serde(deserialize_with = "string_to_decimal")]
+    pub l: Decimal,
+    #[serde(deserialize_with = "string_to_decimal")]
+    pub c: Decimal,
+    /// Volume in the base asset.
+    #[serde(deserialize_with = "string_to_decimal")]
+    pub v: Decimal,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[pyclass]
-pub struct HyperliquidOrder {
-    pub coin: String,
-    pub side: String,
-    pub limitPx: String,
-    pub sz: String,
-    pub oid: u64,
-    pub timestamp: HyperliquidTimestamp,
-    pub origSz: String,
+impl From<HyperliquidCandle> for Kline {
+    fn from(c: HyperliquidCandle) -> Self {
+        Kline::new(ms_to_us(c.t), c.o, c.h, c.l, c.c, c.v)
+    }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[pyclass]
-pub struct HyperliquidAccountInformation {
-    pub assetPositions: Vec<Value>,
-    pub crossMarginSummary: Value,
-    pub marginSummary: Value,
-    pub withdrawable: String,
+/// Decodes one WebSocket text frame. `Ok(None)` for acks and pongs.
+/// Data for another coin is an error: it means a wrong subscription.
+pub fn parse_public_message(coin: &str, text: &str) -> anyhow::Result<Option<MultiMarketMessage>> {
+    #[derive(Deserialize)]
+    struct Envelope {
+        channel: String,
+        #[serde(default)]
+        data: serde_json::Value,
+    }
+    let envelope: Envelope = serde_json::from_str(text)?;
+    match envelope.channel.as_str() {
+        "trades" => {
+            let trades: Vec<HyperliquidTrade> = serde_json::from_value(envelope.data)?;
+            let trades = trades
+                .into_iter()
+                .map(|t| {
+                    anyhow::ensure!(t.coin == coin, "trade for unexpected coin {}", t.coin);
+                    Trade::try_from(t)
+                })
+                .collect::<anyhow::Result<Vec<_>>>()?;
+            Ok(Some(MultiMarketMessage::Trade(trades)))
+        }
+        "l2Book" => {
+            let book: HyperliquidBook = serde_json::from_value(envelope.data)?;
+            anyhow::ensure!(book.coin == coin, "book for unexpected coin {}", book.coin);
+            Ok(Some(MultiMarketMessage::Orderbook(book.into())))
+        }
+        "subscriptionResponse" | "pong" => Ok(None),
+        "error" => anyhow::bail!("Hyperliquid stream error: {}", envelope.data),
+        other => anyhow::bail!("unexpected Hyperliquid channel {other:?}"),
+    }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct HyperliquidWsMessage {
-    pub channel: String,
-    pub data: Value,
-}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rust_decimal_macros::dec;
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct HyperliquidPublicWsMessage {
-    pub channel: String,
-    pub data: Value,
-}
+    const BOOK: &str = r#"{"coin":"BTC","time":1754450974231,"levels":[
+        [{"px":"113377.0","sz":"7.6699","n":17},{"px":"113376.0","sz":"0.1","n":1}],
+        [{"px":"113397.0","sz":"0.11543","n":3}]]}"#;
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct HyperliquidUserWsMessage {
-    pub channel: String,
-    pub data: Value,
-}
+    #[test]
+    fn book_is_a_snapshot_with_bids_first() {
+        let book: HyperliquidBook = serde_json::from_str(BOOK).unwrap();
+        let board: BoardTransfer = book.into();
+        assert!(board.snapshot);
+        assert_eq!(board.last_update_id, 1754450974231);
+        assert_eq!(board.last_update_time, 1754450974231000);
+        assert_eq!(board.bids.len(), 2);
+        assert_eq!(board.bids[0].price, dec!(113377.0));
+        assert_eq!(board.asks[0].size, dec!(0.11543));
+    }
 
-pub type HyperliquidWsOpMessage = Value;
+    #[test]
+    fn websocket_frames() {
+        let trades = r#"{"channel":"trades","data":[
+            {"coin":"BTC","side":"A","px":"113380.0","sz":"0.0011","hash":"0x00","time":1754450974000,"tid":89912,"users":["0x1","0x2"]},
+            {"coin":"BTC","side":"B","px":"113381.0","sz":"0.5","hash":"0x00","time":1754450974001,"tid":89913,"users":["0x1","0x2"]}]}"#;
+        let Some(MultiMarketMessage::Trade(t)) = parse_public_message("BTC", trades).unwrap() else {
+            panic!("expected trades")
+        };
+        assert_eq!(t.len(), 2);
+        assert_eq!(t[0].order_side, OrderSide::Sell);
+        assert_eq!(t[1].order_side, OrderSide::Buy);
+        assert_eq!(t[0].id, "89912");
+        assert_eq!(t[0].time, 1754450974000000);
+        assert_eq!(t[1].size, dec!(0.5));
+
+        let book = format!(r#"{{"channel":"l2Book","data":{BOOK}}}"#);
+        assert!(matches!(
+            parse_public_message("BTC", &book).unwrap(),
+            Some(MultiMarketMessage::Orderbook(b)) if b.snapshot
+        ));
+
+        let ack = r#"{"channel":"subscriptionResponse","data":{"method":"subscribe","subscription":{"type":"trades","coin":"BTC"}}}"#;
+        assert!(parse_public_message("BTC", ack).unwrap().is_none());
+        assert!(parse_public_message("BTC", r#"{"channel":"pong"}"#).unwrap().is_none());
+
+        assert!(parse_public_message("ETH", trades).is_err(), "wrong coin");
+        assert!(parse_public_message("ETH", &book).is_err(), "wrong coin");
+        assert!(parse_public_message("BTC", r#"{"channel":"error","data":"bad"}"#).is_err());
+        assert!(parse_public_message("BTC", &trades.replace("\"A\"", "\"X\"")).is_err());
+    }
+
+    #[test]
+    fn candle_to_kline() {
+        let c: HyperliquidCandle = serde_json::from_str(
+            r#"{"t":1754450940000,"T":1754450999999,"s":"BTC","i":"1m","o":"113300.0","c":"113380.0","h":"113400.0","l":"113290.0","v":"12.5","n":321}"#,
+        )
+        .unwrap();
+        let k: Kline = c.into();
+        assert_eq!(k.timestamp, 1754450940000000);
+        assert_eq!(k.high, dec!(113400.0));
+        assert_eq!(k.volume, dec!(12.5));
+    }
+}

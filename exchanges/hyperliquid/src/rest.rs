@@ -1,180 +1,218 @@
-#![allow(unused)]
-// Copyright(c) 2025. yasstake. All rights reserved.
+// Copyright(c) 2026. yasstake. All rights reserved.
 
-use std::convert;
-use std::fmt::format;
-
-use chrono::Datelike as _;
-use csv::StringRecord;
-use polars::chunked_array::ops::ChunkCast as _;
-use polars::datatypes::DataType;
-use polars::frame::DataFrame;
-use polars::lazy::dsl::col;
-use polars::lazy::dsl::lit;
-use polars::lazy::frame::IntoLazy;
-use polars::series::Series;
-use rbot_lib::common::convert_klines_to_trades;
-use rbot_lib::common::split_yyyymmdd;
-use rbot_lib::common::time_string;
-use rbot_lib::common::to_naive_datetime;
-use rbot_lib::common::AccountCoins;
-use rbot_lib::common::AccountPair;
-use rbot_lib::common::BoardTransfer;
-use rbot_lib::common::Kline;
-use rbot_lib::common::LogStatus;
-use rbot_lib::common::FLOOR_SEC;
-use rbot_lib::db::ohlcv_end;
-use rbot_lib::db::ohlcv_start;
-use rbot_lib::db::TradeDataFrame;
-use rbot_lib::db::KEY;
-use rbot_lib::net::check_exist;
-use rbot_lib::net::RestPage;
-use rust_decimal_macros::dec;
-use serde_derive::Deserialize;
-use serde_derive::Serialize;
-use serde_json::from_str;
-use serde_json::Value;
-
-use rust_decimal::Decimal;
-
-use anyhow::anyhow;
-use anyhow::ensure;
-#[allow(unused_imports)]
-use anyhow::Context;
-use anyhow::Result;
-
+use anyhow::Context as _;
 use rbot_lib::common::{
-    hmac_sign, msec_to_microsec, MarketConfig, MicroSec, Order, OrderSide, OrderStatus, OrderType,
-    ExchangeConfig, Trade, NOW,
+    matches_ccxt_market, BoardTransfer, ExchangeConfig, Kline, MarketConfig, MicroSec, FLOOR_SEC,
+    MICRO_SECOND,
 };
+use rbot_lib::net::{rest_post, Capabilities, RestApi, RestDispatch, RestPage};
+use serde::de::DeserializeOwned;
 
-use rbot_lib::net::{rest_get, rest_post, RestApi};
+use crate::message::{HyperliquidBook, HyperliquidCandle};
 
-use crate::message::microsec_to_hyperliquid_timestamp;
-use crate::HYPERLIQUID_BOARD_DEPTH;
-
-use super::message::HyperliquidRestBoard;
-use super::message::HyperliquidRestResponse;
-use super::message::HyperliquidTrade;
+/// Categories this adapter serves. HIP-3 builder markets are not in the catalog yet.
+const CATEGORIES: [&str; 2] = ["linear", "spot"];
+const KLINE_SEC: i64 = 60;
 
 pub struct HyperliquidRestApi {
     server_config: ExchangeConfig,
-    api_key: Option<String>,
-    api_secret: Option<String>,
 }
 
 impl HyperliquidRestApi {
-    pub fn new(server_config: ExchangeConfig) -> Self {
+    pub fn new(server_config: &ExchangeConfig) -> Self {
         Self {
-            server_config,
-            api_key: None,
-            api_secret: None,
+            server_config: server_config.clone(),
         }
     }
 
-    pub fn with_auth(mut self, api_key: String, api_secret: String) -> Self {
-        self.api_key = Some(api_key);
-        self.api_secret = Some(api_secret);
-        self
+    async fn info<T: DeserializeOwned>(&self, body: serde_json::Value) -> anyhow::Result<T> {
+        let host = self.server_config.get_public_api();
+        let text = rest_post(
+            &host,
+            "/info",
+            vec![("Content-Type", "application/json")],
+            &body.to_string(),
+        )
+        .await
+        .with_context(|| format!("Hyperliquid info request {}", body["type"]))?;
+        serde_json::from_str(&text)
+            .with_context(|| format!("Hyperliquid info response {}", body["type"]))
     }
+}
 
-    fn sign_request(&self, payload: &str, timestamp: i64) -> Result<String> {
-        if let (Some(secret), Some(_)) = (&self.api_secret, &self.api_key) {
-            let message = format!("{}{}", timestamp, payload);
-            Ok(hmac_sign(secret, &message))
-        } else {
-            Err(anyhow!("API credentials not set"))
+/// `candleSnapshot` request body for `[start, end)` in microseconds.
+pub(crate) fn candle_request(coin: &str, start: MicroSec, end: MicroSec) -> serde_json::Value {
+    serde_json::json!({
+        "type": "candleSnapshot",
+        "req": {
+            "coin": coin,
+            "interval": "1m",
+            "startTime": start / 1_000,
+            "endTime": end / 1_000,
         }
-    }
+    })
+}
 
-    pub async fn get_board(&self, symbol: &str) -> Result<BoardTransfer> {
-        let url = format!("{}/info", self.server_config.get_public_api());
-        let payload = serde_json::json!({
-            "type": "l2Book",
-            "coin": symbol
-        });
-
-        let response: HyperliquidRestResponse = rest_post(&url, &payload.to_string()).await?;
-        
-        if response.is_success() {
-            let board: HyperliquidRestBoard = serde_json::from_value(response.data)?;
-            Ok(board.into())
-        } else {
-            Err(anyhow!("Failed to get board: {:?}", response.error))
-        }
-    }
-
-    pub async fn get_trades(&self, symbol: &str, start_time: Option<i64>, end_time: Option<i64>) -> Result<Vec<Trade>> {
-        let url = format!("{}/info", self.server_config.get_public_api());
-        let mut payload = serde_json::json!({
-            "type": "candleSnapshot",
-            "req": {
-                "coin": symbol,
-                "interval": "1m"
+/// Next page after a batch of ascending klines, or `Done` at the end.
+pub(crate) fn next_kline_page(klines: &[Kline], start: MicroSec, end: MicroSec) -> RestPage {
+    match klines.last() {
+        Some(last) => {
+            let next = last.timestamp + KLINE_SEC * MICRO_SECOND;
+            if next < end && next > start {
+                RestPage::Time(next)
+            } else {
+                RestPage::Done
             }
-        });
-
-        let response: HyperliquidRestResponse = rest_post(&url, &payload.to_string()).await?;
-        
-        if response.is_success() {
-            let trades: Vec<HyperliquidTrade> = serde_json::from_value(response.data)?;
-            Ok(trades.into_iter().map(|t| t.into()).collect())
-        } else {
-            Err(anyhow!("Failed to get trades: {:?}", response.error))
         }
+        None => RestPage::Done,
     }
 }
 
 impl RestApi for HyperliquidRestApi {
+    fn capabilities(&self, config: Option<&MarketConfig>) -> Capabilities {
+        use rbot_lib::net::Capability::*;
+        let exchange = self.server_config.get_exchange_name();
+        let caps = Capabilities::new(&exchange, config);
+        let Some(c) = config else {
+            // Account-wide operations arrive with order support (phase 3).
+            return caps;
+        };
+        if !exchange.eq_ignore_ascii_case(&c.exchange_name)
+            || !matches_ccxt_market(c)
+            || !CATEGORIES.contains(&c.trade_category.as_str())
+        {
+            return caps;
+        }
+        caps.enable(&[BoardSnapshot, BoardStream, TradeStream, Klines])
+            .reject(Archive, "Hyperliquid has no public trade archive; record with the market stream")
+            .reject(RecentTrades, "Hyperliquid has no public recent-trades REST endpoint")
+            .reject(TradesRange, "only candle-based range backfill is available")
+            .reject(SwapQuote, "order book exchange")
+    }
+
     fn get_exchange(&self) -> ExchangeConfig {
         self.server_config.clone()
     }
 
-    async fn get_klines(
+    async fn send_get_board_snapshot(
         &self,
+        _: RestDispatch,
+        config: &MarketConfig,
+    ) -> anyhow::Result<BoardTransfer> {
+        let book: HyperliquidBook = self
+            .info(serde_json::json!({"type": "l2Book", "coin": config.trade_symbol}))
+            .await?;
+        anyhow::ensure!(
+            book.coin == config.trade_symbol,
+            "book for unexpected coin {}",
+            book.coin
+        );
+        Ok(book.into())
+    }
+
+    async fn send_get_klines(
+        &self,
+        _: RestDispatch,
         config: &MarketConfig,
         start_time: MicroSec,
         end_time: MicroSec,
         page: &RestPage,
     ) -> anyhow::Result<(Vec<Kline>, RestPage)> {
-        let trades = self.get_trades(&config.trade_symbol, Some(start_time), Some(end_time)).await?;
-        let klines = convert_klines_to_trades(&trades);
-        Ok((klines, RestPage::Done))
+        let start = match page {
+            RestPage::Time(t) => *t,
+            RestPage::Done => anyhow::bail!("call with RestPage::Done"),
+            _ => FLOOR_SEC(start_time, KLINE_SEC),
+        };
+        if end_time <= start {
+            return Ok((vec![], RestPage::Done));
+        }
+        let candles: Vec<HyperliquidCandle> = self
+            .info(candle_request(&config.trade_symbol, start, end_time))
+            .await?;
+        let mut klines: Vec<Kline> = candles.into_iter().map(Kline::from).collect();
+        klines.sort_by_key(|k| k.timestamp);
+        klines.retain(|k| k.timestamp >= start && k.timestamp < end_time);
+        let next = next_kline_page(&klines, start, end_time);
+        Ok((klines, next))
     }
 
     fn klines_width(&self) -> i64 {
-        60 // 1 minute in seconds
+        KLINE_SEC
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rbot_lib::common::get_market_config;
+    use rbot_lib::net::{Capability, Support};
+    use rust_decimal::Decimal;
+
+    fn api() -> HyperliquidRestApi {
+        HyperliquidRestApi::new(&ExchangeConfig::open("hyperliquid", true).unwrap())
     }
 
-    async fn new_order(
-        &self,
-        config: &MarketConfig,
-        side: OrderSide,
-        price: Decimal,
-        size: Decimal,
-        order_type: OrderType,
-        client_order_id: Option<&str>,
-    ) -> anyhow::Result<Vec<Order>> {
-        todo!("Implement new_order")
+    #[test]
+    fn capabilities_for_catalog_markets() {
+        let api = api();
+        for symbol in ["BTC/USDC:USDC", "HYPE/USDC"] {
+            let config = get_market_config("hyperliquid", symbol).unwrap();
+            let caps = api.capabilities(Some(&config));
+            for op in [Capability::BoardSnapshot, Capability::BoardStream, Capability::TradeStream, Capability::Klines] {
+                assert_eq!(caps.support(op), Support::Supported, "{symbol} {op:?}");
+            }
+            assert_eq!(caps.backfill().unwrap(), Capability::Klines);
+            for op in [Capability::Archive, Capability::RecentTrades, Capability::TradesRange] {
+                assert!(matches!(caps.support(op), Support::Unsupported(_)), "{symbol} {op:?}");
+            }
+            // Orders arrive in a later phase.
+            for op in [Capability::LimitOrder, Capability::MarketOrder, Capability::Account] {
+                assert_eq!(caps.support(op), Support::Unverified, "{symbol} {op:?}");
+            }
+        }
+        // A tampered config is not trusted.
+        let mut config = get_market_config("hyperliquid", "BTC/USDC:USDC").unwrap();
+        config.trade_symbol = "ETH".into();
+        assert_eq!(api.capabilities(Some(&config)).support(Capability::BoardStream), Support::Unverified);
+        assert_eq!(api.capabilities(None).support(Capability::Account), Support::Unverified);
     }
 
-    async fn cancel_order(&self, config: &MarketConfig, order_id: &str) -> anyhow::Result<Order> {
-        todo!("Implement cancel_order")
+    #[test]
+    fn candle_paging() {
+        let body = candle_request("BTC", 1_754_450_940_000_000, 1_754_451_000_000_000);
+        assert_eq!(body["req"]["startTime"], 1_754_450_940_000u64);
+        assert_eq!(body["req"]["endTime"], 1_754_451_000_000u64);
+        assert_eq!(body["req"]["interval"], "1m");
+
+        let minute = 60 * MICRO_SECOND;
+        let k = |t| Kline::new(t, Decimal::ONE, Decimal::ONE, Decimal::ONE, Decimal::ONE, Decimal::ONE);
+        let start = 1_000 * minute;
+        let end = 2_000 * minute;
+        assert_eq!(next_kline_page(&[k(start), k(start + minute)], start, end), RestPage::Time(start + 2 * minute));
+        assert_eq!(next_kline_page(&[k(end - minute)], start, end), RestPage::Done);
+        assert_eq!(next_kline_page(&[], start, end), RestPage::Done);
+        // A page that does not advance stops instead of looping.
+        assert_eq!(next_kline_page(&[k(start - 2 * minute)], start, end), RestPage::Done);
     }
 
-    async fn open_orders(&self, config: &MarketConfig) -> anyhow::Result<Vec<Order>> {
-        todo!("Implement open_orders")
+    #[test]
+    fn exchange_config_has_websocket() {
+        for production in [true, false] {
+            let server = ExchangeConfig::open("hyperliquid", production).unwrap();
+            assert!(server.get_public_ws_server().starts_with("wss://"));
+            assert!(server.get_public_api().starts_with("https://api.hyperliquid"));
+        }
     }
 
-    async fn get_account(&self) -> anyhow::Result<AccountCoins> {
-        todo!("Implement get_account")
-    }
-
-    fn history_web_url(&self, config: &MarketConfig, date: MicroSec) -> String {
-        format!("{}/history/{}", self.server_config.get_historical_web_base(), time_string(date))
-    }
-
-    fn logdf_to_archivedf(&self, df: &DataFrame) -> anyhow::Result<DataFrame> {
-        Ok(df.clone())
+    #[ignore = "requires network access to a live exchange"]
+    #[tokio::test]
+    async fn live_board_and_klines() {
+        let api = api();
+        let config = get_market_config("hyperliquid", "BTC/USDC:USDC").unwrap();
+        let board = api.get_board_snapshot(&config).await.unwrap();
+        assert!(!board.bids.is_empty() && !board.asks.is_empty());
+        let end = rbot_lib::common::NOW();
+        let (klines, _) = api.get_klines(&config, end - 3_600 * MICRO_SECOND, end, &RestPage::New).await.unwrap();
+        assert!(!klines.is_empty());
     }
 }

@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 
 import ccxt
-from generate import changes, due_exchanges, generate, normalize, step, merge, validate
+from generate import changes, due_exchanges, generate, hyperliquid_price_rule, normalize, step, merge, validate
 
 
 def row(name, kind="spot"):
@@ -28,6 +28,17 @@ class Generator(unittest.TestCase):
             step(2, ccxt.SIGNIFICANT_DIGITS)
         with self.assertRaises(ValueError):
             step(0, ccxt.TICK_SIZE)
+
+    def test_hyperliquid_price_rule(self):
+        btc = {"symbol": "BTC/USDC:USDC", "trade_category": "linear", "size_unit": 1e-05, "price_unit": 1.0}
+        self.assertEqual(hyperliquid_price_rule(btc)["price_unit"], "0.1")
+        self.assertEqual(hyperliquid_price_rule(btc)["price_sig_figs"], 5)
+        spot = {"symbol": "PURR/USDC", "trade_category": "spot", "size_unit": "1", "price_unit": "0.00001"}
+        self.assertEqual(hyperliquid_price_rule(spot)["price_unit"], "0.00000001")
+        whole = {"symbol": "X/USDC:USDC", "trade_category": "linear", "size_unit": "1.0"}
+        self.assertEqual(hyperliquid_price_rule(whole)["price_unit"], "0.000001")
+        with self.assertRaises(ValueError):
+            hyperliquid_price_rule({"symbol": "Y", "trade_category": "linear", "size_unit": "1e-7"})
 
     def test_limits(self):
         m = row("bybit")
