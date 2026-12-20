@@ -1008,6 +1008,7 @@ impl Session {
 
     fn apply_order_event(&mut self, order: &mut Order, snapshot: bool) -> bool {
         self.market_config.normalize_order_symbol(order);
+        let first_seen = self.execute_mode == ExecuteMode::Real && !self.seen_order(&order.order_id);
         if self.execute_mode == ExecuteMode::Real {
             if order.client_order_id.is_empty() {
                 if let Some(id) = self.local_order_ids.get(&order.order_id) {
@@ -1040,6 +1041,9 @@ impl Session {
             order.lock_foreign_change += release.lock_foreign_change;
         } else {
             order.update_balance(&self.market_config);
+            if first_seen && order.status == OrderStatus::PartiallyFilled && order.locks_funds {
+                order.lock_remaining_on_first_sight();
+            }
             self.update_psudo_position(order);
         }
         self.sync_open(order);
