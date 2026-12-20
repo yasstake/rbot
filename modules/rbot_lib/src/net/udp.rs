@@ -189,7 +189,9 @@ impl UdpReceiver {
 
     pub fn receive_message(&mut self) -> Result<BroadcastMessage, std::io::Error> {
         let msg = self.receive()?;
-        let msg = serde_json::from_str::<BroadcastMessage>(&msg)?;
+        // Any JSON error (including EOF on a truncated packet) is bad data, not a socket error.
+        let msg = serde_json::from_str::<BroadcastMessage>(&msg)
+            .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
         Ok(msg)
     }
 
@@ -206,7 +208,9 @@ impl UdpReceiver {
 
     pub async fn async_receive_message(&mut self) -> Result<BroadcastMessage, std::io::Error> {
         let msg = self.async_receive().await?;
-        let msg = serde_json::from_str::<BroadcastMessage>(&msg)?;
+        // Any JSON error (including EOF on a truncated packet) is bad data, not a socket error.
+        let msg = serde_json::from_str::<BroadcastMessage>(&msg)
+            .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
         Ok(msg)
     }
 
