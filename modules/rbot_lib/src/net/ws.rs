@@ -328,7 +328,7 @@ where
             let message = message.unwrap();
 
             match message {
-                Message::Text(mut t) => {
+                Message::Text(t) => {
                     // SOcket IO response
                     if t.starts_with("2") { // ping
                         log::warn!("message: {:?}", t);
@@ -861,7 +861,7 @@ mod test_exchange_ws {
             false,
         );
 
-        ws.connect().await;
+        ws.connect().await.unwrap();
 
         let message = ws.receive_text().await;
         println!("Init: {:?}", message.unwrap());
@@ -900,7 +900,7 @@ mod test_exchange_ws {
         ws.subscribe(&mut vec!["publicTrade.BTCUSDT".to_string()])
             .await;
 
-        ws.connect().await;
+        ws.connect().await.unwrap();
 
         for _i in 0..10 {
             let message = ws.receive_text().await;
@@ -933,7 +933,7 @@ mod test_exchange_ws {
         ])
         .await;
 
-        ws.connect().await;
+        ws.connect().await.unwrap();
 
         let mut s = Box::pin(ws.open_stream().await);
 
@@ -973,7 +973,7 @@ mod test_exchange_ws {
             false,
         );
 
-        ws.connect().await;
+        ws.connect().await.unwrap();
 
         let message = ws.receive_text().await;
         println!("{}", message.unwrap());

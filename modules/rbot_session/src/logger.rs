@@ -29,7 +29,7 @@ pub struct Indicator {
     pub value2: Option<f64>,
 }
 
-#[pyclass]
+#[pyclass(from_py_object)]
 #[skip_serializing_none]
 #[derive(Debug, Serialize, Deserialize, PartialEq, Clone)]
 pub struct TimeIndicator {

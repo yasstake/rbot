@@ -217,7 +217,7 @@ impl BitbankPrivateStreamClient {
 }
 
 impl WebSocketClient for BitbankPrivateStreamClient {
-    async fn new(server: &ExchangeConfig, config: &MarketConfig) -> Self {
+    async fn new(server: &ExchangeConfig, _config: &MarketConfig) -> Self {
         Self::new(server).await
     }
 

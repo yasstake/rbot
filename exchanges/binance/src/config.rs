@@ -11,7 +11,7 @@ use crate::BINANCE;
 /// see https://binance-docs.github.io/apidocs/spot/en/#general-info
 
 #[derive(Clone, Debug)]
-#[pyclass]
+#[pyclass(from_py_object)]
 pub struct BinanceServerConfig {
 }
 

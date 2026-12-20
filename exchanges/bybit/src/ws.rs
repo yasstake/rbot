@@ -211,7 +211,7 @@ mod bybit_ws_test {
         let mut stream = Box::pin(ws.open_stream().await);
 
         let mut i = 0;
-        while let Some(message) = stream.next().await {
+        while let Some(_message) = stream.next().await {
             // println!("{:?}", message);
             i += 1;
             if 1000 < i {
@@ -225,7 +225,7 @@ mod bybit_ws_test {
     async fn test_bybit_user_ws() {
         init_debug_log();
         let server = BybitServerConfig::new(true);
-        let config = BybitConfig::BTCUSDT();
+        let _config = BybitConfig::BTCUSDT();
 
         let mut ws = BybitPrivateWsClient::new(&server).await;
 

@@ -42,7 +42,7 @@ pub struct TimeChunk {
     pub end: MicroSec,
 }
 
-#[pyclass]
+#[pyclass(from_py_object)]
 #[derive(Debug, Clone, Copy, PartialEq, Display, EnumString, Serialize, Deserialize)]
 pub enum OrderStatus {
     #[strum(ascii_case_insensitive)]
@@ -105,7 +105,7 @@ impl OrderStatus {
     
 }
 
-#[pyclass]
+#[pyclass(from_py_object)]
 #[derive(Debug, Clone, Copy, PartialEq, Display, Serialize, Deserialize)]
 /// Enum representing the side of an order, either Buy or Sell.
 /// Buy is represented by the value "Buy", "BUY", "buy", "B",
@@ -184,7 +184,7 @@ impl OrderSide {
     }
 }
 
-#[pyclass]
+#[pyclass(from_py_object)]
 #[derive(Debug, Clone, Copy, PartialEq, Display, Serialize, Deserialize)]
 /// enum order type
 pub enum OrderType {
@@ -262,7 +262,7 @@ impl From<&String> for OrderType {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Display, Serialize, Deserialize)]
-#[pyclass(eq, eq_int)]
+#[pyclass(eq, eq_int, from_py_object)]
 pub enum LogStatus {
     UnFixStart,       // WebSocketデータの取得開始ポイント
     UnFix,           // データはWebSocketなどから取得されたが、まだ確定していない
@@ -314,7 +314,7 @@ impl LogStatus {
 }
 
 // Represent one Trade execution.
-#[pyclass]
+#[pyclass(from_py_object)]
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 /// Represents a trade made on an exchange.
 pub struct Trade {
@@ -478,7 +478,7 @@ impl Default for Trade {
     }
 }
 
-#[pyclass]
+#[pyclass(from_py_object)]
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct AccountChange {
     pub commission_home: Decimal,    // in home currency
@@ -512,7 +512,7 @@ impl Default for AccountChange {
     }
 }
 
-#[pyclass]
+#[pyclass(from_py_object)]
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Coin {
     pub symbol: String,
@@ -574,7 +574,7 @@ impl Coin {
     }
 }
 
-#[pyclass]
+#[pyclass(from_py_object)]
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct AccountCoins {
     pub coins: Vec<Coin>,
@@ -687,7 +687,7 @@ impl AccountCoins {
     }
 }
 
-#[pyclass]
+#[pyclass(from_py_object)]
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct AccountPair {
     pub home: Coin,
@@ -757,7 +757,7 @@ impl AccountPair {
     }
 }
 
-#[pyclass]
+#[pyclass(from_py_object)]
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Order {
     // オーダー作成時に必須のデータ。以後変化しない。

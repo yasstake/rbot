@@ -5,7 +5,6 @@ use tempfile::tempdir;
 use polars::frame::DataFrame;
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
-use rust_decimal::prelude::ToPrimitive as _;
 
 use rbot_lib::{
     common::{
@@ -310,7 +309,7 @@ impl BitbankRestApi {
         Ok(v)
     }
 
-    async fn post(&self, host: &str, path: &str, headers: Vec<(&str, &str)>, params: &str) -> anyhow::Result<BitbankRestResponse> {
+    async fn post(&self, _host: &str, path: &str, headers: Vec<(&str, &str)>, params: &str) -> anyhow::Result<BitbankRestResponse> {
         let server = &self.server_config;
         
         let response = rest_post(&server.get_private_api(), &path, headers, params)
@@ -420,7 +419,7 @@ mod bitbank_test {
     use std::{path::PathBuf, str::FromStr};
 
     use rbot_lib::{
-        common::{init_debug_log, ExchangeConfig, MarketConfig, OrderSide, OrderType, DAYS, NOW},
+        common::{init_debug_log, ExchangeConfig, OrderSide, OrderType, DAYS, NOW},
         net::{RestApi, RestPage},
     };
     use rust_decimal::Decimal;
@@ -459,7 +458,7 @@ mod bitbank_test {
     #[test]
     fn test_get_exchange_info() -> anyhow::Result<()> {
         let server = ExchangeConfig::open("bitbank", true)?;
-        let config = ExchangeConfig::open_exchange_market("bitbank", "BTC/JPY")?;
+        let _config = ExchangeConfig::open_exchange_market("bitbank", "BTC/JPY")?;
         let api = BitbankRestApi::new(&server);
 
         println!("{:?}", api.get_exchange());

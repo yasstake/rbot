@@ -10,7 +10,7 @@ use rust_decimal_macros::dec;
 use serde_derive::{Deserialize, Serialize};
 use zip::read::Config;
 
-#[pyclass]
+#[pyclass(from_py_object)]
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ExchangeConfig {
     exchange_name: String,
@@ -115,7 +115,7 @@ impl ExchangeConfig {
     }
 }
 
-#[pyclass(eq, eq_int)]
+#[pyclass(eq, eq_int, from_py_object)]
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub enum FeeType {
     Home,
@@ -123,7 +123,7 @@ pub enum FeeType {
     Both,
 }
 
-#[pyclass]
+#[pyclass(from_py_object)]
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct MarketConfig {
     #[pyo3(get)]

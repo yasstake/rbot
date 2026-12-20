@@ -6,7 +6,7 @@ mod recovery;
 use std::sync::Mutex;
 use std::{collections::VecDeque, sync::Arc};
 
-use pyo3::{pyclass, pymethods, PyAny, Python, IntoPyObject};
+use pyo3::{pyclass, pymethods, PyAny, Python};
 
 use pyo3_polars::PyDataFrame;
 use rbot_lib::common::{short_time_string, write_agent_messsage, get_agent_message, FLOOR_SEC};
@@ -28,7 +28,7 @@ use rbot_lib::{
 use anyhow::anyhow;
 
 #[derive(Debug, Clone, PartialEq)]
-#[pyclass(eq, eq_int)]
+#[pyclass(eq, eq_int, from_py_object)]
 pub enum ExecuteMode {
     Real,
     BackTest,

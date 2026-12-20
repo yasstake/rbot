@@ -148,7 +148,7 @@ pub fn get_orderbook_df(path: &str) -> anyhow::Result<(DataFrame, DataFrame)> {
     board.get_board()
 }
 */
-#[pyclass]
+#[pyclass(from_py_object)]
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct BoardTransfer {
     pub last_update_time: MicroSec,
@@ -233,7 +233,7 @@ impl BoardTransfer {
 }
 
 /// 板上の1行を表す。（価格＆数量）
-#[pyclass]
+#[pyclass(from_py_object)]
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct BoardItem {
     #[serde(deserialize_with = "string_to_decimal")]
@@ -349,7 +349,7 @@ impl Board {
     }
 }
 
-#[pyclass]
+#[pyclass(from_py_object)]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct OrderBookRaw {
     #[serde(skip)]
