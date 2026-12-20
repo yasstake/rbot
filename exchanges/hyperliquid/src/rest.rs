@@ -318,10 +318,18 @@ impl HyperliquidRestApi {
             .info(serde_json::json!({"type": "orderStatus", "user": user, "oid": oid}))
             .await?;
         let mut order = trading::parse_order_status(raw)?;
-        // orderStatus has sizes only; price and fees come from the fills.
+        // orderStatus has sizes only; price and fees come from the order's
+        // fills since it was placed. A short sum is an error, never a guess.
         if let Some(o) = order.as_mut().filter(|o| o.execute_size > Decimal::ZERO) {
-            let fills = self.info(serde_json::json!({"type": "userFills", "user": user})).await?;
-            trading::fills_of(fills, o.order_id.parse()?)?.apply(o);
+            let fills = self
+                .info(serde_json::json!({
+                    "type": "userFillsByTime",
+                    "user": user,
+                    "startTime": o.create_time / 1_000,
+                    "aggregateByTime": false,
+                }))
+                .await?;
+            trading::complete_fills(trading::fills_of(fills, o.order_id.parse()?)?, o)?;
         }
         Ok(order)
     }

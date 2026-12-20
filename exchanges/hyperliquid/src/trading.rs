@@ -365,7 +365,21 @@ impl FillSum {
     }
 }
 
-/// Totals of one order's fills in a `userFills` info response.
+/// Apply fill totals to a looked-up order, failing unless they cover its
+/// whole filled size (missing or partial history would give wrong prices).
+pub fn complete_fills(sum: FillSum, order: &mut Order) -> anyhow::Result<()> {
+    anyhow::ensure!(
+        sum.size == order.execute_size,
+        "fills of order {} cover {} of {} filled; history incomplete",
+        order.order_id,
+        sum.size,
+        order.execute_size
+    );
+    sum.apply(order);
+    Ok(())
+}
+
+/// Totals of one order's fills in a `userFills` / `userFillsByTime` response.
 pub fn fills_of(fills: Value, oid: u64) -> anyhow::Result<FillSum> {
     let fills: Vec<HlFill> = serde_json::from_value(fills).context("userFills response")?;
     let mut sum = FillSum::default();
@@ -624,9 +638,16 @@ mod tests {
         ]);
         let mut o = Order::new("linear", "BTC", 0, "1", "", OrderSide::Buy, OrderType::Limit, OrderStatus::Filled, dec!(105), dec!(1));
         o.execute_size = dec!(1);
-        fills_of(fills, 1).unwrap().apply(&mut o);
+        complete_fills(fills_of(fills.clone(), 1).unwrap(), &mut o).unwrap();
         assert_eq!((o.execute_price, o.quote_vol, o.commission), (dec!(101), dec!(101), dec!(0.2)));
         assert!(!o.is_maker);
+        // no fills, or only part of them: an error instead of a zero or partial price
+        let mut missing = o.clone();
+        missing.order_id = "7".into();
+        assert!(complete_fills(fills_of(fills.clone(), 7).unwrap(), &mut missing).is_err());
+        let mut partial = o.clone();
+        partial.execute_size = dec!(2);
+        assert!(complete_fills(fills_of(fills, 1).unwrap(), &mut partial).unwrap_err().to_string().contains("incomplete"));
     }
 
     #[test]
