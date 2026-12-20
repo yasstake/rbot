@@ -458,7 +458,7 @@ impl UserStreamState {
             Some("userFills") => {
                 // The first frame after (re)connecting replays recent fills.
                 // They count towards orders' totals but are not announced
-                // again. Fills of orders not seen yet are kept aside until
+                // again on their own. Fills of orders not seen yet are kept aside until
                 // the order's update arrives, whichever comes first.
                 let snapshot = data["isSnapshot"].as_bool().unwrap_or(false);
                 let fills: Vec<HlFill> = serde_json::from_value(data["fills"].clone()).context("userFills")?;
@@ -475,9 +475,9 @@ impl UserStreamState {
                         touched.push(f.oid);
                     }
                 }
-                if snapshot {
-                    return Ok(None);
-                }
+                // Only orders that gained new fills are settled, and only an
+                // update still held back can match the new total, so a replay
+                // never repeats an order that has already gone out.
                 touched.into_iter().filter_map(|oid| self.settle(oid)).collect()
             }
             other => anyhow::bail!("unexpected Hyperliquid private channel {other:?}"),
@@ -664,6 +664,17 @@ mod tests {
         let o = orders(st.on_text(&fill(2, "0.6", false)).unwrap());
         assert_eq!((o[0].status, o[0].execute_size, o[0].quote_vol, o[0].commission), (OrderStatus::Filled, dec!(1), dec!(100), dec!(0.02)));
         assert!(st.orders.is_empty());
+
+        // the update arrives first and the snapshot completes it
+        let mut st = UserStreamState::default();
+        assert!(st.on_text(&update("filled", "0")).unwrap().is_none());
+        let o = orders(st.on_text(&json!({"channel": "userFills", "data": {"isSnapshot": true, "user": "0xabc", "fills": [
+            {"coin": "BTC", "px": "100", "sz": "0.4", "oid": 9, "crossed": false, "fee": "0.01", "tid": 1, "feeToken": "USDC"},
+            {"coin": "BTC", "px": "100", "sz": "0.6", "oid": 9, "crossed": false, "fee": "0.01", "tid": 2, "feeToken": "USDC"}]}}).to_string()).unwrap());
+        assert_eq!((o[0].status, o[0].execute_size, o[0].commission), (OrderStatus::Filled, dec!(1), dec!(0.02)));
+        assert!(st.orders.is_empty());
+        // replaying the same fills again announces nothing
+        assert!(st.on_text(&fill(1, "0.4", true)).unwrap().is_none());
     }
 
     #[test]
