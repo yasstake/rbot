@@ -194,6 +194,8 @@ pub enum OrderType {
 }
 #[pymethods]
 impl OrderType {
+    // Exposed to Python as `to_string()`; returns the same text as Display.
+    #[allow(clippy::inherent_to_string_shadow_display)]
     pub fn to_string(&self) -> String {
         match self {
             OrderType::Limit => "Limit".to_string(),
@@ -295,6 +297,9 @@ impl From<&str> for LogStatus {
 }
 
 impl LogStatus {
+    // Short storage code ("Us", "U", ...), the inverse of `From<&str>`.
+    // Display (strum) still prints the variant name, so keep both as they are.
+    #[allow(clippy::inherent_to_string_shadow_display)]
     pub fn to_string(&self) -> String {
         match self {
             LogStatus::UnFixStart => "Us".to_string(),
@@ -884,7 +889,14 @@ impl Order {
     }
 
     pub fn is_my_order(&self, agent_id: &str) -> bool {
-        return self.client_order_id.starts_with(agent_id);
+        // Client order ids are "{agent}-{session}{seq}". Match the separator too,
+        // so agent "bot" does not claim orders of agent "bot2". "" matches all.
+        if agent_id.is_empty() {
+            return true;
+        }
+        self.client_order_id
+            .strip_prefix(agent_id)
+            .is_some_and(|rest| rest.starts_with('-'))
     }
 
     pub fn update(&mut self, order: &Order) {
@@ -1488,6 +1500,19 @@ pub fn convert_klines_to_trades(klines: Vec<Kline>, window_sec: i64) -> Vec<Trad
 #[cfg(test)]
 mod order_tests {
     use std::str::FromStr;
+
+    #[test]
+    fn test_is_my_order_requires_separator() {
+        let mut order = Order::default();
+        order.client_order_id = "bot-AbC0001".to_string();
+        assert!(order.is_my_order("bot"));
+        assert!(order.is_my_order(""));
+        assert!(!order.is_my_order("bo"));
+        assert!(!order.is_my_order("bot-AbC0001x"));
+        order.client_order_id = "bot2-AbC0001".to_string();
+        assert!(!order.is_my_order("bot"));
+        assert!(order.is_my_order("bot2"));
+    }
 
     use crate::common::{init_debug_log, ExchangeConfig};
 

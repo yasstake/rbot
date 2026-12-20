@@ -35,6 +35,10 @@ jobs:
         # Run them by hand with: cargo test -- --ignored
         run: |
           cargo test --frozen --workspace
+      - name: Check clippy has no errors
+        # Warnings are allowed for now; deny-level lints fail the build.
+        run: |
+          cargo clippy --frozen --workspace --all-targets
       - name: Check adapter read-only example
         run: |
           cargo run --frozen -p rbot_market --example read_only
