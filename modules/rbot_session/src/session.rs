@@ -1008,6 +1008,7 @@ impl Session {
 
     fn apply_order_event(&mut self, order: &mut Order, snapshot: bool) -> bool {
         self.market_config.normalize_order_symbol(order);
+        let first_seen = self.execute_mode == ExecuteMode::Real && !self.seen_order(&order.order_id);
         if self.execute_mode == ExecuteMode::Real {
             if order.client_order_id.is_empty() {
                 if let Some(id) = self.local_order_ids.get(&order.order_id) {
@@ -1040,6 +1041,9 @@ impl Session {
             order.lock_foreign_change += release.lock_foreign_change;
         } else {
             order.update_balance(&self.market_config);
+            if first_seen && order.status == OrderStatus::PartiallyFilled && order.locks_funds {
+                order.lock_remaining_on_first_sight();
+            }
             self.update_psudo_position(order);
         }
         self.sync_open(order);
@@ -1177,6 +1181,10 @@ impl Session {
 
     /// returns position change
     pub fn open_position(&mut self, price: Decimal, position: Decimal) {
+        // A zero-size fill from a flat position would divide 0 by 0 (Decimal panics).
+        if position.is_zero() {
+            return;
+        }
         let total_cost = (self.average_price * self.psudo_position) + (price * position);
         let total_size = self.psudo_position + position;
 
@@ -1263,6 +1271,7 @@ impl Session {
     fn update_dummy_orders(&mut self, orders: &mut Vec<Order>) {
         for o in orders {
             o.update_time = self.current_timestamp;
+            o.apply_simulated_fee(&self.market_config);
             o.update_balance(&self.market_config);
             // TODO: debug
             // self.update_psudo_position(o);

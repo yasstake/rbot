@@ -211,7 +211,7 @@ def on_clock(session, clock):
             assert_eq!(session.borrow(py).psudo_position, dec!(1));
             assert_eq!(partial.home.locked, dec!(100));
             assert_eq!(canceled.home.locked, dec!(0));
-            assert_eq!(canceled.home.free, dec!(-100));
+            assert_eq!(canceled.home.free, dec!(-100.1)); // 1 @ 100 plus the 0.1 maker fee.
             session
                 .borrow_mut(py)
                 .dummy_limit_order("Sell".into(), dec!(110), dec!(1))
@@ -223,7 +223,7 @@ def on_clock(session, clock):
             assert_eq!(s.total_profit, dec!(9.79));
             assert_eq!(closed.foreign.free, dec!(0));
             assert_eq!(closed.foreign.locked, dec!(0));
-            assert_eq!(closed.home.free, dec!(10)); // Gross cash flow, before fees.
+            assert_eq!(closed.home.free, dec!(9.79)); // Net of the 0.1 + 0.11 maker fees.
             let log = s.log.get_orders().unwrap().0;
             let statuses = log.column("status").unwrap().str().unwrap();
             for (i, expected) in ["New", "PartiallyFilled", "Canceled", "New", "Filled"]
@@ -961,5 +961,66 @@ fn binance_cancel_after_replayed_partial_does_not_repeat_last_fill() {
         assert!(s.on_order_update(&mut o));
         assert_eq!(o.execute_size, dec!(0));
         assert_eq!(s.psudo_position, dec!(0.4));
+    });
+}
+
+#[test]
+fn real_limit_lock_follows_first_new_not_fill_fee_side() {
+    Python::initialize();
+    Python::attach(|py| {
+        // Binance reports New with is_maker=false and the fill with m=true; Bybit/Bitbank
+        // report the fee side per fill. The lock must follow the New either way.
+        for maker_fill in [true, false] {
+            let (_, mut s, mut o) = real_mock(py, c"lock_follows_new");
+            s.market_config = rbot_lib::common::get_market_config("BINANCE", "BTC/USDT").unwrap();
+            o.symbol = s.market_config.trade_symbol.clone();
+            let mut lock = rust_decimal::Decimal::ZERO;
+            let mut free = rust_decimal::Decimal::ZERO;
+            let mut total = rust_decimal::Decimal::ZERO;
+            let mut apply = |o: &Order| {
+                lock += o.lock_home_change;
+                free += o.free_home_change;
+                total += o.home_change;
+            };
+
+            o.status = OrderStatus::New;
+            o.is_maker = false;
+            assert!(s.on_order_update(&mut o));
+            assert_eq!(o.lock_home_change, dec!(100));
+            apply(&o);
+
+            let mut fill = o.clone();
+            fill.status = OrderStatus::PartiallyFilled;
+            fill.is_maker = maker_fill;
+            fill.execute_price = dec!(100);
+            fill.execute_size = dec!(0.4);
+            fill.remain_size = dec!(0.6);
+            assert!(s.on_order_update(&mut fill));
+            assert_eq!(fill.lock_home_change, dec!(-40), "maker_fill={maker_fill}");
+            apply(&fill);
+
+            let mut cancel = fill.clone();
+            cancel.status = OrderStatus::Canceled;
+            cancel.execute_size = dec!(0);
+            assert!(s.on_order_update(&mut cancel));
+            apply(&cancel);
+
+            assert_eq!(lock, dec!(0), "maker_fill={maker_fill}");
+            assert_eq!(total, dec!(-40));
+            assert_eq!(free, total);
+        }
+
+        // First seen already filled (e.g. a limit order that crossed at once): nothing
+        // was locked, so nothing is released.
+        let (_, mut s, mut o) = real_mock(py, c"lock_first_fill");
+        s.market_config = rbot_lib::common::get_market_config("BINANCE", "BTC/USDT").unwrap();
+        o.symbol = s.market_config.trade_symbol.clone();
+        o.status = OrderStatus::Filled;
+        o.execute_price = dec!(100);
+        o.execute_size = dec!(1);
+        o.remain_size = dec!(0);
+        assert!(s.on_order_update(&mut o));
+        assert_eq!(o.lock_home_change, dec!(0));
+        assert_eq!(o.free_home_change, dec!(-100));
     });
 }

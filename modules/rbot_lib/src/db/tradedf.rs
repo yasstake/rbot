@@ -110,6 +110,12 @@ impl TradeDataFrame {
         self.archive.clone()
     }
 
+    /// Replace the archive with one that was updated outside the DB lock
+    /// (e.g. after `TradeArchive::download`).
+    pub fn set_archive(&mut self, archive: TradeArchive) {
+        self.archive = archive;
+    }
+
     pub fn start_time(&self) -> MicroSec {
         let archive_start = self.get_archive_start_time();
 

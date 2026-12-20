@@ -780,8 +780,15 @@ pub struct Order {
     pub commission: Decimal,
     #[pyo3(get)]
     pub commission_asset: String,
+    /// Fee side of this update, as reported by the exchange (maker or taker fee).
     #[pyo3(get)]
     pub is_maker: bool,
+    /// Whether this order locked funds for its unfilled part when it was accepted
+    /// (a resting limit order). Fills and cancels release a lock only when this is set,
+    /// so a limit order filled at the taker fee still releases what it locked.
+    #[serde(default)]
+    #[pyo3(get)]
+    pub locks_funds: bool,
     #[pyo3(get)]
     pub message: String,
     pub commission_home: Decimal,    // in home currency
@@ -842,6 +849,7 @@ impl Order {
             commission_asset: "".to_string(),
             fee_detail: Default::default(),
             is_maker: false,
+            locks_funds: order_type.is_maker(),
             message: "".to_string(),
             commission_home: dec![0.0],
             commission_foreign: dec![0.0],
@@ -903,6 +911,7 @@ impl Order {
         self.commission = order.commission;
         self.commission_asset = order.commission_asset.clone();
         self.is_maker = order.is_maker;
+        self.locks_funds = order.locks_funds;
 
         if !order.message.is_empty() {
             self.message = order.message.clone();
@@ -1171,17 +1180,39 @@ impl Order {
     }
 
     fn calc_home_lock_size_new(&self) -> Decimal {
-        match self.is_maker {
+        match self.locks_funds {
             true => self.calc_quote_vol() + self.commission_home,
             false => dec![0.0],
         }
     }
 
     fn calc_foreign_lock_size_new(&self) -> Decimal {
-        match self.is_maker {
+        match self.locks_funds {
             true => self.order_size + self.commission_foreign,
             false => dec![0.0],
         }
+    }
+
+    /// Charge the configured maker/taker fee on a simulated (backtest / dry-run) fill,
+    /// in the asset `config.fee_type` names, so the simulated balance pays it.
+    pub fn apply_simulated_fee(&mut self, config: &MarketConfig) {
+        if !matches!(self.status, OrderStatus::Filled | OrderStatus::PartiallyFilled) {
+            return;
+        }
+        let rate = if self.is_maker { config.maker_fee } else { config.taker_fee };
+        let in_home = match config.fee_type {
+            FeeType::Home => true,
+            FeeType::Foreign => false,
+            FeeType::Both => self.order_side == OrderSide::Buy,
+        };
+        if in_home {
+            self.commission = self.execute_price * self.execute_size * rate;
+            self.commission_asset = config.home_currency.clone();
+        } else {
+            self.commission = self.execute_size * rate;
+            self.commission_asset = config.foreign_currency.clone();
+        }
+        self.fee_detail.clear();
     }
 
     // TODO: BackTest時の計算を追加する。
@@ -1274,65 +1305,78 @@ impl Order {
 
     /// The lock is freed and shift the balance.
     /// Lockが解除され、残高が移動する。
+    ///
+    /// Invariant for every update: `*_change == free_*_change + lock_*_change`.
+    /// Only orders that locked funds (`locks_funds`) release a lock, and only what `update_balance_new`
+    /// locked for the filled part: `order_price * execute_size` on buy, `execute_size` on sell.
+    /// Fees reported for this fill are paid from the asset they are charged in.
     fn update_balance_filled(&mut self, config: &MarketConfig) {
         self.update_commision(config);
 
-        let home_lock = self.calc_home_lock_size_new();
-        let foreign_lock = self.calc_foreign_lock_size_new();
+        let (home_release, foreign_release) = if self.locks_funds {
+            (self.order_price * self.execute_size, self.execute_size)
+        } else {
+            (Decimal::ZERO, Decimal::ZERO)
+        };
 
-        let filled_ratio = self.execute_size / self.order_size;
-
-        let home_lock_size_change = home_lock * filled_ratio;
-        let foreign_lock_size_change = foreign_lock * filled_ratio;
-
-        let home_change = self.execute_price * self.execute_size;
-        let foreign_change = self.execute_size;
+        let quote = self.execute_price * self.execute_size;
 
         if self.order_side == OrderSide::Buy {
-            //self.commission_home = dec![0.0];
-            //self.commission_foreign = dec![0.0];
-            self.home_change = -home_change;
-            self.free_home_change = dec![0.0];
-            self.lock_home_change = -home_lock_size_change;
+            self.home_change = -quote - self.commission_home;
+            self.lock_home_change = -home_release;
+            // Free gets back any price improvement and pays for taker fills.
+            self.free_home_change = self.home_change + home_release;
 
-            self.foreign_change = foreign_change;
-            self.free_foreign_change = foreign_change;
+            self.foreign_change = self.execute_size - self.commission_foreign;
+            self.free_foreign_change = self.foreign_change;
             self.lock_foreign_change = dec![0.0];
         } else {
-            //self.commission_home = dec![0.0];
-            //self.commission_foreign = dec![0.0];
-            self.home_change = home_change;
-            self.free_home_change = home_change;
+            self.home_change = quote - self.commission_home;
+            self.free_home_change = self.home_change;
             self.lock_home_change = dec![0.0];
 
-            self.foreign_change = -foreign_change;
-            self.free_foreign_change = -foreign_change + foreign_lock_size_change;
-            self.lock_foreign_change = -foreign_lock_size_change;
+            self.foreign_change = -self.execute_size - self.commission_foreign;
+            self.lock_foreign_change = -foreign_release;
+            self.free_foreign_change = self.foreign_change + foreign_release;
         }
     }
 
-    //
+    /// For a resting order first seen already partly filled (its New was never seen):
+    /// after `update_balance`, make the filled part paid from free (it was never locked)
+    /// and lock the remainder, so later fills and the cancel release exactly that.
+    pub fn lock_remaining_on_first_sight(&mut self) {
+        let (home, foreign) = if self.order_side == OrderSide::Buy {
+            (self.order_price * (self.execute_size + self.remain_size), Decimal::ZERO)
+        } else {
+            (Decimal::ZERO, self.execute_size + self.remain_size)
+        };
+        self.lock_home_change += home;
+        self.free_home_change -= home;
+        self.lock_foreign_change += foreign;
+        self.free_foreign_change -= foreign;
+    }
+
+    /// Releases what is still locked for the unfilled part. Orders that never locked
+    /// (`locks_funds == false`) release nothing.
     fn update_balance_canceled(&mut self, config: &MarketConfig) {
         self.update_commision(config);
-        let remain_size = self.remain_size;
-        let order_quote_vol = self.order_price * remain_size;
+        let (remain_size, order_quote_vol) = if self.locks_funds {
+            (self.remain_size, self.order_price * self.remain_size)
+        } else {
+            (Decimal::ZERO, Decimal::ZERO)
+        };
+
+        self.commission_home = dec![0.0];
+        self.commission_foreign = dec![0.0];
+        self.home_change = dec![0.0];
+        self.foreign_change = dec![0.0];
 
         if self.order_side == OrderSide::Buy {
-            // move home to foregin
-            self.commission_home = dec![0.0];
-            self.commission_foreign = dec![0.0];
-            self.home_change = dec![0.0];
-            self.foreign_change = dec![0.0];
             self.free_home_change = order_quote_vol;
             self.free_foreign_change = dec![0.0];
             self.lock_home_change = -order_quote_vol;
             self.lock_foreign_change = dec![0.0];
         } else {
-            // Sell
-            self.commission_home = dec![0.0];
-            self.commission_foreign = dec![0.0];
-            self.home_change = dec![0.0];
-            self.foreign_change = dec![0.0];
             self.free_home_change = dec![0.0];
             self.free_foreign_change = remain_size;
             self.lock_home_change = dec![0.0];
@@ -1364,6 +1408,7 @@ impl Default for Order {
             commission_asset: "".to_string(),
             fee_detail: Default::default(),
             is_maker: false,
+            locks_funds: false,
             message: "".to_string(),
             commission_home: dec![0.0],
             commission_foreign: dec![0.0],
@@ -1610,7 +1655,7 @@ mod order_tests {
         order.order_side = OrderSide::Buy;
         order.execute_price = dec![1234.5];
         order.execute_size = dec![0.0001];
-        order.is_maker = true;
+        order.locks_funds = true;
         order.update_balance(&market_config);
 
         println!("order={:?}", order);
@@ -1625,7 +1670,7 @@ mod order_tests {
         order.order_side = OrderSide::Sell;
         order.execute_price = dec![1234.5];
         order.execute_size = dec![0.0001];
-        order.is_maker = true;
+        order.locks_funds = true;
         order.update_balance(&market_config);
 
         println!("order={:?}", order);
@@ -1638,11 +1683,158 @@ mod order_tests {
         assert_eq!(order.free_foreign_change, dec!(0));
 
         // maker ではない場合はLockしないのでLockの数は変化しない。
-        order.is_maker = false;
+        order.locks_funds = false;
         order.update_balance(&market_config);
         assert_eq!(order.free_foreign_change, dec!(-0.0001));
         assert_eq!(order.lock_home_change, dec![0.0]);
         assert_eq!(order.lock_foreign_change, dec![0.0]);
+    }
+
+    fn assert_balanced(o: &Order) {
+        assert_eq!(o.home_change, o.free_home_change + o.lock_home_change, "home: {:?}", o);
+        assert_eq!(o.foreign_change, o.free_foreign_change + o.lock_foreign_change, "foreign: {:?}", o);
+    }
+
+    /// `locked`: a resting limit order (locks funds, maker fee) or not (no lock, taker fee).
+    fn order_100(side: OrderSide, locked: bool) -> Order {
+        let mut o = Order::new("", "", 0, "", "", side, OrderType::Limit, OrderStatus::New, dec![100], dec![1]);
+        o.is_maker = locked;
+        o.locks_funds = locked;
+        o
+    }
+
+    #[test]
+    fn test_limit_filled_at_taker_fee_releases_its_lock() {
+        let c = create_config();
+        // Locked at New, then the exchange reports the fill at the taker fee.
+        let mut o = order_100(OrderSide::Buy, true);
+        o.update_balance(&c);
+        assert_eq!(o.lock_home_change, dec![100]);
+        o.is_maker = false;
+        o.status = OrderStatus::Filled;
+        o.execute_price = dec![100];
+        o.execute_size = dec![1];
+        o.update_balance(&c);
+        assert_eq!(o.lock_home_change, dec![-100]);
+        assert_eq!(o.free_home_change, dec![0]);
+        assert_balanced(&o);
+    }
+
+    #[test]
+    fn test_new_limit_order_locks_funds_by_default() {
+        let o = Order::new("", "", 0, "", "", OrderSide::Buy, OrderType::Limit, OrderStatus::New, dec![100], dec![1]);
+        assert!(o.locks_funds);
+        let o = Order::new("", "", 0, "", "", OrderSide::Buy, OrderType::Market, OrderStatus::New, dec![0], dec![1]);
+        assert!(!o.locks_funds);
+    }
+
+    #[test]
+    fn test_fill_releases_exactly_what_was_locked() {
+        let c = create_config();
+        // Maker buy, fee charged in home currency.
+        let mut o = order_100(OrderSide::Buy, true);
+        o.update_balance(&c);
+        assert_eq!(o.lock_home_change, dec![100]);
+        o.status = OrderStatus::Filled;
+        o.execute_price = dec![100];
+        o.execute_size = dec![1];
+        o.commission = dec![0.1];
+        o.commission_asset = c.home_currency.clone();
+        o.update_balance(&c);
+        assert_eq!(o.lock_home_change, dec![-100]);
+        assert_eq!(o.home_change, dec![-100.1]);
+        assert_eq!(o.free_home_change, dec![-0.1]);
+        assert_balanced(&o);
+    }
+
+    #[test]
+    fn test_taker_buy_fill_spends_free_home() {
+        let c = create_config();
+        let mut o = order_100(OrderSide::Buy, false);
+        o.status = OrderStatus::Filled;
+        o.execute_price = dec![99];
+        o.execute_size = dec![1];
+        o.update_balance(&c);
+        assert_eq!(o.home_change, dec![-99]);
+        assert_eq!(o.free_home_change, dec![-99]);
+        assert_eq!(o.lock_home_change, dec![0]);
+        assert_balanced(&o);
+    }
+
+    #[test]
+    fn test_maker_buy_price_improvement_returns_to_free() {
+        let c = create_config();
+        let mut o = order_100(OrderSide::Buy, true);
+        o.status = OrderStatus::PartiallyFilled;
+        o.execute_price = dec![99];
+        o.execute_size = dec![0.5];
+        o.update_balance(&c);
+        assert_eq!(o.lock_home_change, dec![-50]);
+        assert_eq!(o.home_change, dec![-49.5]);
+        assert_eq!(o.free_home_change, dec![0.5]);
+        assert_balanced(&o);
+    }
+
+    #[test]
+    fn test_sell_fill_fee_in_foreign() {
+        let c = create_config();
+        let mut o = order_100(OrderSide::Sell, true);
+        o.status = OrderStatus::Filled;
+        o.execute_price = dec![100];
+        o.execute_size = dec![1];
+        o.commission = dec![0.001];
+        o.commission_asset = c.foreign_currency.clone();
+        o.update_balance(&c);
+        assert_eq!(o.foreign_change, dec![-1.001]);
+        assert_eq!(o.lock_foreign_change, dec![-1]);
+        assert_eq!(o.free_foreign_change, dec![-0.001]);
+        assert_eq!(o.home_change, dec![100]);
+        assert_balanced(&o);
+    }
+
+    #[test]
+    fn test_taker_cancel_releases_nothing() {
+        let c = create_config();
+        let mut o = order_100(OrderSide::Buy, false);
+        o.status = OrderStatus::Canceled;
+        o.remain_size = dec![0.4];
+        o.update_balance(&c);
+        assert_eq!(o.lock_home_change, dec![0]);
+        assert_eq!(o.free_home_change, dec![0]);
+        assert_balanced(&o);
+    }
+
+    #[test]
+    fn test_simulated_fee_is_paid_from_balance() {
+        let mut c = create_config();
+        c.taker_fee = dec![0.001];
+        c.fee_type = FeeType::Home;
+        let mut o = order_100(OrderSide::Buy, false);
+        o.status = OrderStatus::Filled;
+        o.execute_price = dec![100];
+        o.execute_size = dec![1];
+        o.apply_simulated_fee(&c);
+        o.update_balance(&c);
+        assert_eq!(o.commission_home, dec![0.1]);
+        assert_eq!(o.home_change, dec![-100.1]);
+        assert_eq!(o.free_home_change, dec![-100.1]);
+        assert_balanced(&o);
+
+        c.fee_type = FeeType::Foreign;
+        let mut o = order_100(OrderSide::Buy, false);
+        o.status = OrderStatus::Filled;
+        o.execute_price = dec![100];
+        o.execute_size = dec![1];
+        o.apply_simulated_fee(&c);
+        o.update_balance(&c);
+        assert_eq!(o.commission_foreign, dec![0.001]);
+        assert_eq!(o.foreign_change, dec![0.999]);
+        assert_balanced(&o);
+
+        // New and canceled orders pay nothing.
+        let mut o = order_100(OrderSide::Buy, true);
+        o.apply_simulated_fee(&c);
+        assert_eq!(o.commission, dec![0]);
     }
 
     #[test]
@@ -1725,3 +1917,4 @@ mod order_tests {
         println!("{:?}", v_trade[0].size +v_trade[1].size +v_trade[2].size +v_trade[3].size);
     }
 }
+

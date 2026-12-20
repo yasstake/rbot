@@ -25,6 +25,11 @@ struct Progress {
     value: Decimal,
     fees: std::collections::BTreeMap<String, Decimal>,
     side: OrderSide,
+    // Whether the psudo account locked funds for this order when it was first seen as New.
+    // Later fills and cancels release a lock only if one was taken, whatever fee side
+    // (maker/taker) the exchange reports for them.
+    #[serde(default)]
+    locked: bool,
 }
 
 #[derive(Default, Debug, Clone, Serialize, Deserialize)]
@@ -221,6 +226,11 @@ impl Session {
                 _ => {}
             }
         }
+    }
+
+    /// Whether an event of this exchange order id was already accepted.
+    pub(super) fn seen_order(&self, id: &str) -> bool {
+        self.lifecycle.events.contains_key(id)
     }
 
     pub(super) fn pending_ids(&self) -> Vec<String> {
@@ -426,6 +436,14 @@ impl Session {
             return false;
         }
         let prev = self.lifecycle.events.get(id);
+        // A resting order takes its lock when first seen open (New, or PartiallyFilled with
+        // the rest still on the book); every later event of the order follows that decision.
+        // An order first seen already closed never locked.
+        let locked = prev.map_or(
+            matches!(order.status, New | PartiallyFilled) && order.locks_funds,
+            |p| p.locked,
+        );
+        order.locks_funds = locked;
         // REST lookups and Bybit/Bitbank streams carry cumulative quantities.
         // Binance executionReport carries the last fill plus total remaining.
         // Adapter constructors and CCXT catalog lookups use different casing.
@@ -514,6 +532,7 @@ impl Session {
                 value,
                 fees,
                 side: order.order_side,
+                locked,
             },
         );
         self.lifecycle.submissions.remove(&order.client_order_id);

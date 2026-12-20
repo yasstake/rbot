@@ -527,6 +527,7 @@ impl From<&BybitOrderStatus> for Order {
                 _ => String::new(),
             },
             is_maker: order_type.is_maker(),
+            locks_funds: order_type.is_maker(),
             message: "".to_string(),    // DUMMY value
             commission_home: dec![0.0], // DUMMY value
             commission_foreign: dec![0.0],
