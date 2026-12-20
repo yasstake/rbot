@@ -271,10 +271,20 @@ impl TradeDb {
         // brand-new DB had no `trades` table until the next process opened it.
         let create_new = !Self::is_db_file_exsist(&db_path);
 
-        let conn = Connection::open(db_path)?;
+        let conn = Connection::open(&db_path)?;
+        // Several markets (or tests) can open the same new file at once, and
+        // the schema creation needs the write lock: wait for it instead of
+        // failing with "database is locked".
+        conn.busy_timeout(std::time::Duration::from_secs(10))?;
 
         if create_new {
-            conn.pragma_update(None, "journal_mode", "wal")?;
+            // SQLite can refuse the WAL switch at once (without waiting) while
+            // another connection has the file open. That happens when two
+            // openers race on a new file, and WAL is persistent, so the one
+            // that got there first sets it for both.
+            if let Err(e) = conn.pragma_update(None, "journal_mode", "wal") {
+                log::warn!("could not switch {db_path:?} to WAL yet: {e}");
+            }
         }
 
         let mut db = TradeDb {
