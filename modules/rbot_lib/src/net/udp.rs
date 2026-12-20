@@ -182,13 +182,16 @@ impl UdpReceiver {
         let msg = &self.buf[..amt];
         let m = unsafe { std::mem::transmute::<_, &[u8]>(msg) };
 
-        let msg = std::str::from_utf8(m).unwrap();
+        let msg = std::str::from_utf8(m)
+            .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
         Ok(msg.to_string())
     }
 
     pub fn receive_message(&mut self) -> Result<BroadcastMessage, std::io::Error> {
         let msg = self.receive()?;
-        let msg = serde_json::from_str::<BroadcastMessage>(&msg)?;
+        // Any JSON error (including EOF on a truncated packet) is bad data, not a socket error.
+        let msg = serde_json::from_str::<BroadcastMessage>(&msg)
+            .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
         Ok(msg)
     }
 
@@ -198,13 +201,16 @@ impl UdpReceiver {
         let msg = &self.buf[..amt];
         let m = unsafe { std::mem::transmute::<_, &[u8]>(msg) };
 
-        let msg = std::str::from_utf8(m).unwrap();
+        let msg = std::str::from_utf8(m)
+            .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
         Ok(msg.to_string())
     }
 
     pub async fn async_receive_message(&mut self) -> Result<BroadcastMessage, std::io::Error> {
         let msg = self.async_receive().await?;
-        let msg = serde_json::from_str::<BroadcastMessage>(&msg)?;
+        // Any JSON error (including EOF on a truncated packet) is bad data, not a socket error.
+        let msg = serde_json::from_str::<BroadcastMessage>(&msg)
+            .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
         Ok(msg)
     }
 
@@ -217,7 +223,15 @@ impl UdpReceiver {
     ) -> impl Stream<Item = anyhow::Result<MarketMessage>> + 'a {
         stream! {
             loop {
-                let msg = self.async_receive_message().await?;
+                let msg = match self.async_receive_message().await {
+                    Ok(msg) => msg,
+                    // A malformed packet from the multicast group must not end the stream.
+                    Err(e) if e.kind() == std::io::ErrorKind::InvalidData => {
+                        log::warn!("skip invalid UDP message: {}", e);
+                        continue;
+                    }
+                    Err(e) => Err(e)?,
+                };
 
                 if msg.filter(exchange, category, symbol) {
                     match msg.msg {
@@ -258,13 +272,14 @@ impl UdpReceiver {
 
         // TOD: change to async
         std::thread::spawn(move || loop {
-            let msg = udp.receive_message();
-
-            if msg.is_err() {
-                break;
-            }
-
-            let msg = msg.unwrap();
+            let msg = match udp.receive_message() {
+                Ok(msg) => msg,
+                Err(e) if e.kind() == std::io::ErrorKind::InvalidData => {
+                    log::warn!("skip invalid UDP message: {}", e);
+                    continue;
+                }
+                Err(_) => break,
+            };
 
             if msg.filter(&exchange, &category, &symbol) {
                 let market_message = msg.msg.clone();
