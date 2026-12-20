@@ -243,6 +243,7 @@ mod tests {
     use crate::BinanceServerConfig;
     use rbot_lib::common::init_debug_log;
 
+    #[ignore = "requires network access to a live exchange"]
     #[tokio::test]
     async fn test_binance_public_ws_client() {
         let server = BinanceServerConfig::new(true);
@@ -275,6 +276,7 @@ mod tests {
         }
     }
 
+    #[ignore = "requires exchange API keys and network access"]
     #[tokio::test]
     async fn test_binance_private_ws_client() {
         init_debug_log();

@@ -1001,9 +1001,12 @@ pub fn convert_coin_to_account_status(
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct BybitAccountCoin {
     coin: String,
+    // Bybit sends "" for coins without a balance.
+    #[serde(deserialize_with = "string_to_decimal")]
     walletBalance: Decimal,
+    #[serde(deserialize_with = "string_to_decimal")]
     locked: Decimal,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "string_to_decimal")]
     spotBorrow: Decimal,
 }
 

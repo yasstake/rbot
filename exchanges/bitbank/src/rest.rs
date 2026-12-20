@@ -479,6 +479,7 @@ mod bitbank_test {
         Ok(())
     }
 
+    #[ignore = "requires network access to a live exchange"]
     #[tokio::test]
     async fn test_get_board_snapshot() -> anyhow::Result<()> {
         let server = ExchangeConfig::open("bitbank", true)?;
@@ -495,6 +496,7 @@ mod bitbank_test {
         Ok(())
     }
 
+    #[ignore = "requires network access to a live exchange"]
     #[tokio::test]
     async fn test_has_archive() -> anyhow::Result<()> {
         let server = ExchangeConfig::open("bitbank", true)?;
@@ -510,6 +512,7 @@ mod bitbank_test {
         Ok(())
     }
 
+    #[ignore = "requires network access to a live exchange"]
     #[tokio::test]
     async fn test_download_paquet() -> anyhow::Result<()> {
         let server = ExchangeConfig::open("bitbank", true)?;
@@ -526,6 +529,7 @@ mod bitbank_test {
         Ok(())
     }
 
+    #[ignore = "requires network access to a live exchange"]
     #[tokio::test]
     async fn test_get_recent_trades() -> anyhow::Result<()> {
         let server = ExchangeConfig::open("bitbank", true)?;
@@ -538,6 +542,7 @@ mod bitbank_test {
         Ok(())
     }
 
+    #[ignore = "requires network access to a live exchange"]
     #[tokio::test]
     async fn test_get_klines() -> anyhow::Result<()> {
         let server = ExchangeConfig::open("bitbank", true)?;
@@ -550,6 +555,7 @@ mod bitbank_test {
         Ok(())
     }
 
+    #[ignore = "requires exchange API keys and network access"]
     #[tokio::test]
     async fn test_get_account() -> anyhow::Result<()> {
         init_debug_log();
@@ -561,6 +567,7 @@ mod bitbank_test {
         Ok(())
     }
 
+    #[ignore = "requires exchange API keys and network access"]
     #[tokio::test]
     async fn test_get_open_orders() -> anyhow::Result<()> {
         init_debug_log();
@@ -575,8 +582,13 @@ mod bitbank_test {
         Ok(())
     }
 
+    #[ignore = "places a real order; run manually with RBOT_ALLOW_LIVE_ORDERS=1"]
     #[tokio::test]
     async fn test_new_order() -> anyhow::Result<()> {
+        if std::env::var("RBOT_ALLOW_LIVE_ORDERS").as_deref() != Ok("1") {
+            eprintln!("skipped: set RBOT_ALLOW_LIVE_ORDERS=1 to place a real order");
+            return Ok(());
+        }
         init_debug_log();
         let server = ExchangeConfig::open("bitbank", true)?;
         let config = ExchangeConfig::open_exchange_market("bitbank", "BTC/JPY")?;
@@ -616,8 +628,13 @@ mod bitbank_test {
         Ok(())
     }
 
+    #[ignore = "places a real order; run manually with RBOT_ALLOW_LIVE_ORDERS=1"]
     #[tokio::test]
     async fn test_cancel_order() -> anyhow::Result<()> {
+        if std::env::var("RBOT_ALLOW_LIVE_ORDERS").as_deref() != Ok("1") {
+            eprintln!("skipped: set RBOT_ALLOW_LIVE_ORDERS=1 to place a real order");
+            return Ok(());
+        }
         init_debug_log();
         let server = ExchangeConfig::open("bitbank", true)?;
         let config = ExchangeConfig::open_exchange_market("bitbank", "BTC/JPY")?;
@@ -650,6 +667,7 @@ mod bitbank_test {
         Ok(())
     }
 
+    #[ignore = "requires exchange API keys and network access"]
     #[tokio::test]
     async fn test_get_private_stream_key() -> anyhow::Result<()> {
         init_debug_log();

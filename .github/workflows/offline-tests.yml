@@ -27,22 +27,17 @@ jobs:
           python-version: "3.12"
       - name: Prepare build dependencies
         run: |
-          python -m pip install 'maturin>=1.16,<2'
+          python -m pip install 'maturin>=1.16,<2' tqdm
           cargo fetch --locked
           echo "PYO3_PYTHON=$(command -v python)" >> "$GITHUB_ENV"
-      - name: Run order and session regressions
+      - name: Run all offline Rust tests
+        # Tests that need a live exchange, API keys or never finish are #[ignore]d.
+        # Run them by hand with: cargo test -- --ignored
         run: |
-          cargo test --frozen -p rbot_session --lib
-          cargo test --frozen -p rbot_lib --lib common::order::order_tests::test_order_fill_update_balance
-      - name: Check adapter contracts and recorded responses
+          cargo test --frozen --workspace
+      - name: Check adapter read-only example
         run: |
-          cargo test --frozen -p rbot_market --test capabilities
           cargo run --frozen -p rbot_market --example read_only
-          cargo test --frozen -p rbot_lib -p binance -p bitbank -p bybit --lib -- \
-            capabilities binance_api_test::test_klines bitbank_test::unsupported_history_returns_errors \
-            test_parse_board_snapshot test_parse_klines test_binance_board_message \
-            test_binance_order_response test_binance_rest_board_update_message \
-            test_bybit_order_and_execution test_parse_assets
       - name: Check offline exchange template
         run: |
           python -I test/offline/test_new_exchange.py

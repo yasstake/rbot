@@ -193,6 +193,7 @@ mod test_market_hub {
     use tokio::time::sleep;
     use tokio::time::Duration;
 
+    #[ignore = "requires network access to a live exchange"]
     #[tokio::test]
     async fn test_receive_channel() {
         init_debug_log();
@@ -305,6 +306,7 @@ mod test_market_hub {
 
     }
 
+    #[ignore = "never finishes: streams until killed"]
     #[tokio::test]
     async fn test_stream_receiver() {
         let tx = MARKET_HUB.open_channel();

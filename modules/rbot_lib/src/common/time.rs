@@ -175,6 +175,7 @@ pub fn split_yyyymmdd(t: MicroSec) -> (i64, i64, i64)
 ///
 /// 現在時刻を返す(Microsecond)
 /// ```
+/// use rbot_lib::common::NOW;
 /// println!("{:?}", NOW());
 /// ```
 

@@ -625,6 +625,7 @@ mod archive_test {
 
     use super::log_download_tmp;
 
+    #[ignore = "requires network access to a live exchange"]
     #[tokio::test]
     async fn test_download() -> anyhow::Result<()> {
         let path_buf = PathBuf::from_str("/tmp")?;

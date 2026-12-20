@@ -215,6 +215,7 @@ mod test_env {
 
     #[test]
     fn test_is_notebook() {
+        pyo3::Python::initialize();
         init_debug_log();
 
         let note = is_notebook();

@@ -101,6 +101,7 @@ pub fn get_rest_orderbook(config: &MarketConfig) -> anyhow::Result<OrderBook> {
 mod test_rest_server {
     use super::*;
 
+    #[ignore = "never finishes: streams until killed"]
     #[test]
     fn test_start_server_block() {
         let server = start_board_server();

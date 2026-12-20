@@ -29,6 +29,7 @@ mod archive_test {
     }
 
 
+    #[ignore = "requires network access to a live exchange"]
     #[tokio::test]
     async fn test_archive_latest() -> anyhow::Result<()> {
         let mut archive = create_archive();
@@ -50,6 +51,7 @@ mod archive_test {
     }
 
 
+    #[ignore = "requires network access to a live exchange"]
     #[test]
     fn test_foreach_count() -> anyhow::Result<()> {
         let mut archive = create_archive();
@@ -67,6 +69,7 @@ mod archive_test {
         Ok(())
     }
 
+    #[ignore = "requires network access to a live exchange"]
     #[tokio::test]
     async fn test_test_download_tmp() -> anyhow::Result<()> {
         init_debug_log();
@@ -87,6 +90,7 @@ mod archive_test {
         Ok(())
     }
 
+    #[ignore = "requires network access to a live exchange"]
     #[tokio::test]
     async fn test_web_archive_to_parquet() {
         let mut archive = create_archive();
@@ -112,6 +116,7 @@ mod archive_test {
         Ok(())
     }
 
+    #[ignore = "requires network access to a live exchange"]
     #[test]
     fn test_select_cache_df() -> anyhow::Result<()> {
         let mut archive = create_archive();
@@ -126,6 +131,7 @@ mod archive_test {
 
 
 
+    #[ignore = "requires network access to a live exchange"]
     #[tokio::test]
     async fn test_list_dates() -> anyhow::Result<()> {
         init_debug_log();
@@ -159,6 +165,7 @@ mod archive_test {
         Ok(())
     }
 
+    #[ignore = "requires network access to a live exchange"]
     #[tokio::test]
     async fn test_download() -> anyhow::Result<()> {
         init_debug_log();
@@ -209,6 +216,7 @@ mod archive_test {
     }
 
 
+    #[ignore = "requires network access to a live exchange"]
     #[tokio::test]
     async fn test_load_df() -> anyhow::Result<()> {
         init_debug_log();
@@ -256,6 +264,7 @@ mod archive_test {
         log::debug!("{:?}", dates);
     }
 
+    #[ignore = "requires network access to a live exchange"]
     #[test]
     fn test_select_df_perf() -> anyhow::Result<()> {
         init_debug_log();

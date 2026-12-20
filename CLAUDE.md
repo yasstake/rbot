@@ -44,8 +44,12 @@ Successfully tested Bitbank BTC/JPY market data download functionality:
 ```bash
 `.venv/bin/python3 -m pip install .`
 
-# Run tests
-cargo test
+# Run offline tests (what CI runs; needs `pip install tqdm` for the progress bar tests)
+cargo test --workspace
+
+# Run tests that need a live exchange, API keys, or never finish (streams/servers)
+cargo test --workspace -- --ignored
+# Tests that place REAL orders on production also need RBOT_ALLOW_LIVE_ORDERS=1
 
 # Build Python extension
 maturin develop
@@ -106,3 +110,5 @@ Each market directory contains the files below;
 - Manual testing notebooks in `test/manual/`
 
 
+- Rust tests that touch a live exchange, need API keys, or never finish must carry `#[ignore = "<reason>"]` so `cargo test --workspace` stays green offline
+- A test that places an order on a production exchange must also return early unless `RBOT_ALLOW_LIVE_ORDERS=1`

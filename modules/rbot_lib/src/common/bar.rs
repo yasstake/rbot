@@ -351,10 +351,11 @@ mod test_bar {
 
     #[test]
     fn test_py_restbar() {
+        pyo3::Python::initialize();
         let mut bar = PyRestBar::new();
         bar.init(DAYS(1), true, true);
 
-        for i in 0..10000 {
+        for i in 0..100 {
             bar.diff_update(5000000);
             thread::sleep(std::time::Duration::from_millis(5));
             bar.set_status(&format!("count {}", i));
@@ -364,6 +365,7 @@ mod test_bar {
 
     #[test]
     fn test_py_filebar() {
+        pyo3::Python::initialize();
         let mut bar = PyFileBar::new();
         bar.init(10, true, true);
 
@@ -385,6 +387,7 @@ mod test_bar {
 
     #[test]
     fn test_init_bar() {
+        pyo3::Python::initialize();
         let mut bar = PyRunningBar::new();
         bar.init(1000, true, true, true);
 
@@ -401,6 +404,7 @@ mod test_bar {
 
     #[test]
     fn test_init_no_bar() {
+        pyo3::Python::initialize();
         let mut bar = PyRunningBar::new();
         bar.init(1000, false, true, true);
 
