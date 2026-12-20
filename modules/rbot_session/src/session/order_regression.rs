@@ -211,7 +211,7 @@ def on_clock(session, clock):
             assert_eq!(session.borrow(py).psudo_position, dec!(1));
             assert_eq!(partial.home.locked, dec!(100));
             assert_eq!(canceled.home.locked, dec!(0));
-            assert_eq!(canceled.home.free, dec!(-100));
+            assert_eq!(canceled.home.free, dec!(-100.1)); // 1 @ 100 plus the 0.1 maker fee.
             session
                 .borrow_mut(py)
                 .dummy_limit_order("Sell".into(), dec!(110), dec!(1))
@@ -223,7 +223,7 @@ def on_clock(session, clock):
             assert_eq!(s.total_profit, dec!(9.79));
             assert_eq!(closed.foreign.free, dec!(0));
             assert_eq!(closed.foreign.locked, dec!(0));
-            assert_eq!(closed.home.free, dec!(10)); // Gross cash flow, before fees.
+            assert_eq!(closed.home.free, dec!(9.79)); // Net of the 0.1 + 0.11 maker fees.
             let log = s.log.get_orders().unwrap().0;
             let statuses = log.column("status").unwrap().str().unwrap();
             for (i, expected) in ["New", "PartiallyFilled", "Canceled", "New", "Filled"]

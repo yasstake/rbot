@@ -1267,6 +1267,7 @@ impl Session {
     fn update_dummy_orders(&mut self, orders: &mut Vec<Order>) {
         for o in orders {
             o.update_time = self.current_timestamp;
+            o.apply_simulated_fee(&self.market_config);
             o.update_balance(&self.market_config);
             // TODO: debug
             // self.update_psudo_position(o);

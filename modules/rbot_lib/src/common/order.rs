@@ -1184,6 +1184,28 @@ impl Order {
         }
     }
 
+    /// Charge the configured maker/taker fee on a simulated (backtest / dry-run) fill,
+    /// in the asset `config.fee_type` names, so the simulated balance pays it.
+    pub fn apply_simulated_fee(&mut self, config: &MarketConfig) {
+        if !matches!(self.status, OrderStatus::Filled | OrderStatus::PartiallyFilled) {
+            return;
+        }
+        let rate = if self.is_maker { config.maker_fee } else { config.taker_fee };
+        let in_home = match config.fee_type {
+            FeeType::Home => true,
+            FeeType::Foreign => false,
+            FeeType::Both => self.order_side == OrderSide::Buy,
+        };
+        if in_home {
+            self.commission = self.execute_price * self.execute_size * rate;
+            self.commission_asset = config.home_currency.clone();
+        } else {
+            self.commission = self.execute_size * rate;
+            self.commission_asset = config.foreign_currency.clone();
+        }
+        self.fee_detail.clear();
+    }
+
     // TODO: BackTest時の計算を追加する。
     // 通常は、約定時にサーバからのデータで確定するが、
     // BackTest時は、ローカルで計算する必要がある。
@@ -1727,6 +1749,39 @@ mod order_tests {
         assert_eq!(o.lock_home_change, dec![0]);
         assert_eq!(o.free_home_change, dec![0]);
         assert_balanced(&o);
+    }
+
+    #[test]
+    fn test_simulated_fee_is_paid_from_balance() {
+        let mut c = create_config();
+        c.taker_fee = dec![0.001];
+        c.fee_type = FeeType::Home;
+        let mut o = order_100(OrderSide::Buy, false);
+        o.status = OrderStatus::Filled;
+        o.execute_price = dec![100];
+        o.execute_size = dec![1];
+        o.apply_simulated_fee(&c);
+        o.update_balance(&c);
+        assert_eq!(o.commission_home, dec![0.1]);
+        assert_eq!(o.home_change, dec![-100.1]);
+        assert_eq!(o.free_home_change, dec![-100.1]);
+        assert_balanced(&o);
+
+        c.fee_type = FeeType::Foreign;
+        let mut o = order_100(OrderSide::Buy, false);
+        o.status = OrderStatus::Filled;
+        o.execute_price = dec![100];
+        o.execute_size = dec![1];
+        o.apply_simulated_fee(&c);
+        o.update_balance(&c);
+        assert_eq!(o.commission_foreign, dec![0.001]);
+        assert_eq!(o.foreign_change, dec![0.999]);
+        assert_balanced(&o);
+
+        // New and canceled orders pay nothing.
+        let mut o = order_100(OrderSide::Buy, true);
+        o.apply_simulated_fee(&c);
+        assert_eq!(o.commission, dec![0]);
     }
 
     #[test]
