@@ -606,6 +606,26 @@ where
         self.get_restapi().get_recent_trades(market_config).await
     }
 
+    /// See `TradeDataFrame::archive_recorded`. Refused where the exchange
+    /// publishes its own archive, so recorded and official days never mix.
+    fn archive_recorded(
+        &mut self,
+        start: MicroSec,
+        end: MicroSec,
+        force: bool,
+        allow_partial: bool,
+    ) -> anyhow::Result<Vec<rbot_lib::db::DayReport>> {
+        let caps = self.get_restapi().capabilities(Some(&self.get_config()));
+        anyhow::ensure!(
+            !matches!(caps.support(Capability::Archive), rbot_lib::net::Support::Supported),
+            "{} publishes a trade archive: use download() instead",
+            self.get_config().exchange_name
+        );
+        let db = self.get_db();
+        let mut lock = db.lock().map_err(|_| anyhow!("db get lock error"))?;
+        lock.archive_recorded(start, end, force, allow_partial)
+    }
+
     /// open back test channel
     /// returns:
     ///     actual date to start

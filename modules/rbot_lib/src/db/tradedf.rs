@@ -11,7 +11,7 @@ use polars::frame::DataFrame;
 use pyo3_polars::PyDataFrame;
 
 use crate::{
-    common::{time_string, MarketConfig, MicroSec, Trade, DAYS, FLOOR_DAY, NOW},
+    common::{time_string, MarketConfig, MicroSec, Trade, DAYS, FLOOR_DAY, NOW, TODAY},
     db::{
         append_df, end_time_df, make_empty_ohlcvv, merge_df, ohlcv_start, ohlcvv_df,
         start_time_df, TradeBuffer, select_df_lazy
@@ -177,6 +177,36 @@ impl TradeDataFrame {
 
     pub fn open_channel(&mut self) -> anyhow::Result<Sender<Vec<Trade>>> {
         self.db.open_channel()
+    }
+
+    /// Turn the trades recorded in the DB into archive days, for exchanges
+    /// without a public archive. `start`/`end` of 0 mean the first recorded
+    /// day / today. Today is never archived. See `TradeArchive::write_local_day`.
+    pub fn archive_recorded(
+        &mut self,
+        start: MicroSec,
+        end: MicroSec,
+        force: bool,
+        allow_partial: bool,
+    ) -> anyhow::Result<Vec<super::DayReport>> {
+        let first = if start > 0 { start } else { self.db.start_time(0) };
+        let end = if end > 0 { end.min(TODAY()) } else { TODAY() };
+        let mut reports = Vec::new();
+        if first == 0 {
+            return Ok(reports);
+        }
+        let mut day = FLOOR_DAY(first);
+        while day + DAYS(1) <= end {
+            let mut trades = Vec::new();
+            self.db.select(day, day + DAYS(1), |t| {
+                trades.push(t.clone());
+                Ok(())
+            })?;
+            reports.push(self.archive.write_local_day(day, &trades, force, allow_partial)?);
+            day += DAYS(1);
+        }
+        self.archive.analyze()?;
+        Ok(reports)
     }
 
     pub fn verify_data(&self, start: i64, end: i64) -> anyhow::Result<Vec<super::DayReport>> {

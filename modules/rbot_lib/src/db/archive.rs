@@ -1,4 +1,6 @@
+mod local;
 mod repair;
+pub use local::DayCoverage;
 pub use repair::DayReport;
 
 use crate::{

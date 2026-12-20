@@ -390,13 +390,16 @@ impl Runner {
             }
         }
         let live = !client && self.execute_mode != ExecuteMode::BackTest;
+        // download() skips archive / recent trades an exchange declares
+        // unsupported (Hyperliquid), so those only need to be declared.
+        let mut declared: Vec<&str> = Vec::new();
         if live {
             required.extend(["trade_stream".into(), "board_stream".into()]);
             if !no_download {
-                required.extend(["archive".into(), "recent_trades".into()]);
+                declared.extend(["archive", "recent_trades"]);
             }
         }
-        if required.is_empty() {
+        if required.is_empty() && declared.is_empty() {
             return Ok(());
         }
         let caps = exchange.call_method1("capabilities", (self.config.clone(),))?;
@@ -406,6 +409,16 @@ impl Runner {
             required.push("klines".into());
         }
         let mut failures = Vec::new();
+        for name in declared {
+            let code = if caps.contains(name)? {
+                caps.get_item(name)?.get_item("code")?.extract::<String>()?
+            } else {
+                "unverified".to_string()
+            };
+            if code == "unverified" {
+                failures.push(format!("{name} [unverified] declare it supported or unsupported"));
+            }
+        }
         for name in required {
             if !caps.contains(&name)? {
                 failures.push(format!("{name} [unverified] unknown capability"));

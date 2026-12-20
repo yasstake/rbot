@@ -33,7 +33,7 @@ class Agent:
 | `positions`, `funding`, `leverage` | 先物の建玉、資金調達料、レバレッジ設定。既存3社では非対応 |
 | `schedule_cancel` | 指定時刻に全注文を取り消す安全装置（Hyperliquid の `scheduleCancel`）。既存3社では非対応 |
 
-`download()` は、アダプターが `archive` や `recent_trades` を非対応（unsupported）と宣言していればその部分を飛ばす。未確認（unverified）の場合はこれまでどおりエラーにする。
+`download()` は、アダプターが `archive` や `recent_trades` を非対応（unsupported）と宣言していればその部分を飛ばす。未確認（unverified）の場合はこれまでどおりエラーにする。Runner の dry_run / real_run も、この 2 つは宣言されていれば（対応でも非対応でも）通す。公開アーカイブのない取引所は `market.archive_recorded()` で記録データから日ごとのアーカイブを作れる。
 
 RunnerはAgentが明示した要件を全モードで検査する。通常のDryとBackTestの模擬注文には実発注の要件を追加しない。配信開始とダウンロードに必要な機能、Realの初期同期も通信前に検査する。従来の独自アダプターで機能照会がない場合は、Agentの明示要件がなければ従来どおり動作する。
 
