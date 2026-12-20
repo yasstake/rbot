@@ -444,12 +444,15 @@ impl Session {
             |p| p.locked,
         );
         order.locks_funds = locked;
-        // REST lookups and Bybit/Bitbank streams carry cumulative quantities.
+        // REST lookups and Bybit/Bitbank/Hyperliquid streams carry cumulative quantities.
         // Binance executionReport carries the last fill plus total remaining.
         // Adapter constructors and CCXT catalog lookups use different casing.
         let exchange = &self.market_config.exchange_name;
         let bybit = exchange.eq_ignore_ascii_case("bybit");
-        let cumulative = snapshot || bybit || exchange.eq_ignore_ascii_case("bitbank");
+        let cumulative = snapshot
+            || bybit
+            || exchange.eq_ignore_ascii_case("bitbank")
+            || exchange.eq_ignore_ascii_case("hyperliquid");
         let filled = if cumulative {
             order.execute_size
         } else {

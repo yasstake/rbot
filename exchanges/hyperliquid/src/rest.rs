@@ -138,7 +138,7 @@ impl RestApi for HyperliquidRestApi {
         // Orders are verified on testnet only; mainnet follows in phase 5.
         let trading = !self.server_config.is_production();
         let Some(c) = config else {
-            return if trading { caps.enable(&[Account]) } else { caps };
+            return if trading { caps.enable(&[Account, UserStream]) } else { caps };
         };
         if !exchange.eq_ignore_ascii_case(&c.exchange_name)
             || !matches_ccxt_market(c)
@@ -283,7 +283,12 @@ impl RestApi for HyperliquidRestApi {
         by_client: bool,
     ) -> anyhow::Result<Option<Order>> {
         let key = if by_client {
-            serde_json::json!(trading::register_client_id(id))
+            // lookup_order form-encodes the id for URL-based adapters; undo it.
+            let raw = url::form_urlencoded::parse(format!("id={id}").as_bytes())
+                .next()
+                .map(|(_, v)| v.into_owned())
+                .unwrap_or_default();
+            serde_json::json!(trading::register_client_id(&raw))
         } else {
             serde_json::json!(id.parse::<u64>().context("Hyperliquid order ids are numbers")?)
         };
@@ -308,10 +313,17 @@ impl RestApi for HyperliquidRestApi {
 impl HyperliquidRestApi {
     /// `orderStatus` by oid (number) or cloid (hex string).
     async fn query_order(&self, oid: serde_json::Value) -> anyhow::Result<Option<Order>> {
+        let user = self.user()?;
         let raw = self
-            .info(serde_json::json!({"type": "orderStatus", "user": self.user()?, "oid": oid}))
+            .info(serde_json::json!({"type": "orderStatus", "user": user, "oid": oid}))
             .await?;
-        trading::parse_order_status(raw)
+        let mut order = trading::parse_order_status(raw)?;
+        // orderStatus has sizes only; price and fees come from the fills.
+        if let Some(o) = order.as_mut().filter(|o| o.execute_size > Decimal::ZERO) {
+            let fills = self.info(serde_json::json!({"type": "userFills", "user": user})).await?;
+            trading::fills_of(fills, o.order_id.parse()?)?.apply(o);
+        }
+        Ok(order)
     }
 }
 
@@ -364,6 +376,7 @@ mod tests {
             assert_eq!(caps.support(op), Support::Unverified, "{op:?}");
         }
         assert_eq!(api.capabilities(None).support(Account), Support::Supported);
+        assert_eq!(api.capabilities(None).support(UserStream), Support::Supported);
     }
 
     #[test]

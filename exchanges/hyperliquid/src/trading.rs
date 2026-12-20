@@ -326,13 +326,53 @@ pub fn parse_account(perp: Value, spot: Value) -> anyhow::Result<AccountCoins> {
 // ---------------------------------------------------------------------------
 // user stream
 
+/// Running totals of an order's fills. `tids` keeps a fill replayed after a
+/// reconnect from being counted twice.
 #[derive(Debug, Default, Clone)]
-struct FillSum {
+pub struct FillSum {
     size: Decimal,
     quote: Decimal,
     fee: Decimal,
     fee_token: String,
     maker: bool,
+    tids: std::collections::HashSet<u64>,
+}
+
+impl FillSum {
+    fn add(&mut self, f: &HlFill) -> bool {
+        if !self.tids.insert(f.tid) {
+            return false;
+        }
+        self.size += f.sz;
+        self.quote += f.sz * f.px;
+        self.fee += f.fee;
+        self.fee_token = f.fee_token.clone();
+        self.maker = !f.crossed;
+        true
+    }
+
+    /// Put the totals on an order: average price, value and fees, as the
+    /// cumulative figures rbot's Session differences per update.
+    pub fn apply(&self, order: &mut Order) {
+        if self.size > Decimal::ZERO {
+            order.quote_vol = self.quote;
+            order.execute_price = self.quote / self.size;
+            order.commission = self.fee;
+            order.commission_asset = self.fee_token.clone();
+            order.fee_detail = [(self.fee_token.clone(), self.fee)].into_iter().collect();
+            order.is_maker = self.maker;
+        }
+    }
+}
+
+/// Totals of one order's fills in a `userFills` info response.
+pub fn fills_of(fills: Value, oid: u64) -> anyhow::Result<FillSum> {
+    let fills: Vec<HlFill> = serde_json::from_value(fills).context("userFills response")?;
+    let mut sum = FillSum::default();
+    for f in fills.iter().filter(|f| f.oid == oid) {
+        sum.add(f);
+    }
+    Ok(sum)
 }
 
 #[derive(Debug, Deserialize)]
@@ -341,6 +381,7 @@ struct HlFill {
     px: Decimal,
     sz: Decimal,
     oid: u64,
+    tid: u64,
     #[serde(default)]
     fee: Decimal,
     #[serde(default)]
@@ -358,23 +399,17 @@ pub struct UserStreamState {
 }
 
 impl UserStreamState {
-    fn enrich(order: &mut Order, sum: &FillSum) {
-        if sum.size > Decimal::ZERO {
-            order.quote_vol = sum.quote;
-            order.execute_price = sum.quote / sum.size;
-            order.commission = sum.fee;
-            order.commission_asset = sum.fee_token.clone();
-            order.is_maker = sum.maker;
-        }
-    }
-
+    /// The order with its fill totals, once both sides agree on the filled
+    /// size. An update that runs ahead of its fills (or the reverse) is held
+    /// back, so rbot never sees a fill without its price and fees.
     fn settle(&mut self, oid: u64) -> Option<Order> {
         let (order, sum) = self.orders.get(&oid)?;
         let mut order = order.clone()?;
-        Self::enrich(&mut order, sum);
-        let done = matches!(order.status, OrderStatus::Filled | OrderStatus::Canceled | OrderStatus::Rejected)
-            && sum.size >= order.execute_size;
-        if done {
+        if order.execute_size != sum.size {
+            return None;
+        }
+        sum.apply(&mut order);
+        if matches!(order.status, OrderStatus::Filled | OrderStatus::Canceled | OrderStatus::Rejected) {
             self.orders.remove(&oid);
         }
         Some(order)
@@ -398,22 +433,22 @@ impl UserStreamState {
                 out
             }
             Some("userFills") => {
-                // The first frame replays past fills.
-                if data["isSnapshot"].as_bool().unwrap_or(false) {
-                    return Ok(None);
-                }
+                // The first frame after (re)connecting replays recent fills.
+                // They count towards open orders' totals but are not
+                // announced again.
+                let snapshot = data["isSnapshot"].as_bool().unwrap_or(false);
                 let fills: Vec<HlFill> = serde_json::from_value(data["fills"].clone()).context("userFills")?;
                 let mut touched = Vec::new();
-                for f in fills {
-                    let sum = &mut self.orders.entry(f.oid).or_default().1;
-                    sum.size += f.sz;
-                    sum.quote += f.sz * f.px;
-                    sum.fee += f.fee;
-                    sum.fee_token = f.fee_token;
-                    sum.maker = !f.crossed;
-                    if !touched.contains(&f.oid) {
+                for f in &fills {
+                    if snapshot && !self.orders.contains_key(&f.oid) {
+                        continue;
+                    }
+                    if self.orders.entry(f.oid).or_default().1.add(f) && !touched.contains(&f.oid) {
                         touched.push(f.oid);
                     }
+                }
+                if snapshot {
+                    return Ok(None);
                 }
                 touched.into_iter().filter_map(|oid| self.settle(oid)).collect()
             }
@@ -547,30 +582,51 @@ mod tests {
         let update = |status: &str, sz: &str, t: i64| {
             json!({"channel": "orderUpdates", "data": [{"order": {"coin": "BTC", "side": "B", "limitPx": "100", "sz": sz, "oid": 9, "timestamp": 1000_i64, "origSz": "1"}, "status": status, "statusTimestamp": t}]}).to_string()
         };
-        let fill = |sz: &str, px: &str, snapshot: bool| {
-            json!({"channel": "userFills", "data": {"isSnapshot": snapshot, "user": "0xabc", "fills": [{"coin": "BTC", "px": px, "sz": sz, "side": "B", "time": 2000_i64, "startPosition": "0", "dir": "Open Long", "closedPnl": "0", "hash": "0x0", "oid": 9, "crossed": false, "fee": "0.01", "tid": 1, "feeToken": "USDC"}]}}).to_string()
+        let fill = |tid: u64, sz: &str, px: &str, snapshot: bool| {
+            json!({"channel": "userFills", "data": {"isSnapshot": snapshot, "user": "0xabc", "fills": [{"coin": "BTC", "px": px, "sz": sz, "side": "B", "time": 2000_i64, "startPosition": "0", "dir": "Open Long", "closedPnl": "0", "hash": "0x0", "oid": 9, "crossed": false, "fee": "0.01", "tid": tid, "feeToken": "USDC"}]}}).to_string()
         };
         assert!(st.on_text(r#"{"channel":"subscriptionResponse","data":{}}"#).unwrap().is_none());
-        assert!(st.on_text(&fill("1", "50", true)).unwrap().is_none());
+        // replayed fills of unknown orders are ignored
+        assert!(st.on_text(&fill(1, "1", "50", true)).unwrap().is_none());
+        assert!(st.orders.is_empty());
 
         let o = orders(st.on_text(&update("open", "1", 1000)).unwrap());
         assert_eq!((o[0].status, o[0].execute_size, o[0].quote_vol), (OrderStatus::New, dec!(0), dec!(0)));
 
-        // fill first, then the update that reports it
-        let o = orders(st.on_text(&fill("0.4", "99", false)).unwrap());
-        assert_eq!((o[0].execute_price, o[0].quote_vol, o[0].commission), (dec!(99), dec!(39.6), dec!(0.01)));
-        assert!(o[0].is_maker);
+        // fill first: held until the update reports the same size
+        assert!(st.on_text(&fill(2, "0.4", "99", false)).unwrap().is_none());
         let o = orders(st.on_text(&update("open", "0.6", 2000)).unwrap());
-        assert_eq!((o[0].status, o[0].execute_size, o[0].execute_price), (OrderStatus::PartiallyFilled, dec!(0.4), dec!(99)));
+        assert_eq!((o[0].status, o[0].execute_size, o[0].execute_price, o[0].quote_vol), (OrderStatus::PartiallyFilled, dec!(0.4), dec!(99), dec!(39.6)));
+        assert_eq!((o[0].commission, o[0].fee_detail["USDC"]), (dec!(0.01), dec!(0.01)));
+        assert!(o[0].is_maker);
 
-        let o = orders(st.on_text(&update("canceled", "0.6", 3000)).unwrap());
-        assert_eq!((o[0].status, o[0].update_time), (OrderStatus::Canceled, 3_000_000));
+        // update first: held until its fill arrives; a replayed fill is not counted twice
+        assert!(st.on_text(&update("filled", "0", 3000)).unwrap().is_none());
+        assert!(st.on_text(&fill(2, "0.4", "99", true)).unwrap().is_none());
+        let o = orders(st.on_text(&fill(3, "0.6", "101", false)).unwrap());
+        assert_eq!((o[0].status, o[0].execute_size, o[0].quote_vol, o[0].commission), (OrderStatus::Filled, dec!(1), dec!(100.2), dec!(0.02)));
+        assert_eq!(o[0].execute_price, dec!(100.2));
         assert!(st.orders.is_empty(), "terminal orders are forgotten");
 
-        // a fill for an order not seen yet is held until its update
-        assert!(st.on_text(&json!({"channel": "userFills", "data": {"user": "0xabc", "fills": [{"px": "10", "sz": "1", "oid": 10, "fee": "0", "feeToken": "USDC", "crossed": true}]}}).to_string()).unwrap().is_none());
+        // a cancel without fills goes out at once
+        let o = orders(st.on_text(&update("canceled", "1", 4000)).unwrap());
+        assert_eq!((o[0].status, o[0].execute_size), (OrderStatus::Canceled, dec!(0)));
         assert!(st.on_text(r#"{"channel":"error","data":"bad"}"#).is_err());
         assert!(st.on_text(r#"{"channel":"other","data":{}}"#).is_err());
+    }
+
+    #[test]
+    fn fill_totals_for_lookups() {
+        let fills = json!([
+            {"coin": "BTC", "px": "100", "sz": "0.5", "oid": 1, "tid": 1, "fee": "0.1", "feeToken": "USDC", "crossed": true},
+            {"coin": "BTC", "px": "102", "sz": "0.5", "oid": 1, "tid": 2, "fee": "0.1", "feeToken": "USDC", "crossed": true},
+            {"coin": "BTC", "px": "1", "sz": "9", "oid": 2, "tid": 3, "fee": "0", "feeToken": "USDC", "crossed": true}
+        ]);
+        let mut o = Order::new("linear", "BTC", 0, "1", "", OrderSide::Buy, OrderType::Limit, OrderStatus::Filled, dec!(105), dec!(1));
+        o.execute_size = dec!(1);
+        fills_of(fills, 1).unwrap().apply(&mut o);
+        assert_eq!((o.execute_price, o.quote_vol, o.commission), (dec!(101), dec!(101), dec!(0.2)));
+        assert!(!o.is_maker);
     }
 
     #[test]
