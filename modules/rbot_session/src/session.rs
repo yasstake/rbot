@@ -1177,6 +1177,10 @@ impl Session {
 
     /// returns position change
     pub fn open_position(&mut self, price: Decimal, position: Decimal) {
+        // A zero-size fill from a flat position would divide 0 by 0 (Decimal panics).
+        if position.is_zero() {
+            return;
+        }
         let total_cost = (self.average_price * self.psudo_position) + (price * position);
         let total_size = self.psudo_position + position;
 
