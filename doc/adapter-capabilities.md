@@ -30,6 +30,8 @@ class Agent:
 | `limit_order`, `market_order`, `cancel_order`, `open_orders` | 指値、成行、取消、未約定注文 |
 | `client_order_id`, `account`, `user_stream` | 顧客指定注文ID、残高、口座と注文の更新 |
 | `swap_quote` | Swap見積もり。既存3社では非対応 |
+| `positions`, `funding`, `leverage` | 先物の建玉、資金調達料、レバレッジ設定。既存3社では非対応 |
+| `schedule_cancel` | 指定時刻に全注文を取り消す安全装置（Hyperliquid の `scheduleCancel`）。既存3社では非対応 |
 
 RunnerはAgentが明示した要件を全モードで検査する。通常のDryとBackTestの模擬注文には実発注の要件を追加しない。配信開始とダウンロードに必要な機能、Realの初期同期も通信前に検査する。従来の独自アダプターで機能照会がない場合は、Agentの明示要件がなければ従来どおり動作する。
 

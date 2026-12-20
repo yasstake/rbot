@@ -114,7 +114,10 @@ class OfflineSessionTest(unittest.TestCase):
             "trade_stream", "limit_order", "market_order", "cancel_order",
             "open_orders", "account", "user_stream",
         }
-        optional = {"archive", "client_order_id", "trades_range", "klines", "swap_quote"}
+        optional = {
+            "archive", "client_order_id", "trades_range", "klines", "swap_quote",
+            "positions", "funding", "leverage", "schedule_cancel",
+        }
         for adapter, extra in [
             (Bybit, {"client_order_id", "klines"}),
             (Binance, {"archive", "client_order_id", "trades_range"}),

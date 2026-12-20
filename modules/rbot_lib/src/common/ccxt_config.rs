@@ -46,6 +46,8 @@ pub struct MarketJson {
     active: Option<bool>,
     min_cost: Option<Decimal>,
     contract_size: Option<Decimal>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    price_sig_figs: Option<u32>,
     #[serde(default)]
     aliases: Vec<String>,
     min_size: Decimal,   //  "0.000048",
@@ -178,6 +180,7 @@ impl MarketJson {
             min_size: self.min_size,
             min_cost: self.min_cost,
             contract_size: self.contract_size,
+            price_sig_figs: self.price_sig_figs,
             active: self.active,
             maker_fee: self.maker_fee,
             taker_fee: self.taker_fee,
