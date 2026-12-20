@@ -117,9 +117,9 @@ impl TradeDataFrame {
             return archive_start;
         }
 
-        let db_start = self.db.start_time(Self::archive_end_default());
+        
 
-        db_start
+        self.db.start_time(Self::archive_end_default())
     }
 
     pub fn end_time(&mut self) -> MicroSec {
@@ -131,7 +131,7 @@ impl TradeDataFrame {
             return db_end;
         }
 
-        return archive_end;
+        archive_end
     }
 
     /*
@@ -511,7 +511,7 @@ impl TradeDataFrame {
 
         convert_timems_to_datetime(&mut df)?;
 
-        return Ok(PyDataFrame(df));
+        Ok(PyDataFrame(df))
     }
 
     fn _ohlcv_df(
@@ -541,7 +541,7 @@ impl TradeDataFrame {
         convert_timems_to_datetime(&mut df)?;
         let df = PyDataFrame(df);
 
-        return Ok(df);
+        Ok(df)
     }
 
     pub fn py_vap(
@@ -574,11 +574,11 @@ impl TradeDataFrame {
         let min = self.start_time();
         let max = self.end_time();
 
-        return format!(
+        format!(
             "{{\"start\": {}, \"end\": {}}}",
             time_string(min),
             time_string(max)
-        );
+        )
     }
 
     pub fn _repr_html_(&mut self) -> String {
@@ -591,7 +591,7 @@ impl TradeDataFrame {
         let db_min = self.get_db_start_time(0);
         let db_max = self.get_db_end_time(0);
 
-        return format!(
+        format!(
             r#"
             <table>
             <caption>Trade Database info table</caption>
@@ -632,11 +632,11 @@ impl TradeDataFrame {
             time_string(db_min),
             time_string(db_max),
             (db_max - db_min) / DAYS(1),
-        );
+        )
     }
 
     pub fn insert_records(&mut self, trades: &Vec<Trade>) -> anyhow::Result<i64> {
-        return self.db.insert_records(trades);
+        self.db.insert_records(trades)
     }
 
     pub fn db_start_up_rec(&mut self) -> Option<Trade> {
@@ -651,7 +651,7 @@ impl TradeDataFrame {
 
 impl TradeDataFrame {
     fn open(config: &MarketConfig, production: bool) -> anyhow::Result<Self> {
-        let conn = TradeDb::open(&config, production)?;
+        let conn = TradeDb::open(config, production)?;
         log::debug!("db open success");
         let archive = TradeArchive::new(config, production);
 
@@ -661,7 +661,7 @@ impl TradeDataFrame {
 
         Ok(TradeDataFrame {
             db: conn,
-            archive: archive,
+            archive,
 
             cache_df: df,
             cache_ohlcvv: ohlcv,

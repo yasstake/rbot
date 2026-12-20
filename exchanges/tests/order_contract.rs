@@ -88,7 +88,7 @@ impl RestApi for Replay {
     ) -> Result<Order> {
         self.calls.borrow_mut().push("cancel");
         ensure!(id == "42");
-        Ok(decode(config, response("canceled")?)?)
+        decode(config, response("canceled")?)
     }
 }
 

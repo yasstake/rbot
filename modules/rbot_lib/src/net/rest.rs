@@ -55,7 +55,7 @@ pub trait RestApi {
     fn get_exchange(&self) -> ExchangeConfig;
 
     fn get_ccxt_handle(&self) -> Py<PyAny>{
-        return create_ccxt_none();
+        create_ccxt_none()
     }
 
     fn get_page_type(&self) -> RestPage {
@@ -323,7 +323,7 @@ pub trait RestApi {
             .await
             .with_context(|| format!("log_download_tmp error {}->{:?}", url, tmp_dir))?;
 
-        let file_path = PathBuf::from(file_path);
+        let file_path = file_path;
 
         let suffix = file_path.extension().unwrap_or_default();
         let suffix = suffix.to_ascii_lowercase();
@@ -336,7 +336,7 @@ pub trait RestApi {
             log::debug!("archive df shape={:?}", archive_df.shape());
 
             log::debug!("store paquet");
-            let rec = df_to_parquet(&mut archive_df, &parquet_file)?;
+            let rec = df_to_parquet(&mut archive_df, parquet_file)?;
             log::debug!("done {} [rec]", rec);
 
             return Ok(rec)
@@ -366,7 +366,7 @@ pub async fn do_rest_request(
         request_builder = request_builder.header(key, value);
     }
 
-    if body != "" {
+    if !body.is_empty() {
         request_builder = request_builder.body(body.to_string());
     }
 
@@ -383,7 +383,7 @@ pub async fn do_rest_request(
         let body = response
             .text()
             .await
-            .with_context(|| format!("response text error"))?;
+            .with_context(|| "response text error".to_string())?;
 
         return Ok(body);
     }
@@ -418,7 +418,7 @@ pub async fn do_rest_request(
         response.status().as_str(),
         response.content_length(),
         method,
-        &body,
+        body,
     ))
 }
 
@@ -434,10 +434,7 @@ pub async fn rest_get(
         url = format!("{}?{}", url, param.unwrap());
     }
 
-    let body_string = match body {
-        Some(b) => b,
-        None => "",
-    };
+    let body_string = body.unwrap_or_default();
 
     do_rest_request(Method::GET, &url, headers, body_string).await
 }
@@ -538,7 +535,7 @@ where
         i += 1;
 
         if 5 < i {
-            return Err(format!("get_latest_archive max retry error"));
+            return Err("get_latest_archive max retry error".to_string());
         }
     }
 }

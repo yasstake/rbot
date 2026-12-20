@@ -214,7 +214,7 @@ where
 
                 tokio::time::sleep(Duration::from_millis(random as u64)).await;
                 let user_ping = U::get_ping_message();
-                if user_ping != "" {
+                if !user_ping.is_empty() {
                     let message = Message::Text(user_ping.into());
                     Self::_send_message(&mut write_stream, message).await;
                 }
@@ -422,10 +422,10 @@ where
             switch_interval: switch_interval_sec * MICRO_SECOND,
             sync_records: 0,
             sync_mode: false,
-            sync_wait_records: sync_wait_records,
+            sync_wait_records,
             ping_interval,
-            init_fn: init_fn,
-            url_generator: url_generator,
+            init_fn,
+            url_generator,
             server: server.clone(),
             config: config.clone(),
             socket_io_client,
@@ -670,7 +670,7 @@ where
 
         match result {
             Ok(_) => {
-                return result;
+                result
             }
             Err(e) => {
                 log::debug!("recive error{}, try reconnect!!", e);
@@ -738,9 +738,9 @@ mod test_exchange_ws {
 
     fn make_market_config() -> MarketConfig {
         let server = ExchangeConfig::open("bybit", false).unwrap();
-        let config = server.open_market("BTC/USDT").unwrap();
+        
 
-        config
+        server.open_market("BTC/USDT").unwrap()
     }
 
     #[derive(Debug, Clone, Serialize, Deserialize)]

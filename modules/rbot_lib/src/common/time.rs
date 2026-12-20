@@ -17,7 +17,7 @@ pub const NANO_SECOND: i64 = 1_000_000_000;
 pub type MicroSec = i64;
 
 pub fn msec_to_microsec(t: i64) -> MicroSec {
-    return (t as i64) * 1_000;
+    t * 1_000
 }
 
 pub fn microsec_to_sec(t: MicroSec) -> i64 {
@@ -25,7 +25,7 @@ pub fn microsec_to_sec(t: MicroSec) -> i64 {
 }
 
 pub fn to_seconds(microsecond: MicroSec) -> f64 {
-    return (microsecond as f64) / (MICRO_SECOND as f64);
+    (microsecond as f64) / (MICRO_SECOND as f64)
 }
 
 pub fn to_naive_datetime(microsecond: MicroSec) -> DateTime<Utc> {
@@ -34,64 +34,64 @@ pub fn to_naive_datetime(microsecond: MicroSec) -> DateTime<Utc> {
     //let datetime = NaiveDateTime::from_timestamp_opt(sec, nano);
     let datetime = DateTime::from_timestamp(sec, nano);    
 
-    return datetime.unwrap();
+    datetime.unwrap()
 }
 
 #[pyfunction]
 pub fn FLOOR_SEC(microsecond: MicroSec, unit_sec: i64) -> MicroSec {
     let unit_sec_micro = SEC(unit_sec);
 
-    let floor = ((microsecond / unit_sec_micro) as i64) * unit_sec_micro;
+    
 
-    return floor;
+    ((microsecond / unit_sec_micro) as i64) * unit_sec_micro
 }
 
 pub fn FLOOR_DAY(timestamp: MicroSec) -> MicroSec {
-    return FLOOR_SEC(timestamp, 24 * 60 * 60);
+    FLOOR_SEC(timestamp, 24 * 60 * 60)
 }
 
 pub fn FLOOR_HOUR(timestamp: MicroSec) -> MicroSec {
-    return FLOOR_SEC(timestamp, 60 * 60);
+    FLOOR_SEC(timestamp, 60 * 60)
 }
 
 pub fn TODAY() -> MicroSec {
-    return FLOOR_DAY(NOW());
+    FLOOR_DAY(NOW())
 }
 
 pub fn CEIL(microsecond: MicroSec, unit_sec: i64) -> MicroSec {
     let unit_sec_micro = SEC(unit_sec);
 
-    let floor = ((microsecond + unit_sec_micro - 1) / unit_sec_micro as i64) * unit_sec_micro;
+    
 
-    return floor;
+    ((microsecond + unit_sec_micro - 1) / unit_sec_micro as i64) * unit_sec_micro
 }
 
 #[pyfunction]
 pub fn time_string(t: MicroSec) -> String {
     let datetime = to_naive_datetime(t);
 
-    return datetime.format("%Y-%m-%dT%H:%M:%S%.6f").to_string();
+    datetime.format("%Y-%m-%dT%H:%M:%S%.6f").to_string()
 }
 
 #[pyfunction]
 pub fn short_time_string(t: MicroSec) -> String {
     let datetime = to_naive_datetime(t);
 
-    return datetime.format("%Y-%m-%dT%H:%M:%S").to_string();
+    datetime.format("%Y-%m-%dT%H:%M:%S").to_string()
 }
 
 #[pyfunction]
 pub fn hour_string(t: MicroSec) -> String {
     let datetime = to_naive_datetime(t);
 
-    return datetime.format("%H").to_string();
+    datetime.format("%H").to_string()
 }
 
 #[pyfunction]
 pub fn min_string(t: MicroSec) -> String {
     let datetime = to_naive_datetime(t);
 
-    return datetime.format("%M").to_string();
+    datetime.format("%M").to_string()
 }
 
 /// convert time to YYYYMMDD format
@@ -99,14 +99,14 @@ pub fn min_string(t: MicroSec) -> String {
 pub fn date_string(t: MicroSec) -> String {
     let datetime = to_naive_datetime(t);
 
-    return datetime.format("%Y%m%d").to_string();
+    datetime.format("%Y%m%d").to_string()
 }
 
 #[pyfunction]
 pub fn date_time_string(t: MicroSec) -> String {
     let datetime = to_naive_datetime(t);
 
-    return datetime.format("%Y/%m/%dT%H:%M").to_string();
+    datetime.format("%Y/%m/%dT%H:%M").to_string()
 }
 
 
@@ -133,32 +133,32 @@ pub fn parse_date(date: &str) -> anyhow::Result<MicroSec> {
 pub fn parse_time(t: &str) -> MicroSec {
     let datetime = DateTime::parse_from_str(t, "%Y-%m-%dT%H:%M:%S%.6f%z");
 
-    return datetime.unwrap().timestamp_micros();
+    datetime.unwrap().timestamp_micros()
 }
 
 #[pyfunction]
 pub fn DAYS(days: i64) -> MicroSec {
-    return (24 * 60 * 60 * MICRO_SECOND * days) as MicroSec;
+    (24 * 60 * 60 * MICRO_SECOND * days) as MicroSec
 }
 
 #[pyfunction]
 pub fn DAYS_BEFORE(days: i64) -> MicroSec {
-    return NOW() - DAYS(days);
+    NOW() - DAYS(days)
 }
 
 #[pyfunction]
 pub fn HHMM(hh: i64, mm: i64) -> MicroSec {
-    return ((hh * 60 * 60) * MICRO_SECOND + MIN(mm)) as MicroSec;
+    ((hh * 60 * 60) * MICRO_SECOND + MIN(mm)) as MicroSec
 }
 
 #[pyfunction]
 pub fn MIN(min: i64) -> MicroSec {
-    return min * MICRO_SECOND * 60;
+    min * MICRO_SECOND * 60
 }
 
 #[pyfunction]
 pub fn SEC(sec: i64) -> MicroSec {
-    return sec * MICRO_SECOND as MicroSec;
+    sec * MICRO_SECOND as MicroSec
 }
 
 pub fn split_yyyymmdd(t: MicroSec) -> (i64, i64, i64)
@@ -181,7 +181,7 @@ pub fn split_yyyymmdd(t: MicroSec) -> (i64, i64, i64)
 
 #[pyfunction]
 pub fn NOW() -> MicroSec {
-    return Utc::now().timestamp_micros();
+    Utc::now().timestamp_micros()
 }
 
 #[cfg(test)]

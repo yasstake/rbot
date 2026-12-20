@@ -58,7 +58,7 @@ macro_rules! check_if_enable_order {
 }
 
 pub fn generate_market_config(exchange_name: &str, symbol: &str) -> anyhow::Result<MarketConfig> {
-    ExchangeConfig::open_exchange_market(exchange_name, &symbol)
+    ExchangeConfig::open_exchange_market(exchange_name, symbol)
 }
 
 pub trait OrderInterface {
@@ -122,7 +122,7 @@ where
 
         let api = self.get_restapi();
         api.new_order(
-            &market_config,
+            market_config,
             order_side,
             price,
             size,
@@ -144,7 +144,7 @@ where
         check_if_enable_order!(self);
 
         self.make_order(
-            &market_config,
+            market_config,
             side,
             price,
             size,
@@ -188,7 +188,7 @@ where
             .with_context(|| {
                 format!(
                     "Error in cancel_order: {:?} {:?}",
-                    &market_config, &order_id
+                    market_config, order_id
                 )
             })
     }
@@ -545,7 +545,7 @@ where
             .with_context(|| "Error in get_board")?;
         }
 
-        return Ok((PyDataFrame(bids), PyDataFrame(asks)));
+        Ok((PyDataFrame(bids), PyDataFrame(asks)))
     }
 
     fn get_board_json(&self, size: usize) -> anyhow::Result<String> {
@@ -640,7 +640,7 @@ where
             }
         });
 
-        return Ok((actual_start, actual_end, market_stream));
+        Ok((actual_start, actual_end, market_stream))
     }
 
     async fn async_download<U>(
@@ -717,7 +717,7 @@ where
         let config = self.get_config().clone();
 
         let mut trades = api.get_recent_trades(&config).await?;
-        trades.sort_by(|t1, t2| t1.time.cmp(&t2.time));
+        trades.sort_by_key(|t1| t1.time);
         let rec = trades.len() as i64;
 
         if rec == 0 {

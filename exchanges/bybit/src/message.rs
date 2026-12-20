@@ -56,7 +56,7 @@ where
 {
     let value = <Value as serde::Deserialize>::deserialize(deserializer)?;
     if let Some(code) = value.get("retCode").or_else(|| value.get("return_code")).and_then(Value::as_i64) {
-        Ok(code as i64)
+        Ok(code)
     } else {
         Err(serde::de::Error::custom("retCode/ret_code field not found"))
     }
@@ -98,19 +98,19 @@ pub struct BybitRestBoard {
     pub asks: Vec<(Decimal, Decimal)>,
 }
 
-impl Into<BoardTransfer> for BybitRestBoard {
-    fn into(self) -> BoardTransfer {
+impl From<BybitRestBoard> for BoardTransfer {
+    fn from(val: BybitRestBoard) -> Self {
         let mut bt = BoardTransfer::new();
         bt.snapshot = true;
-        bt.first_update_id = self.last_update_id;
-        bt.last_update_id = self.last_update_id;
-        bt.last_update_time = bybit_timestamp_to_microsec(self.timestamp);
+        bt.first_update_id = val.last_update_id;
+        bt.last_update_id = val.last_update_id;
+        bt.last_update_time = bybit_timestamp_to_microsec(val.timestamp);
 
-        for bid in self.bids.iter() {
+        for bid in val.bids.iter() {
             bt.insert_bid(bid);
         }
 
-        for ask in self.asks.iter() {
+        for ask in val.asks.iter() {
             bt.insert_ask(ask);
         }
 
@@ -302,10 +302,10 @@ pub struct BybitKlinesResponse {
     pub klines: Vec<(String, String, String, String, String, String, String)>,
 }
 
-impl Into<Vec<Kline>> for BybitKlinesResponse {
-    fn into(self) -> Vec<Kline> {
+impl From<BybitKlinesResponse> for Vec<Kline> {
+    fn from(val: BybitKlinesResponse) -> Self {
         let mut klines = Vec::new();
-        for kline in self.klines {
+        for kline in val.klines {
             let timestamp: BybitTimestamp = kline.0.parse().unwrap();
             let open = Decimal::from_str(&kline.1).unwrap();
             let high = Decimal::from_str(&kline.2).unwrap();
@@ -359,11 +359,11 @@ pub struct BybitTradeResponse {
     pub trades: Vec<BybitTrade>,
 }
 
-impl Into<Vec<Trade>> for BybitTradeResponse {
-    fn into(self) -> Vec<Trade> {
+impl From<BybitTradeResponse> for Vec<Trade> {
+    fn from(val: BybitTradeResponse) -> Self {
         let mut trades = Vec::new();
 
-        for trade in self.trades.iter() {
+        for trade in val.trades.iter() {
             let t = Trade::new(
                 msec_to_microsec(trade.time),
                 OrderSide::from(&trade.side),
@@ -494,36 +494,36 @@ pub struct BybitOrderStatus {
     pub updatedTime: BybitTimestamp,
 }
 
-impl Into<Order> for &BybitOrderStatus {
-    fn into(self) -> Order {
-        let order_type = OrderType::from(&self.orderType);
+impl From<&BybitOrderStatus> for Order {
+    fn from(val: &BybitOrderStatus) -> Self {
+        let order_type = OrderType::from(&val.orderType);
 
         Order {
-            category: self.category.clone(),
-            symbol: self.symbol.clone(),
-            create_time: msec_to_microsec(self.createdTime),
-            status: bybit_order_status(&self.orderStatus),
-            order_id: self.orderId.clone(),
-            client_order_id: self.orderLinkId.clone(),
-            order_side: OrderSide::from(&self.side),
-            order_type: order_type.clone(),
-            order_price: self.price,
-            order_size: self.qty,
-            remain_size: self.leavesQty,
-            transaction_id: self.orderId.clone(),
-            update_time: msec_to_microsec(self.updatedTime),
-            execute_price: self.avgPrice,
-            execute_size: self.cumExecQty,
-            quote_vol: self.cumExecValue,
-            fee_detail: self.cumFeeDetail.clone(),
-            commission: match self.cumFeeDetail.len() {
-                0 => self.cumExecFee,
-                1 => *self.cumFeeDetail.values().next().unwrap(),
+            category: val.category.clone(),
+            symbol: val.symbol.clone(),
+            create_time: msec_to_microsec(val.createdTime),
+            status: bybit_order_status(&val.orderStatus),
+            order_id: val.orderId.clone(),
+            client_order_id: val.orderLinkId.clone(),
+            order_side: OrderSide::from(&val.side),
+            order_type,
+            order_price: val.price,
+            order_size: val.qty,
+            remain_size: val.leavesQty,
+            transaction_id: val.orderId.clone(),
+            update_time: msec_to_microsec(val.updatedTime),
+            execute_price: val.avgPrice,
+            execute_size: val.cumExecQty,
+            quote_vol: val.cumExecValue,
+            fee_detail: val.cumFeeDetail.clone(),
+            commission: match val.cumFeeDetail.len() {
+                0 => val.cumExecFee,
+                1 => *val.cumFeeDetail.values().next().unwrap(),
                 _ => Decimal::ZERO,
             },
-            commission_asset: match self.cumFeeDetail.len() {
-                0 => self.feeCurrency.clone(),
-                1 => self.cumFeeDetail.keys().next().unwrap().clone(),
+            commission_asset: match val.cumFeeDetail.len() {
+                0 => val.feeCurrency.clone(),
+                1 => val.cumFeeDetail.keys().next().unwrap().clone(),
                 _ => String::new(),
             },
             is_maker: order_type.is_maker(),
@@ -555,12 +555,12 @@ pub struct BybitMultiOrderStatus {
     pub category: String,
 }
 
-impl Into<Vec<Order>> for BybitMultiOrderStatus {
-    fn into(self) -> Vec<Order> {
-        let category = self.category.clone();
+impl From<BybitMultiOrderStatus> for Vec<Order> {
+    fn from(val: BybitMultiOrderStatus) -> Self {
+        let category = val.category.clone();
         let mut orders: Vec<Order> = vec![];
 
-        for order in self.list.iter() {
+        for order in val.list.iter() {
             let mut o: Order = order.into();
             o.category = category.clone();
             orders.push(o);
@@ -588,13 +588,13 @@ pub enum BybitPublicWsMessage {
 impl From<String> for BybitPublicWsMessage {
     fn from(message: String) -> Self {
         let result = serde_json::from_str::<BybitPublicWsMessage>(&message);
-        return result.unwrap();
+        result.unwrap()
     }
 }
 
-impl Into<MultiMarketMessage> for BybitPublicWsMessage {
-    fn into(self) -> MultiMarketMessage {
-        match self {
+impl From<BybitPublicWsMessage> for MultiMarketMessage {
+    fn from(val: BybitPublicWsMessage) -> Self {
+        match val {
             BybitPublicWsMessage::Trade(trade) => {
                 let mut trades: Vec<Trade> = vec![];
 
@@ -609,22 +609,22 @@ impl Into<MultiMarketMessage> for BybitPublicWsMessage {
                     );
                     trades.push(t);
                 }
-                return MultiMarketMessage::Trade(trades);
+                MultiMarketMessage::Trade(trades)
             }
             BybitPublicWsMessage::Orderbook(orderbook) => {
                 let mut board: BoardTransfer  = orderbook.into();
 
-                return MultiMarketMessage::Orderbook(board);
+                MultiMarketMessage::Orderbook(board)
             }
             BybitPublicWsMessage::Status(status) => {
-                return MultiMarketMessage::Control(ControlMessage {
+                MultiMarketMessage::Control(ControlMessage {
                     status: status.success,
                     operation: status.op,
                     message: status.ret_msg,
                 })
             }
             BybitPublicWsMessage::Pong(pong) => {
-                return MultiMarketMessage::Control(ControlMessage {
+                MultiMarketMessage::Control(ControlMessage {
                     status: true,
                     operation: pong.op,
                     message: pong.conn_id,
@@ -655,12 +655,12 @@ pub struct BybitWsStatus {
     pub args: Option<Vec<String>>,
 }
 
-impl Into<ControlMessage> for BybitWsStatus {
-    fn into(self) -> ControlMessage {
+impl From<BybitWsStatus> for ControlMessage {
+    fn from(val: BybitWsStatus) -> Self {
         ControlMessage {
-            status: self.success,
-            operation: self.op.clone(),
-            message: format!("{:?} args:[{:?}]", self.ret_msg, self.args),
+            status: val.success,
+            operation: val.op.clone(),
+            message: format!("{:?} args:[{:?}]", val.ret_msg, val.args),
         }
     }
 }
@@ -758,18 +758,18 @@ pub struct BybitWsOrderbook {
 
 */
 
-impl Into<BoardTransfer> for BybitWsOrderbook {
-    fn into(self) -> BoardTransfer {
+impl From<BybitWsOrderbook> for BoardTransfer {
+    fn from(val: BybitWsOrderbook) -> Self {
         let mut bt = BoardTransfer::new();
 
-        bt.first_update_id = self.update_id;
-        bt.last_update_id = self.update_id;
+        bt.first_update_id = val.update_id;
+        bt.last_update_id = val.update_id;
 
-        for bid in self.bids.iter() {
+        for bid in val.bids.iter() {
             bt.insert_bid(bid);
         }
 
-        for ask in self.asks.iter() {
+        for ask in val.asks.iter() {
             bt.insert_ask(ask);
         }
 
@@ -789,14 +789,14 @@ pub struct BybitWsOrderbookMessage {
     pub timestamp: BybitTimestamp,
 }
 
-impl Into<BoardTransfer> for BybitWsOrderbookMessage {
-    fn into(self) -> BoardTransfer {
-        let update_id = self.data.update_id;
-        let mut transfer: BoardTransfer = self.data.into();
+impl From<BybitWsOrderbookMessage> for BoardTransfer {
+    fn from(val: BybitWsOrderbookMessage) -> Self {
+        let update_id = val.data.update_id;
+        let mut transfer: BoardTransfer = val.data.into();
 
-        transfer.last_update_time = bybit_timestamp_to_microsec(self.timestamp);
+        transfer.last_update_time = bybit_timestamp_to_microsec(val.timestamp);
 
-        transfer.snapshot = self.message_type == "snapshot" || update_id == 1;
+        transfer.snapshot = val.message_type == "snapshot" || update_id == 1;
         transfer
     }
 }
@@ -979,15 +979,15 @@ pub struct BybitAccountStatus {
     pub coin: Vec<BybitAccountCoin>,
 }
 
-impl Into<AccountCoins> for BybitAccountStatus {
-    fn into(self) -> AccountCoins {
+impl From<BybitAccountStatus> for AccountCoins {
+    fn from(val: BybitAccountStatus) -> Self {
         let mut coins: Vec<Coin> = vec![];
-        for coin in self.coin.iter() {
+        for coin in val.coin.iter() {
             let c: Coin = coin.into();
             coins.push(c);
         }
 
-        AccountCoins { coins: coins }
+        AccountCoins { coins }
     }
 }
 
@@ -1010,15 +1010,15 @@ pub struct BybitAccountCoin {
     spotBorrow: Decimal,
 }
 
-impl Into<Coin> for &BybitAccountCoin {
-    fn into(self) -> Coin {
+impl From<&BybitAccountCoin> for Coin {
+    fn from(val: &BybitAccountCoin) -> Self {
         // Net spot holdings, not USD margin capacity or withdrawal eligibility.
-        let volume = self.walletBalance - self.spotBorrow;
+        let volume = val.walletBalance - val.spotBorrow;
         Coin {
-            symbol: self.coin.clone(),
+            symbol: val.coin.clone(),
             volume,
-            free: (volume - self.locked).max(Decimal::ZERO),
-            locked: self.locked,
+            free: (volume - val.locked).max(Decimal::ZERO),
+            locked: val.locked,
         }
     }
 }
@@ -1038,17 +1038,17 @@ pub struct BybitAccountResponseList {
 
 
 // TODO: check if flatten is OK.
-impl Into<AccountCoins> for BybitAccountResponse {
-    fn into(self) -> AccountCoins {
+impl From<BybitAccountResponse> for AccountCoins {
+    fn from(val: BybitAccountResponse) -> Self {
         let mut coins: Vec<Coin> = vec![];
-        for l in self.list {
+        for l in val.list {
             for coin in l.coin.iter() {
             let c: Coin = coin.into();
             coins.push(c);
             }
         }
 
-        AccountCoins { coins: coins }
+        AccountCoins { coins }
     }
 }
 
@@ -1075,7 +1075,7 @@ mod bybit_message_test {
         {"retCode":0,"retMsg":"OK","result":{"s":"BTCUSDT","a":[["29727.05","0.000069"],["29741.86","0.001922"],["29745","0.475333"],["29752.12","0.729903"],["29752.65","0.000553"]],"b":[["29714.9","0.0008"],["29636.2","0.001052"],["29636.1","0.001034"],["29635.9","0.001625"],["29620.9","0.002498"]],"ts":1703314210368,"u":1458765},"retExtInfo":{},"time":1703314210368}        
         "#;
 
-        let result = serde_json::from_str::<BybitRestResponse>(&message);
+        let result = serde_json::from_str::<BybitRestResponse>(message);
         println!("{:?}", result);
         assert!(result.is_ok());
     }
@@ -1087,7 +1087,7 @@ mod bybit_message_test {
         {"retCode":0,"retMsg":"OK","result":{"s":"BTCUSDT","a":[["29727.05","0.000069"],["29741.86","0.001922"],["29745","0.475333"],["29752.12","0.729903"],["29752.65","0.000553"]],"b":[["29714.9","0.0008"],["29636.2","0.001052"],["29636.1","0.001034"],["29635.9","0.001625"],["29620.9","0.002498"]],"ts":1703314210368,"u":1458765},"retExtInfo":{},"time":1703314210368}        
         "#;
 
-        let result = serde_json::from_str::<BybitRestResponse>(&message);
+        let result = serde_json::from_str::<BybitRestResponse>(message);
 
         assert!(result.is_ok());
 
@@ -1109,7 +1109,7 @@ mod bybit_message_test {
         {"retCode":0,"retMsg":"OK","result":{"category":"spot","list":[{"execId":"2100000000055371969","symbol":"BTCUSDT","price":"29741.75","size":"0.002148","side":"Sell","time":"1703318475711","isBlockTrade":false},{"execId":"2100000000055371968","symbol":"BTCUSDT","price":"29741.76","size":"0.003827","side":"Sell","time":"1703318473308","isBlockTrade":false},{"execId":"2100000000055371967","symbol":"BTCUSDT","price":"29741.77","size":"0.001804","side":"Sell","time":"1703318473131","isBlockTrade":false},{"execId":"2100000000055371966","symbol":"BTCUSDT","price":"29741.77","size":"0.002185","side":"Sell","time":"1703318473131","isBlockTrade":false},{"execId":"2100000000055371965","symbol":"BTCUSDT","price":"29741.78","size":"0.00227","side":"Sell","time":"1703318471505","isBlockTrade":false}]},"retExtInfo":{},"time":1703318475875}
         "#;
 
-        let result = serde_json::from_str::<BybitRestResponse>(&message);
+        let result = serde_json::from_str::<BybitRestResponse>(message);
 
         println!("{:?}", result);
         assert!(result.is_ok());
@@ -1127,7 +1127,7 @@ mod bybit_message_test {
         {"category":"spot","list":[{"execId":"2100000000055371969","symbol":"BTCUSDT","price":"29741.75","size":"0.002148","side":"Sell","time":"1703318475711","isBlockTrade":false},{"execId":"2100000000055371968","symbol":"BTCUSDT","price":"29741.76","size":"0.003827","side":"Sell","time":"1703318473308","isBlockTrade":false},{"execId":"2100000000055371967","symbol":"BTCUSDT","price":"29741.77","size":"0.001804","side":"Sell","time":"1703318473131","isBlockTrade":false},{"execId":"2100000000055371966","symbol":"BTCUSDT","price":"29741.77","size":"0.002185","side":"Sell","time":"1703318473131","isBlockTrade":false},{"execId":"2100000000055371965","symbol":"BTCUSDT","price":"29741.78","size":"0.00227","side":"Sell","time":"1703318471505","isBlockTrade":false}]}
         "#;
 
-        let result = serde_json::from_str::<BybitTradeResponse>(&message);
+        let result = serde_json::from_str::<BybitTradeResponse>(message);
         println!("{:?}", result);
     }
     /*
@@ -1225,7 +1225,7 @@ mod bybit_message_test {
         {"symbol":"BTCUSDT","orderType":"Limit","orderLinkId":"","slLimitPrice":"0","orderId":"550a465a-5a0d-4cac-b66e-733fa029166c","cancelType":"UNKNOWN","avgPrice":"","stopOrderType":"","lastPriceOnCreated":"43634.9","orderStatus":"New","createType":"CreateByUser","takeProfit":"","cumExecValue":"0","tpslMode":"","smpType":"None","triggerDirection":0,"blockTradeId":"","isLeverage":"","rejectReason":"EC_NoError","price":"40000","orderIv":"","createdTime":"1704539202055","tpTriggerBy":"","positionIdx":0,"timeInForce":"GTC","leavesValue":"40","updatedTime":"1704539202058","side":"Buy","smpGroup":0,"triggerPrice":"","tpLimitPrice":"0","cumExecFee":"0","leavesQty":"0.001","slTriggerBy":"","closeOnTrigger":false,"placeType":"","cumExecQty":"0","reduceOnly":false,"qty":"0.001","stopLoss":"","marketUnit":"","smpOrderId":"","triggerBy":""}]},"retExtInfo":{},"time":1704541422547}
         "#;
 
-        let result = serde_json::from_str::<BybitRestResponse>(&message);
+        let result = serde_json::from_str::<BybitRestResponse>(message);
 
         assert!(result.is_ok());
 

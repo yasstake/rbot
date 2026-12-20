@@ -70,14 +70,14 @@ rbot_market::python_exchange! { Bybit,
         let server_config = BybitServerConfig::new(production);
         let api = BybitRestApi::new(&server_config);
 
-        return Bybit {
-            production: production,
+        Bybit {
+            production,
             enable_order: false,
-            server_config: server_config,
+            server_config,
             user_handler: None,
             user_feed: Default::default(),
-            api: api,
-        };
+            api,
+        }
     }
 
     #[getter]
@@ -88,7 +88,7 @@ rbot_market::python_exchange! { Bybit,
     pub fn open_market(&self, symbol: &str) -> anyhow::Result<BybitMarket> {
         let config = generate_market_config(&self.server_config.get_exchange_name(), symbol)?;
 
-        return Ok(BybitMarket::new(&self.server_config, &config));
+        Ok(BybitMarket::new(&self.server_config, &config))
     }
 
     pub fn __str__(&self) -> String {
@@ -150,10 +150,10 @@ mod bybit_test {
     fn test_create() {
         init_debug_log();
         let mut bybit = Bybit::new(false);
-        assert_eq!(bybit.get_enable_order_feature(), false);
+        assert!(!bybit.get_enable_order_feature());
 
         bybit.set_enable_order_with_my_own_risk(true);
-        assert_eq!(bybit.get_enable_order_feature(), true);
+        assert!(bybit.get_enable_order_feature());
     }
 
     #[ignore = "requires exchange API keys and network access"]
@@ -299,10 +299,10 @@ mod market_test {
 
         let mut server = Bybit::new(false);
 
-        assert_eq!(server.get_enable_order_with_my_own_risk(), false);
+        assert!(!server.get_enable_order_with_my_own_risk());
 
         server.set_enable_order_with_my_own_risk(true);
-        assert_eq!(server.get_enable_order_with_my_own_risk(), true);
+        assert!(server.get_enable_order_with_my_own_risk());
     }
 
     #[test]

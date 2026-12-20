@@ -57,7 +57,7 @@ pub struct BinanceConfig {
 impl BinanceConfig {
     #[new]
     pub fn new() -> Self {
-        return BinanceConfig {};
+        BinanceConfig {}
     }
 
     #[classattr]

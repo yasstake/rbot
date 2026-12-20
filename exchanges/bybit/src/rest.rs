@@ -159,7 +159,7 @@ impl RestApi for BybitRestApi {
         let message = r.body;
 
         let result = serde_json::from_value::<BybitRestBoard>(message)
-            .with_context(|| format!("parse error in get_board_snapshot"))?;
+            .with_context(|| "parse error in get_board_snapshot".to_string())?;
 
         Ok(result.into())
     }
@@ -171,8 +171,8 @@ impl RestApi for BybitRestApi {
 
         let params = format!(
             "category={}&symbol={}&limit={}",
-            &config.trade_category,
-            &config.trade_symbol,
+            config.trade_category,
+            config.trade_symbol,
             1000 // max records.
         );
 
@@ -184,7 +184,7 @@ impl RestApi for BybitRestApi {
         })?;
 
         let result = serde_json::from_value::<BybitTradeResponse>(r.body)
-            .with_context(|| format!("parse error in get_recent_trades"))?;
+            .with_context(|| "parse error in get_recent_trades".to_string())?;
 
         let trades: Vec<Trade> = result.into();
 
@@ -221,7 +221,7 @@ impl RestApi for BybitRestApi {
         }
 
         let end_time = if let RestPage::Time(t) = page {
-            t.clone() - 1           // 次のTick全体がかえってくるのをさける。
+            *t - 1           // 次のTick全体がかえってくるのをさける。
         }
         else {
             end_time
@@ -251,7 +251,7 @@ impl RestApi for BybitRestApi {
         let message = r.unwrap().body;
 
         let result = serde_json::from_value::<BybitKlinesResponse>(message)
-            .with_context(|| format!("parse error in try_get_trade_klines"))?;
+            .with_context(|| "parse error in try_get_trade_klines".to_string())?;
 
         let mut klines: Vec<Kline> = result.into();
         klines.reverse();
@@ -262,10 +262,10 @@ impl RestApi for BybitRestApi {
             RestPage::Done
         }
         else {
-            RestPage::Time((klines[0].timestamp))
+            RestPage::Time(klines[0].timestamp)
         };
         
-        return Ok((klines, page))
+        Ok((klines, page))
       }
 
     fn klines_width(&self) -> i64 {
@@ -298,7 +298,7 @@ impl RestApi for BybitRestApi {
 
         let path = "/v5/order/create";
 
-        let result = Self::post_sign(&server, path, &order_json)
+        let result = Self::post_sign(server, path, &order_json)
             .await
             .with_context(|| {
                 format!(
@@ -308,7 +308,7 @@ impl RestApi for BybitRestApi {
             })?;
 
         let r = serde_json::from_value::<BybitOrderRestResponse>(result.body)
-            .with_context(|| format!("parse error in new_order "))?;
+            .with_context(|| "parse error in new_order ".to_string())?;
 
         let is_maker = order_type.is_maker();
 
@@ -332,7 +332,7 @@ impl RestApi for BybitRestApi {
         order.update_time = msec_to_microsec(result.time);
         order.is_maker = is_maker;
 
-        return Ok(vec![order]);
+        Ok(vec![order])
     }
 
     async fn send_cancel_order(&self, _: RestDispatch, config: &MarketConfig, order_id: &str) -> anyhow::Result<Order> {
@@ -347,7 +347,7 @@ impl RestApi for BybitRestApi {
 
         let message_json = serde_json::to_string(&message)?;
         let path = "/v5/order/cancel";
-        let result = Self::post_sign(&server, path, &message_json)
+        let result = Self::post_sign(server, path, &message_json)
             .await
             .with_context(|| {
                 format!(
@@ -371,7 +371,7 @@ impl RestApi for BybitRestApi {
         order.update_time = msec_to_microsec(result.time);
         order.is_maker = true;
 
-        return Ok(order);
+        Ok(order)
     }
 
     async fn send_lookup_order(&self, _: RestDispatch, config: &MarketConfig, id: &str, by_client: bool) -> anyhow::Result<Option<Order>> {
@@ -394,7 +394,7 @@ impl RestApi for BybitRestApi {
 
         let path = "/v5/order/realtime";
 
-        let result = Self::get_sign(&server, path, &query_string)
+        let result = Self::get_sign(server, path, &query_string)
             .await
             .with_context(|| {
                 format!(
@@ -409,7 +409,7 @@ impl RestApi for BybitRestApi {
         }
 
         let response = serde_json::from_value::<BybitMultiOrderStatus>(result.body)
-            .with_context(|| format!("order status parse error"))?;
+            .with_context(|| "order status parse error".to_string())?;
 
         let mut orders: Vec<Order> = response.into();
 
@@ -425,17 +425,17 @@ impl RestApi for BybitRestApi {
 
         let path = "/v5/account/wallet-balance";
         // TODO: implement otherthn accountType=UNIFIED(e.g.inverse)
-        let query_string = format!("accountType=UNIFIED");
+        let query_string = "accountType=UNIFIED".to_string();
         //let query_string = format!("accountType=UNIFIED");
 
-        let response = Self::get_sign(&server, path, &query_string)
+        let response = Self::get_sign(server, path, &query_string)
             .await
             .with_context(|| {
                 format!(
                     "get_account error: {}/{}/{}",
-                    &server.get_public_api(),
+                    server.get_public_api(),
                     path,
-                    &query_string
+                    query_string
                 )
             })?;
 
@@ -475,7 +475,7 @@ impl RestApi for BybitRestApi {
         let timestamp = timestamp.cast(&DataType::Int64)?;
 
         let timestamp = timestamp.clone();
-        let mut timestamp = Series::from(timestamp.clone());
+        let mut timestamp = timestamp.clone();
         timestamp.rename(KEY::timestamp.into());
 
         let mut id = df.column("trdMatchID")?.clone();
@@ -490,7 +490,7 @@ impl RestApi for BybitRestApi {
         let mut size = df.column("size")?.clone();
         size.rename(KEY::size.into());
 
-        let df = DataFrame::new_infer_height(vec![timestamp.into(), side.into(), price.into(), size.into(), id.into()])?;
+        let df = DataFrame::new_infer_height(vec![timestamp.into(), side, price, size, id])?;
 
 
         Ok(df)
@@ -507,7 +507,7 @@ impl BybitRestApi {
 
         let response = rest_get(&server.get_public_api(), &query, vec![], None, None)
             .await
-            .with_context(|| format!("rest_get error: {}/{}", &server.get_public_api(), &query))?;
+            .with_context(|| format!("rest_get error: {}/{}", server.get_public_api(), query))?;
 
         Self::parse_rest_response(response)
     }
@@ -543,7 +543,7 @@ impl BybitRestApi {
             .with_context(|| {
                 format!(
                     "get_sign error: {}/{}/{}",
-                    &server.get_public_api(), path, query_string
+                    server.get_public_api(), path, query_string
                 )
             })?;
 
@@ -571,7 +571,7 @@ impl BybitRestApi {
         headers.push(("X-BAPI-RECV-WINDOW", recv_window));
         headers.push(("Content-Type", "application/json"));
 
-        let response = rest_post(&server.get_public_api(), path, headers, &body)
+        let response = rest_post(&server.get_public_api(), path, headers, body)
             .await
             .with_context(|| format!("post_sign error {}/{}", server.get_public_api(), path))?;
 
@@ -579,7 +579,7 @@ impl BybitRestApi {
     }
 
     fn parse_rest_response(response: String) -> anyhow::Result<BybitRestResponse> {
-        if response == "" {
+        if response.is_empty() {
             log::warn!("empty response");
             let response = BybitRestResponse {
                 return_code: 0,
@@ -601,7 +601,7 @@ impl BybitRestApi {
             format!("parse rest response error = {}", result.return_message)
         );
 
-        return Ok(result);
+        Ok(result)
     }
 }
 

@@ -1,3 +1,6 @@
+// `new()` here is usually a Python constructor (#[new]); a Default impl cannot live in #[pymethods].
+#![allow(clippy::new_without_default)]
+
 
 mod config;
 mod market;

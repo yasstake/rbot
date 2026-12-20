@@ -22,7 +22,7 @@ pub struct MarketHub {
 
 const CHANNEL_SIZE: usize = 1024;
 
-pub static MARKET_HUB: Lazy<MarketHub> = Lazy::new(|| MarketHub::new());
+pub static MARKET_HUB: Lazy<MarketHub> = Lazy::new(MarketHub::new);
 
 pub fn stream_receiver(
     stream: impl Stream<Item = anyhow::Result<MarketMessage>> + Send + 'static,
@@ -48,6 +48,12 @@ pub fn stream_receiver(
     });
 
     (rx, handle)
+}
+
+impl Default for MarketHub {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl MarketHub {

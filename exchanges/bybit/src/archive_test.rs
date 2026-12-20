@@ -22,10 +22,9 @@ mod archive_test {
         let server_config = BybitServerConfig::new(true);
         let config = BybitConfig::BTCUSDT();
 
-        let archive =
-            TradeArchive::new(&config, server_config.is_production());
+        
 
-        archive
+        TradeArchive::new(&config, server_config.is_production())
     }
 
 
@@ -281,7 +280,7 @@ mod archive_test {
         log::debug!(
             "Polarsによる読み込み {}[rec]  {}[msec]",
             df.shape().0,
-            (NOW() - now) / 1_000 as i64
+            (NOW() - now) / 1_000_i64
         );
 
         Ok(())

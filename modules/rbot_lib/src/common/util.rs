@@ -28,7 +28,7 @@ pub struct SecretString {
 #[pymethods]
 impl SecretString {
     pub fn __repr__(&self) -> String {
-        format!("*******")
+        "*******".to_string()
     }
 }
 
@@ -82,7 +82,7 @@ where
 
     match s {
         Value::String(s) => {
-            if s == "" {
+            if s.is_empty() {
                 return Ok(0.0);
             }
 
@@ -95,7 +95,7 @@ where
             if let Some(num) = n.as_f64() {
                 return Ok(num);
             }
-            return Err(de::Error::custom(format!("Failed to parse f64 {}", n)));
+            Err(de::Error::custom(format!("Failed to parse f64 {}", n)))
         }
         _ => Err(de::Error::custom(format!("Failed to parse f64 {}", s))),
     }
@@ -129,7 +129,7 @@ where
 
     match s {
         Value::String(s) => {
-            if s == "" {
+            if s.is_empty() {
                 return Ok(0);
             }
 
@@ -142,7 +142,7 @@ where
             if let Some(num) = n.as_i64() {
                 return Ok(num);
             }
-            return Err(de::Error::custom(format!("Failed to parse i64 {}", n)));
+            Err(de::Error::custom(format!("Failed to parse i64 {}", n)))
         }
         _ => Err(de::Error::custom(format!("Failed to parse i64 {}", s))),
     }
@@ -152,11 +152,11 @@ pub fn to_mask_string<S>(value: &String, serializer: S) -> Result<S::Ok, S::Erro
 where
     S: Serializer,
 {
-    if value == "" {
+    if value.is_empty() {
         return serializer.serialize_str("--- NO KEY ---");
     }
 
-    let mask = format!("{}*******************", value[0..2].to_string());
+    let mask = format!("{}*******************", &value[0..2]);
     serializer.serialize_str(&mask)
 }
 
@@ -181,7 +181,7 @@ pub fn format_number(num: i64) -> String {
     }
 
     for (i, c) in num_string.chars().enumerate() {
-        if i != 0 && (len -i) % 3 == 0 {
+        if i != 0 && (len - i).is_multiple_of(3) {
             formatted.push(',');
         }
         formatted.push(c);

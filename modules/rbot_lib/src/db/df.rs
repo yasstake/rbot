@@ -145,7 +145,7 @@ pub fn csv_to_df(source_path: &PathBuf) -> anyhow::Result<DataFrame> {
         return Ok(df);
     }
 
-    return Err(anyhow!("Unknown file type {:?}", source_path));
+    Err(anyhow!("Unknown file type {:?}", source_path))
     //let lazy = LazyCsvReader::new(source_path).with_has_header(has_header).finish()?;
 }
 
@@ -207,7 +207,7 @@ pub fn select_df_lazy(df: &DataFrame, start_time: MicroSec, end_time: MicroSec) 
     }
 
     if start_time < 0 {
-        let df_end = end_time_df(&df);
+        let df_end = end_time_df(df);
 
         if let Some(df_end) = df_end {
             lazy_df = lazy_df.filter(col(KEY::timestamp).gt_eq(df_end + start_time));
@@ -219,14 +219,14 @@ pub fn select_df_lazy(df: &DataFrame, start_time: MicroSec, end_time: MicroSec) 
     }
 
     if end_time < 0 {
-        let df_end = end_time_df(&df);
+        let df_end = end_time_df(df);
 
         if let Some(df_end) = df_end {
             lazy_df = lazy_df.filter(col(KEY::timestamp).lt(df_end + end_time));
         }
     }
 
-    return lazy_df;
+    lazy_df
 }
 
 pub fn start_time_df(df: &DataFrame) -> Option<MicroSec> {
@@ -345,11 +345,11 @@ pub fn ohlcv_df(
         .collect();
 
     match result {
-        Ok(dataframe) => return Ok(dataframe),
+        Ok(dataframe) => Ok(dataframe),
         Err(e) => {
-            log::error!("Polars error {}", e.to_string());
-            println!("Polars error {}", e.to_string());
-            return Ok(make_empty_ohlcv());
+            log::error!("Polars error {}", e);
+            println!("Polars error {}", e);
+            Ok(make_empty_ohlcv())
         }
     }
 }
@@ -409,11 +409,11 @@ pub fn ohlcvv_df(
         .collect();
 
     match result {
-        Ok(dataframe) => return Ok(dataframe),
+        Ok(dataframe) => Ok(dataframe),
         Err(e) => {
-            log::error!("Polars error {}", e.to_string());
-            println!("Polars error {}", e.to_string());
-            return Ok(make_empty_ohlcvv());
+            log::error!("Polars error {}", e);
+            println!("Polars error {}", e);
+            Ok(make_empty_ohlcvv())
         }
     }
 }
@@ -495,11 +495,11 @@ pub fn ohlcv_from_ohlcvv_df(
         .collect();
 
     match result {
-        Ok(dataframe) => return Ok(dataframe),
+        Ok(dataframe) => Ok(dataframe),
         Err(e) => {
-            log::error!("Polars error {}", e.to_string());
-            println!("Polars error {}", e.to_string());
-            return Ok(make_empty_ohlcv());
+            log::error!("Polars error {}", e);
+            println!("Polars error {}", e);
+            Ok(make_empty_ohlcv())
         }
     }
 }
@@ -554,11 +554,11 @@ pub fn ohlcvv_from_ohlcvv_df(
         .collect();
 
     match result {
-        Ok(dataframe) => return Ok(dataframe),
+        Ok(dataframe) => Ok(dataframe),
         Err(e) => {
-            log::error!("Polars error {}", e.to_string());
-            println!("Polars error {}", e.to_string());
-            return Ok(make_empty_ohlcvv());
+            log::error!("Polars error {}", e);
+            println!("Polars error {}", e);
+            Ok(make_empty_ohlcvv())
         }
     }
 }
@@ -604,15 +604,21 @@ pub struct TradeBuffer {
     pub size: Vec<f64>,
 }
 
+impl Default for TradeBuffer {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl TradeBuffer {
     pub fn new() -> Self {
-        return TradeBuffer {
+        TradeBuffer {
             id: vec![],
             time_stamp: vec![],
             price: vec![],
             size: vec![],
             order_side: vec![],
-        };
+        }
     }
 
     #[allow(unused)]
@@ -661,9 +667,9 @@ impl TradeBuffer {
         let price = Series::new(KEY::price.into(), self.price.to_vec());
         let size = Series::new(KEY::size.into(), self.size.to_vec());
 
-        let df = DataFrame::new_infer_height(vec![time_stamp.into(), order_side.into(), price.into(), size.into(), id.into() ]).unwrap();
+        
 
-        return df;
+        DataFrame::new_infer_height(vec![time_stamp.into(), order_side.into(), price.into(), size.into(), id.into() ]).unwrap()
     }
 }
 
@@ -679,12 +685,12 @@ pub fn make_empty_ohlcvv() -> DataFrame {
     let start_time = Series::new(KEY::start_time.into(), Vec::<MicroSec>::new());
     let end_time = Series::new(KEY::end_time.into(), Vec::<MicroSec>::new());
 
-    let df = DataFrame::new_infer_height(vec![
+    
+
+    DataFrame::new_infer_height(vec![
         time.into(), order_side.into(), open.into(), high.into(), low.into(), close.into(), vol.into(), count.into(), start_time.into(), end_time.into(),
     ])
-    .unwrap();
-
-    return df;
+    .unwrap()
 }
 
 pub fn make_empty_ohlcv() -> DataFrame {
@@ -696,9 +702,9 @@ pub fn make_empty_ohlcv() -> DataFrame {
     let vol = Series::new(KEY::volume.into(), Vec::<f64>::new());
     let count = Series::new(KEY::count.into(), Vec::<i64>::new());
 
-    let df = DataFrame::new_infer_height(vec![time.into(), open.into(), high.into(), low.into(), close.into(), vol.into(), count.into()]).unwrap();
+    
 
-    return df;
+    DataFrame::new_infer_height(vec![time.into(), open.into(), high.into(), low.into(), close.into(), vol.into(), count.into()]).unwrap()
 }
 
 pub trait AsDynamicGroupOptions {
@@ -899,7 +905,7 @@ mod test_df {
             KEY::end_time => &[DAYS(2), DAYS(3), DAYS(4), DAYS(4)]
         );
 
-        return df
+        df
             .unwrap()
             .sort(
                 [KEY::timestamp],
@@ -911,7 +917,7 @@ mod test_df {
                     limit: None,
                 },
             )
-            .unwrap();
+            .unwrap()
     }
 
     #[test]
