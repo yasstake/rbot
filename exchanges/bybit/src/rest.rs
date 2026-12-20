@@ -241,14 +241,7 @@ impl RestApi for BybitRestApi {
             1000 // max records.
         );
 
-        let r = Self::get(&self.server_config, path, &params).await;
-
-        if r.is_err() {
-            let r = r.unwrap_err();
-            return Err(r);
-        }
-
-        let message = r.unwrap().body;
+        let message = Self::get(&self.server_config, path, &params).await?.body;
 
         let result = serde_json::from_value::<BybitKlinesResponse>(message)
             .with_context(|| "parse error in try_get_trade_klines".to_string())?;
@@ -531,12 +524,12 @@ impl BybitRestApi {
         );
         let sign = hmac_sign(&api_secret, &param_to_sign);
 
-        let mut headers: Vec<(&str, &str)> = vec![];
-
-        headers.push(("X-BAPI-SIGN", &sign));
-        headers.push(("X-BAPI-API-KEY", &api_key));
-        headers.push(("X-BAPI-TIMESTAMP", &timestamp));
-        headers.push(("X-BAPI-RECV-WINDOW", recv_window));
+        let headers: Vec<(&str, &str)> = vec![
+            ("X-BAPI-SIGN", &sign),
+            ("X-BAPI-API-KEY", &api_key),
+            ("X-BAPI-TIMESTAMP", &timestamp),
+            ("X-BAPI-RECV-WINDOW", recv_window),
+        ];
 
         let result = rest_get(&server.get_public_api(), path, headers, Some(query_string), None)
             .await
@@ -563,13 +556,13 @@ impl BybitRestApi {
         let param_to_sign = format!("{}{}{}{}", timestamp, api_key.clone(), recv_window, body);
         let sign = hmac_sign(&api_secret, &param_to_sign);
 
-        let mut headers: Vec<(&str, &str)> = vec![];
-
-        headers.push(("X-BAPI-SIGN", &sign));
-        headers.push(("X-BAPI-API-KEY", &api_key));
-        headers.push(("X-BAPI-TIMESTAMP", &timestamp));
-        headers.push(("X-BAPI-RECV-WINDOW", recv_window));
-        headers.push(("Content-Type", "application/json"));
+        let headers: Vec<(&str, &str)> = vec![
+            ("X-BAPI-SIGN", &sign),
+            ("X-BAPI-API-KEY", &api_key),
+            ("X-BAPI-TIMESTAMP", &timestamp),
+            ("X-BAPI-RECV-WINDOW", recv_window),
+            ("Content-Type", "application/json"),
+        ];
 
         let response = rest_post(&server.get_public_api(), path, headers, body)
             .await

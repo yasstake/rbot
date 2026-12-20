@@ -71,13 +71,13 @@ mod tests {
 
         assert_eq!(order_list.list[0].order_id, order1.order_id);
 
-        assert_eq!(order_list.update(updated_order1.clone()), true);
+        assert!(order_list.update(updated_order1.clone()));
         assert_eq!(order_list.list[1].order_id, updated_order1.order_id);
 
 
         let mut updated_order4 = order1.clone();
         updated_order4.order_id = "4".to_string();
-        assert_eq!(order_list.update(updated_order4.clone()), false);
+        assert!(!order_list.update(updated_order4.clone()));
 
 
         assert_eq!(order_list.remain_size(), dec![40.0]);

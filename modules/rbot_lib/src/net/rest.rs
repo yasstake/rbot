@@ -323,8 +323,6 @@ pub trait RestApi {
             .await
             .with_context(|| format!("log_download_tmp error {}->{:?}", url, tmp_dir))?;
 
-        let file_path = file_path;
-
         let suffix = file_path.extension().unwrap_or_default();
         let suffix = suffix.to_ascii_lowercase();
 
@@ -430,8 +428,8 @@ pub async fn rest_get(
     body: Option<&str>,
 ) -> anyhow::Result<String> {
     let mut url = format!("{}{}", server, path);
-    if param.is_some() {
-        url = format!("{}?{}", url, param.unwrap());
+    if let Some(param) = param {
+        url = format!("{}?{}", url, param);
     }
 
     let body_string = body.unwrap_or_default();

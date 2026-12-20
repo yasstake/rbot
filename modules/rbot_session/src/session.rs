@@ -167,9 +167,9 @@ impl Session {
         let now_time = NOW();
 
         let mut session = Self {
-            production: production,
+            production,
             session_id: Self::int_to_base64(now_time),
-            execute_mode: execute_mode,
+            execute_mode,
             recovery: Default::default(),
             lifecycle: Default::default(),
             local_order_ids: Default::default(),
@@ -215,7 +215,7 @@ impl Session {
             limit_buy_count: 0,
             limit_sell_count: 0,
         
-            client_mode: client_mode,
+            client_mode,
 
             log: Logger::new(log_memory),
         };
@@ -252,11 +252,8 @@ impl Session {
             );
 
             let db = self.get_db(market)?;
-            let lock = db.lock();
-
-            let ohlcv = lock.unwrap().py_ohlcv_polars(time_from, time_to, interval)?;
-
-            ohlcv
+            let mut lock = db.lock().map_err(|_| anyhow::anyhow!("db lock poisoned"))?;
+            lock.py_ohlcv_polars(time_from, time_to, interval)?
         };
 
         Ok(df)
@@ -281,11 +278,8 @@ impl Session {
             );
 
             let db = self.get_db(market)?;
-            let lock = db.lock();
-
-            let ohlcv = lock.unwrap().py_ohlcvv_polars(time_from, time_to, interval)?;
-
-            ohlcv
+            let mut lock = db.lock().map_err(|_| anyhow::anyhow!("db lock poisoned"))?;
+            lock.py_ohlcvv_polars(time_from, time_to, interval)?
         };
 
         Ok(df)
@@ -515,7 +509,7 @@ impl Session {
             let mut order_to_cancel: Order =
                 if let Some(order) = self.buy_orders.get_item_by_id(order_id) {
                     order
-                } else if let Some(order) = self.sell_orders.get_item_by_id(&order_id) {
+                } else if let Some(order) = self.sell_orders.get_item_by_id(order_id) {
                     order
                 } else {
                     log::error!("dummy_cancel_order: order not found: {}", order_id);
@@ -527,7 +521,7 @@ impl Session {
 
             self.push_dummy_q(&vec![order_to_cancel.clone()]);
 
-            return Ok(Py::new(py, order_to_cancel)?.into_any());
+            Ok(Py::new(py, order_to_cancel)?.into_any())
         })
     }
     
@@ -560,13 +554,13 @@ impl Session {
             return dec![0.0];
         }
 
-        let execute_price = if side == OrderSide::Buy {
+        
+
+        if side == OrderSide::Buy {
             self.ask_edge + self.market_config.market_order_price_slip
         } else {
             self.bid_edge - self.market_config.market_order_price_slip
-        };
-
-        return execute_price;
+        }
     }
 
     pub fn dry_market_order(&mut self, side: String, size: Decimal) -> Result<Vec<Order>, PyErr> {
@@ -575,7 +569,7 @@ impl Session {
         self.market_config.check_size(order_side, size)
             .map_err(|e| rbot_lib::common::OrderValidationError::new_err(e.to_string()))?;
         let mut orderbook = if self.client_mode {
-            get_rest_orderbook(&&self.market_config)?
+            get_rest_orderbook(&self.market_config)?
         } else {
             let path = OrderBookList::make_path(&self.market_config);
             get_orderbook(&path)?
@@ -728,17 +722,13 @@ impl Session {
 
         self.push_dummy_q(&vec![order.clone()]);
 
-        return Ok(vec![order]);
+        Ok(vec![order])
     }
 
     pub fn update_psudo_account_by_order(&mut self, order: &Order) -> bool {
         self.psudo_account.apply_order(&self.market_config, order);
 
-        if order.status == OrderStatus::Filled || order.status == OrderStatus::PartiallyFilled {
-            return true;
-        } else {
-            return false;
-        }
+        order.status == OrderStatus::Filled || order.status == OrderStatus::PartiallyFilled
     }
 
     pub fn print(&mut self, m: &str) {
@@ -784,7 +774,7 @@ impl Session {
     #[getter]
     pub fn get_dummy_q(&self) -> Vec<Vec<Order>> {
         let q = self.dummy_q.lock().unwrap();
-        q.iter().map(|x| x.clone()).collect()
+        q.iter().cloned().collect()
     }
 
     pub fn __str__(&self) -> String {
@@ -877,7 +867,7 @@ impl Session {
 
         let market_config = market_config.unwrap();
 
-        TradeDataFrame::get(&market_config, true) // always use production other than primary market.
+        TradeDataFrame::get(market_config, true) // always use production other than primary market.
     }
 
     pub fn is_initialized(&self)  -> bool {
@@ -907,7 +897,7 @@ impl Session {
                 new_orders = self.on_tick(trade);
 
                 // ダミーモードの場合は約定キューからの処理が発生する。
-                if 0 < new_orders.len() {
+                if !new_orders.is_empty() {
                     for order in new_orders.iter_mut() {
                         order.update_balance(&self.market_config);
                         self.on_order_update(order);
@@ -940,7 +930,7 @@ impl Session {
             }
         }
 
-        return new_orders;
+        new_orders
     }
 
     pub fn log(&mut self, order: &Order) -> Result<(), std::io::Error> {
@@ -986,9 +976,9 @@ impl Session {
         }
 
         if self.execute_mode == ExecuteMode::BackTest || self.execute_mode == ExecuteMode::Dry {
-            return self.execute_dummuy_tick(tick);
+            self.execute_dummuy_tick(tick)
         } else {
-            return vec![];
+            vec![]
         }
     }
 
@@ -1051,7 +1041,7 @@ impl Session {
             return false;
         }
 
-        if self.log(&order).is_err() {
+        if self.log(order).is_err() {
             log::error!("log order error{:?}", order);
         };
         true
@@ -1105,16 +1095,16 @@ impl Session {
                         }
                     }
 
-                    return Ok(());
+                    Ok(())
                 }
                 Err(e) => {
                     log::error!("sync_orderlist error: {:?}", e);
-                    return Err(e);
+                    Err(e)
                 }
             }
         });
 
-        return r;
+        r
     }
 
     // ポジションが変化したときは平均購入単価と仮想Profitを計算する。
@@ -1298,16 +1288,16 @@ impl Session {
             self.update_dummy_orders(&mut os);
             log::debug!("consume_trade Buy: {:?}, {:?}", tick, os);
 
-            return os;
+            os
         } else if tick.order_side == OrderSide::Sell {
             let mut os = self.buy_orders.consume_trade(tick);
             self.update_dummy_orders(&mut os);
             log::debug!("consume_trade Sell: {:?}, {:?}", tick, os);
 
-            return os;
+            os
         } else {
             log::error!("Unknown order side: {:?}", tick.order_side);
-            return vec![];
+            vec![]
         }
     }
 
@@ -1319,7 +1309,7 @@ impl Session {
 
         loop {
             let r = num % 64;
-            num = num / 64;
+            num /= 64;
 
             let c = match r {
                 0..=25 => (r + 65) as u8 as char,

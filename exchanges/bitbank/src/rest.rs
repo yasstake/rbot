@@ -18,7 +18,6 @@ use crate::{BitbankOrder, BitbankPrivateStreamKey, BitbankRestResponse, BitbankA
 
 use anyhow::{anyhow, Context as _};
 
-pub const BITBANK_BOARD_DEPTH: u32 = 200;
 
 pub struct BitbankRestApi {
     server_config: ExchangeConfig,

@@ -512,14 +512,19 @@ impl TradeDb {
             let min: i64 = row.get(0)?;
             Ok(min)
         });
-        let time = if r.is_ok() {
-            r.unwrap()
-        } else {
-            log::warn!("no data in db");
-            0
-        };
-
-        time
+        // No row means no data. Any other error is a real DB problem: report it as such
+        // instead of as "no data".
+        match r {
+            Ok(time) => time,
+            Err(rusqlite::Error::QueryReturnedNoRows) => {
+                log::warn!("no data in db");
+                0
+            }
+            Err(e) => {
+                log::error!("db query error: {:?}", e);
+                0
+            }
+        }
     }
 
     /// select max(end) timestamp in db
@@ -534,14 +539,19 @@ impl TradeDb {
             Ok(max)
         });
 
-        let time = if r.is_ok() {
-            r.unwrap()
-        } else {
-            log::warn!("no data in db");
-            0
-        };
-
-        time
+        // No row means no data. Any other error is a real DB problem: report it as such
+        // instead of as "no data".
+        match r {
+            Ok(time) => time,
+            Err(rusqlite::Error::QueryReturnedNoRows) => {
+                log::warn!("no data in db");
+                0
+            }
+            Err(e) => {
+                log::error!("db query error: {:?}", e);
+                0
+            }
+        }
     }
 
     /// 最後のWSの起動時間を探して返す。
@@ -704,17 +714,16 @@ impl TradeDb {
 
         let mut index = 0;
         for chunk in chunk_iter {
-            if chunk.is_ok() {
-                let c = chunk.unwrap();
-
-                // skip first row.
-                if index != 0 {
-                    log::debug!("gap chunk: {}-{}", time_string(c.start), time_string(c.end));
-                    chunks.push(c);
+            match chunk {
+                Ok(c) => {
+                    // skip first row.
+                    if index != 0 {
+                        log::debug!("gap chunk: {}-{}", time_string(c.start), time_string(c.end));
+                        chunks.push(c);
+                    }
+                    index += 1;
                 }
-                index += 1;
-            } else {
-                log::error!("select_time_chunks_in_db error {}", chunk.err().unwrap());
+                Err(e) => log::error!("select_time_chunks_in_db error {}", e),
             }
         }
 

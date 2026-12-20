@@ -6,9 +6,5 @@ use pyo3::{types::PyAnyMethods, Bound, PyAny};
 pub fn has_method(agent: &Bound<PyAny>, method_name: &str) -> bool {
     let dir  = agent.dir().unwrap();
 
-    if dir.contains(method_name).unwrap_or(false) {
-        return true;
-    } else {
-        return false;
-    }
+    dir.contains(method_name).unwrap_or(false)
 }

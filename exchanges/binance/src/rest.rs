@@ -149,9 +149,8 @@ impl RestApi for BinanceRestApi {
             body = format!("{}&price={}&timeInForce=GTC", body, price);
         }
 
-        if client_order_id.is_some() {
-            let cliend_order_id = client_order_id.unwrap();
-            body = format!("{}&newClientOrderId={}", body, cliend_order_id);
+        if let Some(client_order_id) = client_order_id {
+            body = format!("{}&newClientOrderId={}", body, client_order_id);
         }
 
         let message = self
@@ -317,15 +316,9 @@ impl BinanceRestApi {
         let api_key = server.get_api_key().extract();
         let api_secret = server.get_api_secret().extract();
 
-        let mut headers: Vec<(&str, &str)> = vec![];
+        let headers: Vec<(&str, &str)> = vec![("X-MBX-APIKEY", &api_key)];
 
-        headers.push(("X-MBX-APIKEY", &api_key));
-
-        let q = if params.is_some() {
-            params.unwrap().to_string()
-        } else {
-            "".to_string()
-        };
+        let q = params.map(|p| p.to_string()).unwrap_or_default();
 
         let query = Self::sign_with_timestamp(&api_secret, &q);
         let message = rest_get(&server.get_public_api(), path, headers, Some(&query), None)
@@ -348,13 +341,14 @@ impl BinanceRestApi {
         let api_key = server.get_api_key().extract();
         let api_secret = server.get_api_secret().extract();
 
-        let mut headers: Vec<(&str, &str)> = vec![];
-        headers.push(("X-MBX-APIKEY", &api_key));
+        let headers: Vec<(&str, &str)> = vec![
+            ("X-MBX-APIKEY", &api_key),
+            ("Content-Type", "application/x-www-form-urlencoded"),
+        ];
 
         let body = Self::sign_with_timestamp(&api_secret, body);
 
         log::debug!("path{} / body: {}", path, body);
-        headers.push(("Content-Type", "application/x-www-form-urlencoded"));
         let message = rest_post(&server.get_public_api(), path, headers, &body)
             .await
             .with_context(|| format!("post_sign error {}/{}", server.get_public_api(), path))?;
@@ -378,8 +372,7 @@ impl BinanceRestApi {
         let api_key = server.get_api_key().extract();
         let api_secret = server.get_api_secret().extract();
 
-        let mut headers: Vec<(&str, &str)> = vec![];
-        headers.push(("X-MBX-APIKEY", &api_key));
+        let headers: Vec<(&str, &str)> = vec![("X-MBX-APIKEY", &api_key)];
 
         let body = Self::sign_with_timestamp(&api_secret, body);
 
@@ -405,10 +398,9 @@ impl BinanceRestApi {
         let v = serde_json::from_str::<Value>(&message)
             .with_context(|| format!("json format error {:?}", message))?;
 
-        let code = v.get("code");
-        if code.is_some() {
-            let code = code.unwrap().as_i64().unwrap();
-            let msg = v.get("msg").unwrap().as_str().unwrap();
+        // An error reply with a non-integer code or without "msg" used to panic here.
+        if let Some(code) = v.get("code") {
+            let msg = v.get("msg").and_then(Value::as_str).unwrap_or_default();
 
             let err_message = format!("{}: {}\n{}", code, msg, message);
             return Err(anyhow!(err_message));
@@ -462,6 +454,21 @@ mod binance_api_test {
     use crate::{BinanceConfig, BinanceServerConfig};
     use rbot_lib::common::{init_debug_log, init_log, DAYS};
     use rust_decimal_macros::dec;
+
+    #[test]
+    fn parse_binance_result_reports_errors_without_panicking() {
+        let ok = BinanceRestApi::parse_binance_result(r#"{"symbol":"BTCUSDT"}"#.into()).unwrap();
+        assert_eq!(ok["symbol"], "BTCUSDT");
+
+        let err = BinanceRestApi::parse_binance_result(r#"{"code":-1121,"msg":"Invalid symbol."}"#.into())
+            .unwrap_err()
+            .to_string();
+        assert!(err.starts_with("-1121: Invalid symbol."), "{err}");
+
+        // Missing "msg" or a non-integer code is still an error, not a panic.
+        assert!(BinanceRestApi::parse_binance_result(r#"{"code":-1000}"#.into()).is_err());
+        assert!(BinanceRestApi::parse_binance_result(r#"{"code":"X","msg":1}"#.into()).is_err());
+    }
 
     #[ignore = "requires network access to a live exchange"]
     #[tokio::test]
