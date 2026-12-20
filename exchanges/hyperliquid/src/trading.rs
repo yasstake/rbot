@@ -389,7 +389,7 @@ pub fn fills_of(fills: Value, oid: u64) -> anyhow::Result<FillSum> {
     Ok(sum)
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct HlFill {
     px: Decimal,
@@ -410,6 +410,11 @@ struct HlFill {
 #[derive(Debug, Default)]
 pub struct UserStreamState {
     orders: HashMap<u64, (Option<Order>, FillSum)>,
+    /// Fills from the latest snapshot whose order has not been seen yet.
+    /// The snapshot can arrive before the order's first update, so these
+    /// are folded in when it does. Replaced by each new snapshot, which
+    /// bounds it to one snapshot's worth of fills.
+    replayed: HashMap<u64, Vec<HlFill>>,
 }
 
 impl UserStreamState {
@@ -441,20 +446,29 @@ impl UserStreamState {
                 let mut out = Vec::new();
                 for order in parse_order_updates(data)? {
                     let oid: u64 = order.order_id.parse()?;
-                    self.orders.entry(oid).or_default().0 = Some(order);
+                    let entry = self.orders.entry(oid).or_default();
+                    for f in self.replayed.remove(&oid).unwrap_or_default() {
+                        entry.1.add(&f);
+                    }
+                    entry.0 = Some(order);
                     out.extend(self.settle(oid));
                 }
                 out
             }
             Some("userFills") => {
                 // The first frame after (re)connecting replays recent fills.
-                // They count towards open orders' totals but are not
-                // announced again.
+                // They count towards orders' totals but are not announced
+                // again. Fills of orders not seen yet are kept aside until
+                // the order's update arrives, whichever comes first.
                 let snapshot = data["isSnapshot"].as_bool().unwrap_or(false);
                 let fills: Vec<HlFill> = serde_json::from_value(data["fills"].clone()).context("userFills")?;
+                if snapshot {
+                    self.replayed.clear();
+                }
                 let mut touched = Vec::new();
                 for f in &fills {
                     if snapshot && !self.orders.contains_key(&f.oid) {
+                        self.replayed.entry(f.oid).or_default().push(f.clone());
                         continue;
                     }
                     if self.orders.entry(f.oid).or_default().1.add(f) && !touched.contains(&f.oid) {
@@ -600,9 +614,12 @@ mod tests {
             json!({"channel": "userFills", "data": {"isSnapshot": snapshot, "user": "0xabc", "fills": [{"coin": "BTC", "px": px, "sz": sz, "side": "B", "time": 2000_i64, "startPosition": "0", "dir": "Open Long", "closedPnl": "0", "hash": "0x0", "oid": 9, "crossed": false, "fee": "0.01", "tid": tid, "feeToken": "USDC"}]}}).to_string()
         };
         assert!(st.on_text(r#"{"channel":"subscriptionResponse","data":{}}"#).unwrap().is_none());
-        // replayed fills of unknown orders are ignored
+        // replayed fills of unknown orders are kept aside, not announced
         assert!(st.on_text(&fill(1, "1", "50", true)).unwrap().is_none());
         assert!(st.orders.is_empty());
+        // the next snapshot replaces them
+        assert!(st.on_text(&json!({"channel": "userFills", "data": {"isSnapshot": true, "user": "0xabc", "fills": []}}).to_string()).unwrap().is_none());
+        assert!(st.replayed.is_empty());
 
         let o = orders(st.on_text(&update("open", "1", 1000)).unwrap());
         assert_eq!((o[0].status, o[0].execute_size, o[0].quote_vol), (OrderStatus::New, dec!(0), dec!(0)));
@@ -627,6 +644,26 @@ mod tests {
         assert_eq!((o[0].status, o[0].execute_size), (OrderStatus::Canceled, dec!(0)));
         assert!(st.on_text(r#"{"channel":"error","data":"bad"}"#).is_err());
         assert!(st.on_text(r#"{"channel":"other","data":{}}"#).is_err());
+    }
+
+    #[test]
+    fn user_stream_snapshot_before_first_update() {
+        // 0.4 filled before connecting; the snapshot arrives before the order's update
+        let mut st = UserStreamState::default();
+        let update = |status: &str, sz: &str| {
+            json!({"channel": "orderUpdates", "data": [{"order": {"coin": "BTC", "side": "B", "limitPx": "100", "sz": sz, "oid": 9, "timestamp": 1000_i64, "origSz": "1"}, "status": status, "statusTimestamp": 2000_i64}]}).to_string()
+        };
+        let fill = |tid: u64, sz: &str, snapshot: bool| {
+            json!({"channel": "userFills", "data": {"isSnapshot": snapshot, "user": "0xabc", "fills": [{"coin": "BTC", "px": "100", "sz": sz, "side": "B", "time": 2000_i64, "oid": 9, "crossed": false, "fee": "0.01", "tid": tid, "feeToken": "USDC"}]}}).to_string()
+        };
+        assert!(st.on_text(&fill(1, "0.4", true)).unwrap().is_none());
+        let o = orders(st.on_text(&update("open", "0.6")).unwrap());
+        assert_eq!((o[0].status, o[0].execute_size), (OrderStatus::PartiallyFilled, dec!(0.4)));
+        assert!(st.replayed.is_empty());
+        assert!(st.on_text(&update("filled", "0")).unwrap().is_none());
+        let o = orders(st.on_text(&fill(2, "0.6", false)).unwrap());
+        assert_eq!((o[0].status, o[0].execute_size, o[0].quote_vol, o[0].commission), (OrderStatus::Filled, dec!(1), dec!(100), dec!(0.02)));
+        assert!(st.orders.is_empty());
     }
 
     #[test]
