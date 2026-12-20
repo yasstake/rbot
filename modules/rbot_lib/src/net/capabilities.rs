@@ -21,6 +21,8 @@ operations! {
     CancelOrder => "cancel_order", OpenOrders => "open_orders",
     ClientOrderId => "client_order_id", Account => "account",
     UserStream => "user_stream", SwapQuote => "swap_quote",
+    Positions => "positions", Funding => "funding", Leverage => "leverage",
+    ScheduleCancel => "schedule_cancel",
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -122,7 +124,11 @@ impl Capabilities {
                 Account,
                 UserStream,
             ])
-            .reject(SwapQuote, "adapter does not implement swap quotes");
+            .reject(SwapQuote, "adapter does not implement swap quotes")
+            .reject(Positions, "adapter does not report derivative positions")
+            .reject(Funding, "adapter does not report funding payments")
+            .reject(Leverage, "adapter does not set leverage")
+            .reject(ScheduleCancel, "adapter does not implement scheduled cancel");
         if config.is_some_and(|c| !crate::common::market_is_active(c)) {
             let reason = "market inactive or unverified in embedded catalog";
             return Some(caps.reject(LimitOrder, reason).reject(MarketOrder, reason));

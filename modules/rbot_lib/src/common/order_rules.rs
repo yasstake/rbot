@@ -67,6 +67,13 @@ impl MarketConfig {
     pub fn check_limit(&self, side: OrderSide, price: Decimal, size: Decimal) -> Result<()> {
         self.check_size(side, size)?;
         check_step(price, self.price_unit, "price")?;
+        if let Some(step) = self.sig_fig_step(price) {
+            ensure!(
+                price.checked_rem(step) == Some(Decimal::ZERO),
+                "price={price} has more than {} significant figures",
+                self.price_sig_figs.unwrap_or_default()
+            );
+        }
         self.check_cost(price, size)
     }
 
@@ -84,7 +91,8 @@ impl MarketConfig {
                     && m.size_unit == self.size_unit
                     && m.min_size == self.min_size
                     && m.min_cost == self.min_cost
-                    && m.contract_size == self.contract_size,
+                    && m.contract_size == self.contract_size
+                    && m.price_sig_figs == self.price_sig_figs,
                 "order rules differ from embedded catalog for {}",
                 self.unified_symbol
             );

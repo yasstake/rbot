@@ -162,6 +162,12 @@ pub struct MarketConfig {
     #[serde(default)]
     #[pyo3(get)]
     pub contract_size: Option<Decimal>,
+    /// Significant figures allowed in a limit price, on top of `price_unit`
+    /// (Hyperliquid: 5). Integer prices are always allowed. `None` means
+    /// only `price_unit` applies.
+    #[serde(default)]
+    #[pyo3(get)]
+    pub price_sig_figs: Option<u32>,
     #[serde(default)]
     #[pyo3(get)]
     pub active: Option<bool>,
@@ -202,8 +208,16 @@ impl MarketConfig {
             .map_err(|e| super::OrderValidationError::new_err(e.to_string()))
     }
 
+    /// Rounds down to `price_unit` and, when set, to `price_sig_figs`.
     pub fn round_price(&self, price: Decimal) -> anyhow::Result<Decimal> {
-        round(self.price_unit, price)
+        let rounded = round(self.price_unit, price)?;
+        match self.sig_fig_step(rounded) {
+            // Valid prices are multiples of both steps, i.e. of their LCM.
+            // Rounding down never raises the leading digit, so the result
+            // still fits the (same or finer) step at its own magnitude.
+            Some(step) => round(decimal_lcm(self.price_unit, step), rounded),
+            None => Ok(rounded),
+        }
     }
 
     pub fn round_size(&self, size: Decimal) -> anyhow::Result<Decimal> {
@@ -255,6 +269,7 @@ impl MarketConfig {
             min_size,
             min_cost: None,
             contract_size: None,
+            price_sig_figs: None,
             active: None,
             maker_fee,
             taker_fee,
@@ -329,6 +344,57 @@ impl MarketConfig {
     }
 }
 
+impl MarketConfig {
+    /// Smallest price step allowed by `price_sig_figs` at this price, or
+    /// `None` when the rule is off. Capped at 1 because integer prices are
+    /// always valid.
+    pub fn sig_fig_step(&self, price: Decimal) -> Option<Decimal> {
+        let figures = i64::from(self.price_sig_figs.filter(|n| *n > 0)?);
+        if price <= Decimal::ZERO {
+            return None;
+        }
+        // Exponent of the leading digit: 1234.5 -> 3, 0.0012 -> -3.
+        let mut exponent: i64 = 0;
+        let mut value = price;
+        while value >= Decimal::TEN {
+            value /= Decimal::TEN;
+            exponent += 1;
+        }
+        while value < Decimal::ONE {
+            value *= Decimal::TEN;
+            exponent -= 1;
+        }
+        let step_exponent = exponent - figures + 1;
+        if step_exponent >= 0 {
+            return Some(Decimal::ONE);
+        }
+        let scale = u32::try_from(-step_exponent).ok().filter(|s| *s <= 28)?;
+        Some(Decimal::new(1, scale))
+    }
+}
+
+/// Least common multiple of two positive decimals, e.g. lcm(0.07, 0.1) = 0.7.
+/// Falls back to the product if the exact value does not fit.
+fn decimal_lcm(a: Decimal, b: Decimal) -> Decimal {
+    let scale = a.scale().max(b.scale());
+    let (mut x, mut y) = (a, b);
+    x.rescale(scale);
+    y.rescale(scale);
+    let (m, n) = (x.mantissa().abs(), y.mantissa().abs());
+    if m == 0 || n == 0 {
+        return a.max(b);
+    }
+    let (mut p, mut q) = (m, n);
+    while q != 0 {
+        (p, q) = (q, p % q);
+    }
+    (m / p)
+        .checked_mul(n)
+        .and_then(|l| Decimal::try_from_i128_with_scale(l, scale).ok())
+        .map(|l| l.normalize())
+        .unwrap_or(a * b)
+}
+
 impl Default for MarketConfig {
     fn default() -> Self {
         MarketConfig::new(
@@ -371,6 +437,56 @@ mod test_market_config {
         let round = config.round_price(price)?;
         assert_eq!(round, dec![0.5]);
 
+        Ok(())
+    }
+
+    #[test]
+    fn round_price_with_sig_figs() -> anyhow::Result<()> {
+        // Hyperliquid perps with szDecimals = 0: 6 decimals, 5 figures.
+        let mut config = MarketConfig {
+            price_unit: dec![0.000001],
+            price_sig_figs: Some(5),
+            ..Default::default()
+        };
+
+        assert_eq!(config.round_price(dec![1234.56])?, dec![1234.5]);
+        assert_eq!(config.round_price(dec![123456.7])?, dec![123456]);
+        assert_eq!(config.round_price(dec![0.0012345])?, dec![0.001234]);
+        assert_eq!(config.round_price(dec![1.000049])?, dec![1.0000]);
+
+        assert_eq!(config.sig_fig_step(dec![95000.5]), Some(dec![1]));
+        assert_eq!(config.sig_fig_step(dec![3421.55]), Some(dec![0.1]));
+        assert_eq!(config.sig_fig_step(dec![0]), None);
+
+        let side = crate::common::OrderSide::Buy;
+        config.size_unit = dec![0.001];
+        config.min_size = dec![0.001];
+        assert!(config.check_limit(side, dec![1234.5], dec![0.001]).is_ok());
+        assert!(config.check_limit(side, dec![123456], dec![0.001]).is_ok());
+        let err = config.check_limit(side, dec![1234.56], dec![0.001]).unwrap_err();
+        assert!(err.to_string().contains("significant figures"), "{err}");
+
+        // A tick that is not a power of ten: the result must satisfy both.
+        config.price_unit = dec![0.07];
+        let rounded = config.round_price(dec![1234.56])?;
+        assert_eq!(rounded, dec![1234.1]);
+        assert!(config.check_limit(side, rounded, dec![0.001]).is_ok());
+        config.price_unit = dec![0.03];
+        config.price_sig_figs = Some(3);
+        let rounded = config.round_price(dec![12.48])?;
+        assert_eq!(rounded, dec![12.3]);
+        assert!(config.check_limit(side, rounded, dec![0.001]).is_ok());
+
+        // Huge settings must not wrap around and tighten the rule.
+        config.price_unit = dec![0.01];
+        config.price_sig_figs = Some(u32::MAX);
+        assert_eq!(config.round_price(dec![1.23])?, dec![1.23]);
+        assert!(config.check_limit(side, dec![1.23], dec![0.001]).is_ok());
+
+        config.price_unit = dec![0.000001];
+        config.price_sig_figs = None;
+        assert_eq!(config.round_price(dec![1234.567891])?, dec![1234.567891]);
+        assert!(config.check_limit(side, dec![1234.56], dec![0.001]).is_ok());
         Ok(())
     }
 

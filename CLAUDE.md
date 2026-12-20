@@ -15,6 +15,7 @@ rbot is a Python crypto trading bot framework written in Rust, designed for tick
 - **Session management** (`modules/rbot_session/`) - Trading session, order management, and Python interface
 - **Market data** (`modules/rbot_market/`) - Market data handling and abstraction
 - **Server components** (`modules/rbot_server/`) - Server functionality
+- **DEX signing** (`modules/rbot_wallet/`) - EVM key, EIP-712 signing, nonces and Hyperliquid L1 action signing for DEX adapters (see `doc/dex-signing.md`)
 
 The framework supports three execution modes: backtest, dry_run, and production, allowing bots to run without modification across different environments.
 
@@ -90,6 +91,11 @@ pytest -v test/
 - **Market**: API and database wrapper for specific trading pairs per exchange
 - **Runner**: Orchestrates session execution across different modes (backtest/dry_run/production)
 - **Logger**: Stores execution results in Polars DataFrames for analysis
+
+### DEX support
+- Plan: Hyperliquid perps first (crate in `exchanges/hyperliquid` is stale and will be rewritten), then Aster
+- DEX keys reuse `{EXCHANGE}_API_KEY` (account address) and `{EXCHANGE}_API_SECRET` (API wallet private key)
+- `MarketConfig.price_sig_figs` limits significant figures of limit prices on top of `price_unit`
 
 ### Data Storage
 - Old Historical data stored in Parquet format (changed from SQLite in v0.4.0)
