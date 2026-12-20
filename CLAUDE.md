@@ -10,7 +10,7 @@ This file should be updated periodically to reflect the current state of the pro
 
 rbot is a Python crypto trading bot framework written in Rust, designed for tick-based backtesting and live trading. The core architecture includes:
 
-- **Exchange modules** (`exchanges/`) - Exchange-specific implementations. Binance, Bybit and Bitbank are built into the Python package; Bitflyer is a workspace member but not linked into `rbot`; Hyperliquid is commented out of the workspace
+- **Exchange modules** (`exchanges/`) - Exchange-specific implementations. Binance, Bybit, Bitbank and Hyperliquid (market data only, see `doc/hyperliquid.md`) are built into the Python package; Bitflyer is a workspace member but not linked into `rbot`
 - **Core library** (`modules/rbot_lib/`) - Common utilities, database, networking components
 - **Session management** (`modules/rbot_session/`) - Trading session, order management, and Python interface
 - **Market data** (`modules/rbot_market/`) - Market data handling and abstraction
@@ -93,7 +93,9 @@ pytest -v test/
 - **Logger**: Stores execution results in Polars DataFrames for analysis
 
 ### DEX support
-- Plan: Hyperliquid perps first (crate in `exchanges/hyperliquid` is stale and will be rewritten), then Aster
+- Plan: Hyperliquid perps first, then Aster. `exchanges/hyperliquid` has market data (phase 1); orders come next on top of `rbot_wallet`
+- `MarketImpl::async_download` skips archive / recent trades when an adapter declares them unsupported (not when unverified)
+- Hyperliquid catalog entries carry `price_sig_figs = 5`; `scripts/catalog/generate.py::hyperliquid_price_rule` derives `price_unit` from szDecimals
 - DEX keys reuse `{EXCHANGE}_API_KEY` (account address) and `{EXCHANGE}_API_SECRET` (API wallet private key)
 - `MarketConfig.price_sig_figs` limits significant figures of limit prices on top of `price_unit`
 

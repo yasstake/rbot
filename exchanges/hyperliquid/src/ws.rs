@@ -1,95 +1,92 @@
-#![allow(unused)]
-use std::pin::Pin;
+// Copyright(c) 2026. yasstake. All rights reserved.
 
-use async_stream::stream;
 use futures::Stream;
-use futures::StreamExt;
-use rbot_lib::common::AccountCoins;
-use rbot_lib::common::AccountPair;
-use rbot_lib::common::ControlMessage;
-use rbot_lib::common::MarketMessage;
-use rbot_lib::common::Order;
-use rbot_lib::common::MARKET_HUB;
-use rbot_lib::net::BroadcastMessage;
-use rbot_lib::net::ReceiveMessage;
-use rbot_lib::net::WebSocketClient;
-use serde_derive::Deserialize;
-use serde_derive::Serialize;
+use rbot_lib::common::{ExchangeConfig, MarketConfig, MultiMarketMessage};
+use rbot_lib::net::{AutoConnectClient, SubscriptionAck, WebSocketClient, WsOpMessage};
 
-use rbot_lib::common::{hmac_sign, MarketConfig, MultiMarketMessage, ExchangeConfig, NOW};
+use crate::message::parse_public_message;
 
-use rbot_lib::net::{AutoConnectClient, WsOpMessage};
-use tokio::task::JoinHandle;
+/// The server drops a socket that sends nothing for 60 s.
+const PING_INTERVAL_SEC: i64 = 30;
+const SWITCH_INTERVAL_SEC: i64 = 60 * 60;
+const SYNC_WAIT_RECORDS: i64 = 0;
 
-use crate::message::HyperliquidPublicWsMessage;
-use crate::message::HyperliquidUserWsMessage;
-use crate::HyperliquidConfig;
-
-use super::config::HyperliquidServerConfig;
-
-const PING_INTERVAL_SEC: i64 = 30; // 30 sec
-const SWITCH_INTERVAL_SEC: i64 = 60 * 3; // 3min for test
-const SYNC_WAIT_RECORDS: i64 = 0; // no overlap
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
+/// Subscription requests, one JSON text each.
+#[derive(Debug, Clone, Default)]
 pub struct HyperliquidWsOpMessage {
-    pub method: String,
-    pub subscription: serde_json::Value,
-    pub id: i64,
+    requests: Vec<String>,
+}
+
+pub(crate) fn public_subscriptions(config: &MarketConfig) -> Vec<String> {
+    ["trades", "l2Book"]
+        .map(|kind| {
+            serde_json::json!({
+                "method": "subscribe",
+                "subscription": {"type": kind, "coin": config.trade_symbol},
+            })
+            .to_string()
+        })
+        .to_vec()
 }
 
 impl WsOpMessage for HyperliquidWsOpMessage {
-    fn new() -> Self {
-        HyperliquidWsOpMessage {
-            method: "subscribe".to_string(),
-            subscription: serde_json::Value::Null,
-            id: NOW() % 1000,
+    fn acknowledge(request: &str, reply: &str) -> anyhow::Result<SubscriptionAck> {
+        let request: serde_json::Value = serde_json::from_str(request)?;
+        let reply: serde_json::Value = serde_json::from_str(reply)?;
+        match reply["channel"].as_str() {
+            Some("subscriptionResponse") => {
+                anyhow::ensure!(
+                    reply["data"]["method"] == "subscribe"
+                        && reply["data"]["subscription"] == request["subscription"],
+                    "Hyperliquid acknowledged a different subscription"
+                );
+                Ok(SubscriptionAck::Accepted(None))
+            }
+            Some("pong") => Ok(SubscriptionAck::Ignore),
+            Some("error") => anyhow::bail!("Hyperliquid subscription rejected: {}", reply["data"]),
+            Some(_) => Ok(SubscriptionAck::Data),
+            None => anyhow::bail!("Hyperliquid frame without channel"),
         }
+    }
+
+    fn new() -> Self {
+        Self::default()
     }
 
     fn add_params(&mut self, params: &Vec<String>) {
-        log::debug!("add_params: {:?}", params);
-        // Build subscription object based on params
-        if let Some(first_param) = params.first() {
-            if first_param.contains("l2Book") {
-                self.subscription = serde_json::json!({
-                    "type": "l2Book",
-                    "coin": params.get(1).unwrap_or(&"BTC".to_string())
-                });
-            } else if first_param.contains("trades") {
-                self.subscription = serde_json::json!({
-                    "type": "trades",
-                    "coin": params.get(1).unwrap_or(&"BTC".to_string())
-                });
-            }
-        }
-    }
-
-    fn make_message(&self) -> Vec<String> {
-        vec![self.to_string()]
-    }
-
-    fn get_ping_message() -> String {
-        r#"{"method": "ping"}"#.to_string()
+        self.requests.extend_from_slice(params);
     }
 
     fn to_string(&self) -> String {
-        serde_json::to_string(self).unwrap()
+        self.requests.join("\n")
+    }
+
+    fn make_message(&self) -> Vec<String> {
+        self.requests.clone()
+    }
+
+    fn get_ping_message() -> String {
+        r#"{"method":"ping"}"#.to_string()
     }
 }
 
 pub struct HyperliquidPublicWsClient {
     ws: AutoConnectClient<HyperliquidWsOpMessage>,
-    handler: Option<tokio::task::JoinHandle<()>>,
+    coin: String,
+}
+
+impl HyperliquidPublicWsClient {
+    pub async fn connect(&mut self) -> anyhow::Result<()> {
+        self.ws.start_managed().await
+    }
 }
 
 impl WebSocketClient for HyperliquidPublicWsClient {
     async fn new(server: &ExchangeConfig, config: &MarketConfig) -> Self {
-        let public_ws_url = server.get_public_ws_server().clone();
-        let mut public_ws = AutoConnectClient::new(
+        let mut ws = AutoConnectClient::new(
             server,
             config,
-            &public_ws_url,
+            &server.get_public_ws_server(),
             PING_INTERVAL_SEC,
             SWITCH_INTERVAL_SEC,
             SYNC_WAIT_RECORDS,
@@ -97,149 +94,70 @@ impl WebSocketClient for HyperliquidPublicWsClient {
             None,
             false,
         );
-
+        ws.subscribe(&public_subscriptions(config)).await;
         Self {
-            ws: public_ws,
-            handler: None,
+            ws,
+            coin: config.trade_symbol.clone(),
         }
     }
 
-    async fn open_stream(&mut self) -> Pin<Box<dyn Stream<Item = MultiMarketMessage> + Send>> {
-        let receiver = self.ws.connect().await;
-
-        let stream = stream! {
-            loop {
-                match receiver.recv().await {
-                    Ok(ReceiveMessage::Text(message)) => {
-                        log::debug!("Hyperliquid WS received: {}", message);
-                        
-                        if let Ok(ws_message) = serde_json::from_str::<HyperliquidPublicWsMessage>(&message) {
-                            match ws_message.channel.as_str() {
-                                "l2Book" => {
-                                    // Handle order book updates
-                                    // Parse and convert to MarketMessage
-                                }
-                                "trades" => {
-                                    // Handle trade updates
-                                    // Parse and convert to MarketMessage
-                                }
-                                _ => {
-                                    log::debug!("Unknown channel: {}", ws_message.channel);
-                                }
-                            }
-                        }
-                    }
-                    Ok(ReceiveMessage::Ping(_)) => {
-                        log::debug!("Received ping message");
-                    }
-                    Ok(ReceiveMessage::Pong(_)) => {
-                        log::debug!("Received pong message");
-                    }
-                    Err(e) => {
-                        log::error!("WebSocket error: {:?}", e);
-                        let control_msg = ControlMessage {
-                            status: false,
-                            operation: "ws_error".to_string(),
-                            message: format!("WebSocket error: {:?}", e),
-                        };
-                        yield MultiMarketMessage::Control(control_msg);
-                    }
-                }
-            }
-        };
-
-        Box::pin(stream)
-    }
-
-    async fn subscribe(&mut self, subscribe_keys: Vec<String>) {
-        self.ws.subscribe(subscribe_keys).await;
-    }
-
-    fn close(&mut self) {
-        if let Some(handler) = self.handler.take() {
-            handler.abort();
-        }
-        // WebSocket cleanup handled by dropping
+    async fn open_stream<'a>(
+        &'a mut self,
+    ) -> impl Stream<Item = Result<MultiMarketMessage, String>> + Send + 'a {
+        let coin = self.coin.clone();
+        self.ws.events(move |text| parse_public_message(&coin, text))
     }
 }
 
-pub struct HyperliquidPrivateWsClient {
-    ws: AutoConnectClient<HyperliquidWsOpMessage>,
-    handler: Option<tokio::task::JoinHandle<()>>,
-}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rbot_lib::common::get_market_config;
 
-impl WebSocketClient for HyperliquidPrivateWsClient {
-    async fn new(server: &ExchangeConfig, config: &MarketConfig) -> Self {
-        let private_ws_url = server.get_private_ws_server().clone();
-        let mut private_ws = AutoConnectClient::new(
-            server,
-            config,
-            &private_ws_url,
-            PING_INTERVAL_SEC,
-            SWITCH_INTERVAL_SEC,
-            SYNC_WAIT_RECORDS,
-            None,
-            None,
-            true,
+    #[test]
+    fn subscriptions_and_acks() {
+        let config = get_market_config("hyperliquid", "HYPE/USDC").unwrap();
+        let mut op = HyperliquidWsOpMessage::new();
+        op.add_params(&public_subscriptions(&config));
+        let requests = op.make_message();
+        assert_eq!(
+            requests,
+            [
+                r#"{"method":"subscribe","subscription":{"coin":"@107","type":"trades"}}"#,
+                r#"{"method":"subscribe","subscription":{"coin":"@107","type":"l2Book"}}"#,
+            ]
         );
 
-        Self {
-            ws: private_ws,
-            handler: None,
+        let ack = r#"{"channel":"subscriptionResponse","data":{"method":"subscribe","subscription":{"type":"trades","coin":"@107"}}}"#;
+        assert!(matches!(
+            HyperliquidWsOpMessage::acknowledge(&requests[0], ack).unwrap(),
+            SubscriptionAck::Accepted(None)
+        ));
+        assert!(HyperliquidWsOpMessage::acknowledge(&requests[1], ack).is_err());
+        assert!(matches!(
+            HyperliquidWsOpMessage::acknowledge(&requests[0], r#"{"channel":"pong"}"#).unwrap(),
+            SubscriptionAck::Ignore
+        ));
+        assert!(matches!(
+            HyperliquidWsOpMessage::acknowledge(&requests[0], r#"{"channel":"trades","data":[]}"#).unwrap(),
+            SubscriptionAck::Data
+        ));
+        assert!(HyperliquidWsOpMessage::acknowledge(&requests[0], r#"{"channel":"error","data":"x"}"#).is_err());
+        assert_eq!(HyperliquidWsOpMessage::get_ping_message(), r#"{"method":"ping"}"#);
+    }
+
+    #[ignore = "requires network access to a live exchange"]
+    #[tokio::test]
+    async fn live_public_stream() {
+        use futures::StreamExt;
+        let server = ExchangeConfig::open("hyperliquid", true).unwrap();
+        let config = get_market_config("hyperliquid", "BTC/USDC:USDC").unwrap();
+        let mut client = HyperliquidPublicWsClient::new(&server, &config).await;
+        client.connect().await.unwrap();
+        let stream = client.open_stream().await;
+        tokio::pin!(stream);
+        for _ in 0..5 {
+            println!("{:?}", stream.next().await.unwrap().unwrap());
         }
-    }
-
-    async fn open_stream(&mut self) -> Pin<Box<dyn Stream<Item = MultiMarketMessage> + Send>> {
-        let receiver = self.ws.connect().await;
-
-        let stream = stream! {
-            loop {
-                match receiver.recv().await {
-                    Ok(ReceiveMessage::Text(message)) => {
-                        log::debug!("Hyperliquid Private WS received: {}", message);
-                        
-                        if let Ok(ws_message) = serde_json::from_str::<HyperliquidUserWsMessage>(&message) {
-                            match ws_message.channel.as_str() {
-                                "user" => {
-                                    // Handle user updates (orders, fills, etc.)
-                                    // Parse and convert to MarketMessage
-                                }
-                                _ => {
-                                    log::debug!("Unknown private channel: {}", ws_message.channel);
-                                }
-                            }
-                        }
-                    }
-                    Ok(ReceiveMessage::Ping(_)) => {
-                        log::debug!("Received ping message");
-                    }
-                    Ok(ReceiveMessage::Pong(_)) => {
-                        log::debug!("Received pong message");
-                    }
-                    Err(e) => {
-                        log::error!("Private WebSocket error: {:?}", e);
-                        let control_msg = ControlMessage {
-                            status: false,
-                            operation: "private_ws_error".to_string(),
-                            message: format!("Private WebSocket error: {:?}", e),
-                        };
-                        yield MultiMarketMessage::Control(control_msg);
-                    }
-                }
-            }
-        };
-
-        Box::pin(stream)
-    }
-
-    async fn subscribe(&mut self, subscribe_keys: Vec<String>) {
-        self.ws.subscribe(subscribe_keys).await;
-    }
-
-    fn close(&mut self) {
-        if let Some(handler) = self.handler.take() {
-            handler.abort();
-        }
-        // WebSocket cleanup handled by dropping
     }
 }

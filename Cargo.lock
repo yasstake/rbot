@@ -3171,6 +3171,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "hyperliquid"
+version = "0.2.0"
+dependencies = [
+ "anyhow",
+ "futures",
+ "log",
+ "polars",
+ "pyo3",
+ "pyo3-polars",
+ "rbot_blockon",
+ "rbot_lib",
+ "rbot_market",
+ "rust_decimal",
+ "rust_decimal_macros",
+ "serde",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
 name = "iana-time-zone"
 version = "0.1.65"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5599,6 +5619,7 @@ dependencies = [
  "binance",
  "bitbank",
  "bybit",
+ "hyperliquid",
  "pyo3",
  "rbot_lib",
  "rbot_market",

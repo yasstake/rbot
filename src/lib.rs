@@ -12,6 +12,7 @@ use rbot_session::{Logger, Session, Runner, ExecuteMode};
 use bybit::{Bybit, BybitConfig};
 use binance::{Binance, BinanceConfig};
 use bitbank::Bitbank;
+use hyperliquid::Hyperliquid;
 
 
 // use console_subscriber;
@@ -83,6 +84,9 @@ fn rbot(m: &Bound<'_, PyModule>) -> PyResult<()> {
 
     //Bitbank
     m.add_class::<Bitbank>()?;
+
+    // Hyperliquid (market data only)
+    m.add_class::<Hyperliquid>()?;
 
     Ok(())
 }

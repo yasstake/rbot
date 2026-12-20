@@ -1,13 +1,14 @@
 """Exercise the installed extension without exchange credentials or network access."""
 
 import inspect
+from decimal import Decimal
 import os
 from unittest.mock import patch
 import tempfile
 import unittest
 from types import SimpleNamespace
 
-from rbot import OrderStatus, MarketCatalog, Binance, Bitbank, Bybit, ExecuteMode, ExchangeConfig, FeeType, MarketConfig, Runner, Session, set_data_root
+from rbot import OrderStatus, MarketCatalog, Binance, Bitbank, Bybit, Hyperliquid, ExecuteMode, ExchangeConfig, FeeType, MarketConfig, Runner, Session, set_data_root
 
 
 class OfflineSessionTest(unittest.TestCase):
@@ -145,6 +146,35 @@ class OfflineSessionTest(unittest.TestCase):
                     self.config.trade_category = "unknown"
                     self.assertTrue(all(item["code"] == "unverified"
                                         for item in exchange.capabilities(self.config).values()))
+
+    def test_hyperliquid_market_data(self):
+        data = {"board_snapshot", "board_stream", "trade_stream", "klines"}
+        declined = {"archive", "recent_trades", "trades_range", "swap_quote"}
+        for production in (False, True):
+            with self.subTest(production=production):
+                exchange = Hyperliquid(production)
+                self.assertIs(exchange.production, production)
+                for symbol in ("BTC/USDC:USDC", "HYPE/USDC"):
+                    caps = exchange.capabilities(symbol)
+                    for key, entry in caps.items():
+                        code = ("supported" if key in data
+                                else "unsupported" if key in declined else "unverified")
+                        self.assertEqual(entry["code"], code, (symbol, key))
+                config = ExchangeConfig.open_exchange_market("hyperliquid", "BTC/USDC:USDC")
+                self.assertEqual(config.trade_symbol, "BTC")
+                self.assertEqual(config.price_sig_figs, 5)
+                self.assertEqual(config.round_price(Decimal("95123.45")), Decimal("95123"))
+                with self.assertRaisesRegex(Exception, "significant figures"):
+                    config.validate_limit_order("Buy", Decimal("95123.5"), Decimal("0.001"))
+                exchange.enable_order_with_my_own_risk = True
+                with self.assertRaisesRegex(RuntimeError, "limit_order.*unverified"):
+                    exchange.limit_order(config, "Buy", 95000, 0.001)
+        with tempfile.TemporaryDirectory() as directory:
+            set_data_root(directory)
+            market = Hyperliquid().open_market("BTC/USDC:USDC")
+            self.assertFalse(market.market_stream_ready)
+            with self.assertRaisesRegex(RuntimeError, "trades_range.*unsupported"):
+                market._download_range(0, 0, False)
 
     def test_ccxt_identity(self):
         exchange = Bybit()

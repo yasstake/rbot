@@ -659,15 +659,24 @@ where
         log::debug!("download ndays={:?}, connect_ws={:?}, force={:?}, force_archive={:?}, force_recent={:?}, verbose={:?}",
                 ndays, connect_ws, force, force_archive, force_recent, verbose
         );
-        self.get_restapi().capabilities(Some(&self.get_config())).require(Capability::Archive)?;
+        // An exchange that declares no archive (Hyperliquid) still gets the
+        // recent backfill. An unverified archive stays an error.
+        let has_archive = Self::declared(
+            &self.get_restapi().capabilities(Some(&self.get_config())),
+            Capability::Archive,
+        )?;
         let force_recent = if force { true } else { force_recent };
 
         self.async_download_realtime::<U>(connect_ws, force_recent, verbose)
             .await?;
 
-        let force_archive = if force { true } else { force_archive };
-        self.async_download_archive(ndays, force_archive, verbose)
-            .await?;
+        if has_archive {
+            let force_archive = if force { true } else { force_archive };
+            self.async_download_archive(ndays, force_archive, verbose)
+                .await?;
+        } else {
+            log::info!("archive download skipped: not offered by this exchange");
+        }
 
         Ok(())
     }
@@ -766,7 +775,7 @@ where
         U: WebSocketClient + 'static,
     {
         let caps = self.get_restapi().capabilities(Some(&self.get_config()));
-        caps.require(Capability::RecentTrades)?;
+        let has_recent = Self::declared(&caps, Capability::RecentTrades)?;
         caps.backfill()?;
         if connect_ws {
             if verbose {
@@ -776,7 +785,14 @@ where
             log::info!("start public ws");
         }
 
-        let (start_time, _end_time) = self.async_download_latest(verbose).await?;
+        // Without a recent-trades endpoint, backfill up to now and let the
+        // market stream record from here on.
+        let (start_time, _end_time) = if has_recent {
+            self.async_download_latest(verbose).await?
+        } else {
+            let now = NOW();
+            (now, now)
+        };
         log::info!(
             "download recent {:?}->{:?} [force={:?}]",
             time_string(start_time),
@@ -923,6 +939,19 @@ where
     }
 
     fn backfill_start(&self, start: MicroSec) -> MicroSec { start }
+
+    /// `true` if supported, `false` if the adapter declares it unsupported,
+    /// and an error if it is unverified.
+    fn declared(caps: &rbot_lib::net::Capabilities, op: Capability) -> anyhow::Result<bool> {
+        match caps.support(op) {
+            rbot_lib::net::Support::Supported => Ok(true),
+            rbot_lib::net::Support::Unsupported(_) => Ok(false),
+            rbot_lib::net::Support::Unverified => {
+                caps.require(op)?;
+                Ok(true)
+            }
+        }
+    }
 
     async fn _async_download_range(
         &mut self,
