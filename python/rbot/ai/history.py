@@ -4,8 +4,9 @@ import hashlib
 import io
 import json
 import os
+import shlex
 from collections import defaultdict
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from pathlib import Path
 from statistics import median
@@ -84,7 +85,9 @@ def _index(symbol, start, end, max_bytes, exchange):
 
 def get_data_coverage(symbol: str, start: str, end: str, exchange: str = "binance") -> Dict[str, Any]:
     """Inspect indexed UTC days [start,end) without downloading. Use exchange binance,
-    bitbank or bybit with a unified symbol (BTC/USDT:USDT for Bybit linear)."""
+    bitbank or bybit with a unified symbol (BTC/USDT:USDT for Bybit linear).
+    suggested_commands lists CLI commands for the user to run by hand when days are
+    missing or unindexed; needs_review lists days those commands cannot fix."""
     first, stop = interval(start, end)
     folder, name = archive(symbol, exchange)
     days = []
@@ -107,10 +110,44 @@ def get_data_coverage(symbol: str, start: str, end: str, exchange: str = "binanc
     # Preserve previously issued Binance dataset IDs.
     if exchange != "binance":
         identity.insert(0, exchange)
+    commands, review = _suggest(symbol, exchange, folder, name, days)
     return dict(schema_version=1, exchange=exchange, symbol=symbol, start=start, end=end, days=days,
                 id_continuity_checked=exchange == "binance",
                 verified_days=sum(r["status"] == "ok" for r in days),
-                dataset_id=hashlib.sha256(json.dumps(identity).encode()).hexdigest())
+                dataset_id=hashlib.sha256(json.dumps(identity).encode()).hexdigest(),
+                suggested_commands=commands, needs_review=review)
+
+
+def _suggest(symbol, exchange, folder, name, days):
+    """CLI commands for the user to run by hand. The server never downloads."""
+    actions = []
+    review = []
+    for row in days:
+        action = None
+        if row["status"] != "ok":
+            exists = (folder / (name + "-" + row["date"] + ".parquet")).exists()
+            if not exists or exchange == "binance" and row["status"] in ("missing", "invalid"):
+                # Binance sync repairs missing or invalid days; other venues only fill absent days.
+                action = "sync"
+            elif row["status"] in ("not_inspected", "changed"):
+                action = "index_history"
+            else:
+                review.append(row["date"])
+        actions.append((row["date"], action))
+    commands = []
+    for date_key, action in actions:
+        day = date(int(date_key[:4]), int(date_key[4:6]), int(date_key[6:]))
+        nxt = (day + timedelta(days=1)).isoformat()
+        if action is None:
+            continue
+        if commands and commands[-1]["action"] == action and commands[-1]["end"] == day.isoformat():
+            commands[-1]["end"] = nxt
+        else:
+            commands.append(dict(action=action, start=day.isoformat(), end=nxt))
+    for item in commands:
+        args = dict(exchange=exchange, symbol=symbol, start=item["start"], end=item["end"])
+        item["command"] = "rbot-ai %s %s" % (item["action"], shlex.quote(json.dumps(args)))
+    return commands, review
 
 
 def _read_day(folder, name, row):
