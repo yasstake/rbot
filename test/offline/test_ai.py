@@ -14,7 +14,8 @@ import pyarrow.parquet as pq
 import rbot
 os.environ["RBOT_PUBLIC_ONLY"] = "1"
 from rbot.ai import list_markets
-from rbot.ai.history import archive, interval, index_history, sync, analyze_market, get_ohlcv, DAY
+from rbot.ai.history import (archive, interval, index_history, sync, analyze_market, get_ohlcv,
+                             get_data_coverage, DAY)
 
 DATES = dict(symbol="BTC/USDT", start="2025-01-03", end="2025-01-05")
 
@@ -170,6 +171,31 @@ class Local(unittest.TestCase):
         self.assertEqual(info["days"][1]["status"],"cross_day_id_gap")
         with self.assertRaisesRegex(ValueError,"INCOMPLETE_DATA"):
             get_ohlcv(**DATES,dataset_id=info["dataset_id"])
+
+    def test_suggested_commands(self):
+        self.assertEqual((self.info["suggested_commands"], self.info["needs_review"]), ([], []))
+        query = dict(symbol="BTC/USDT", start="2025-01-01", end="2025-01-06")
+        info = get_data_coverage(**query)
+        self.assertEqual(info["needs_review"], [])
+        self.assertEqual([(c["action"], c["start"], c["end"]) for c in info["suggested_commands"]],
+                         [("sync", "2025-01-01", "2025-01-03"), ("sync", "2025-01-05", "2025-01-06")])
+        self.assertEqual(info["suggested_commands"][0]["command"],
+                         "rbot-ai sync '" + json.dumps(dict(exchange="binance", symbol="BTC/USDT",
+                                                            start="2025-01-01", end="2025-01-03")) + "'")
+        before = info["dataset_id"]
+        self.path.touch()
+        os.utime(self.path, ns=(self.path.stat().st_mtime_ns + 10**9,)*2)
+        info = get_data_coverage(**query)
+        self.assertEqual(info["suggested_commands"][1],
+                         dict(action="index_history", start="2025-01-04", end="2025-01-05",
+                              command=info["suggested_commands"][1]["command"]))
+        self.assertNotEqual(info["dataset_id"], before)
+        index = self.path.with_suffix(".index.json")
+        index.write_text(json.dumps(dict(status="unverified")))
+        os.utime(index, ns=(self.path.stat().st_mtime_ns + 10**9,)*2)
+        info = get_data_coverage(**query)
+        self.assertEqual(info["needs_review"], ["20250104"])
+        self.assertEqual(len(info["suggested_commands"]), 2)
 
     def test_history(self):
         self.assertEqual(self.info["verified_days"], 2)

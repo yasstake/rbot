@@ -85,7 +85,10 @@ def main():
             "Use get_data_coverage first for binance, bitbank or bybit, UTC dates [start,end). "
             "Pass the same exchange, unified symbol and dataset_id for tick queries, get_trade_context, get_ohlc and get_volume_bars. "
             "Cite actual trade IDs and periods. Never infer trade sequence from candles. "
-            "Distinguish simulated fills from observed trades. Report untested ideas as such."
+            "Distinguish simulated fills from observed trades. Report untested ideas as such. "
+            "When get_data_coverage returns suggested_commands, show them to the user to run in a terminal "
+            "with the same RBOT_DB_ROOT, then call get_data_coverage again. Never run them yourself. "
+            "Days in needs_review cannot be fixed by these commands; report them."
         ))
         for fn in tools:
             server.tool()(_public_tool(fn))
