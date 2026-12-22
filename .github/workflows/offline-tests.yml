@@ -48,19 +48,13 @@ jobs:
           cargo test --frozen -p rbot_market --example venue_template
           cargo run --frozen -p rbot_market --example venue_template
       - name: Test installed wheel
+        # Built from the sdist, as release_build.yml does, so that a source
+        # distribution that cannot be built fails here.
         run: |
-          maturin build --frozen --interpreter python --out dist
+          maturin build --frozen --sdist --interpreter python --out dist
           python -m pip install --no-index --no-deps dist/*.whl
           python -I test/offline/test_wheel.py
           python -I test/offline/test_recovery.py
-      - name: Check the source distribution resolves with its own lock file
-        # Release wheels are built from the sdist with --locked.
-        run: |
-          maturin sdist --out "$RUNNER_TEMP/sdist"
-          mkdir "$RUNNER_TEMP/unpacked"
-          tar -xzf "$RUNNER_TEMP"/sdist/*.tar.gz -C "$RUNNER_TEMP/unpacked" --strip-components=1
-          cd "$RUNNER_TEMP/unpacked"
-          cargo metadata --locked --format-version 1 > /dev/null
       - name: Check local tick research and MCP stdio
         run: |
           python -m pip install 'mcp>=1.10,<2' pyarrow
