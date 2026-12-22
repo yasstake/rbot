@@ -20,9 +20,14 @@ from rbot.ai.history import (archive, interval, index_history, sync, analyze_mar
 DATES = dict(symbol="BTC/USDT", start="2025-01-03", end="2025-01-05")
 
 
+def temporary_directory():
+    # Markets and sessions keep their DB open, and Windows cannot delete open files.
+    return tempfile.TemporaryDirectory(ignore_cleanup_errors=os.name == "nt")
+
+
 class Local(unittest.TestCase):
     def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
+        self.tmp = temporary_directory()
         self.addCleanup(self.tmp.cleanup)
         self.addCleanup(rbot.set_data_root, os.path.dirname(rbot.get_data_root()))
         rbot.set_data_root(self.tmp.name)
