@@ -3,6 +3,8 @@ name = "rbot_wallet"
 version = "0.1.0"
 edition = "2021"
 description = "EVM key handling, EIP-712 signing and nonce management for DEX adapters"
+# Test vectors stay out of the source distribution (scripts/check-release.py).
+exclude = ["tests/**"]
 
 [dependencies]
 alloy-primitives = { workspace = true }
