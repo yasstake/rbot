@@ -11,7 +11,7 @@ GitHub Actions の **Build and publish Python distributions** で **Run workflow
 1. 各 OS でビルドし、部品表のローカルパスと連絡先を除去して wheel の RECORD を再作成する。
 2. 作成済み wheel を別々の空の仮想環境に通常版と ai 付きでインストールし、依存関係、バージョン、CLI、オフラインテスト、MCP 接続を確認する。
 3. 4種類の wheel とソース配布物のファイル構成・バージョン・プラットフォームを照合し、Twine と Gitleaks を実行する。検査後の成果物は `verified-distributions`。
-4. タグ push の場合だけ、公開専用ジョブが検査済み成果物を再ビルドせずアップロードする。
+4. タグ push の場合だけ、検査済み成果物を再ビルドせず公開する。`github-release` ジョブは同名の GitHub Release を作成して wheel とソース配布物を添付する（a・b・rc は prerelease 扱い）。TestPyPI と PyPI の設定や成否には依存しない。README と `doc/ai-ticks.md` の導入手順はこの Release を参照するため、新しい版では記載のバージョンも更新する。
 
 ## 公開前の一度だけの設定
 
@@ -26,13 +26,13 @@ PyPI と TestPyPI は別々に設定する。各サービスで rbot の所有�
 | Workflow filename | release_build.yml | release_build.yml |
 | Environment | testpypi | pypi |
 
-公開ジョブだけが `id-token: write` を持つ。長期 API トークンの登録は不要。[PyPI の登録手順](https://docs.pypi.org/trusted-publishers/adding-a-publisher/) と [GitHub Actions での配布方法](https://packaging.python.org/en/latest/guides/publishing-package-distribution-releases-using-github-actions-ci-cd-workflows/) を参照。
+PyPI 系の公開ジョブだけが `id-token: write` を持つ。`github-release` は `contents: write` のみ。長期 API トークンの登録は不要。[PyPI の登録手順](https://docs.pypi.org/trusted-publishers/adding-a-publisher/) と [GitHub Actions での配布方法](https://packaging.python.org/en/latest/guides/publishing-package-distribution-releases-using-github-actions-ci-cd-workflows/) を参照。
 
 ## バージョンと公開先
 
 ルートの Cargo.toml の package.version を変更し、`cargo metadata --format-version 1` で Cargo.lock を更新する。差分を確認し、両方を main に反映する。Python のバージョンは maturin が Cargo から取得する。タグの表記は `python scripts/check-release.py` の出力に v を付けたもの。
 
-| Cargo | Git タグ | タグ push 後の公開先 |
+| Cargo | Git タグ | タグ push 後の PyPI 系の公開先（GitHub Release は全タグ共通） |
 |---|---|---|
 | 0.4.0-alpha.1 | v0.4.0a1 | TestPyPI のみ |
 | 0.4.0-beta.1 | v0.4.0b1 | TestPyPI 成功後に PyPI |

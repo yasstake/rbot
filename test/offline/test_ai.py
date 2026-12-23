@@ -281,6 +281,37 @@ class Local(unittest.TestCase):
         self.assertFalse(supported("spot","BTC/USDT"))
         self.assertTrue(supported("swap","BTC/USDT:USDT"))
 
+    def test_mcp_config(self):
+        import shlex
+        from unittest import mock
+        from rbot.ai import setup
+        with tempfile.TemporaryDirectory() as tmp:
+            script = os.path.join(os.path.realpath(tmp), "my venv", "rbot-ai")
+            os.makedirs(os.path.dirname(script))
+            with open(script, "w") as f:
+                f.write("#!/bin/sh\n")
+            os.chmod(script, 0o755)
+            for root in ("", os.path.join(tmp, "data")):
+                with mock.patch.object(sys, "argv", [script]), \
+                     mock.patch.dict(os.environ, {"RBOT_DB_ROOT": root}):
+                    env = {"RBOT_DB_ROOT": root} if root else {}
+                    flags = ["--env", "RBOT_DB_ROOT=" + root] if root else []
+                    entry = json.loads(setup.render("claude-desktop"))["mcpServers"]["rbot"]
+                    self.assertEqual(entry, dict(command=script, args=["serve"], **({"env": env} if env else {})))
+                    if sys.platform != "win32":
+                        self.assertEqual(shlex.split(setup.render("claude-code")),
+                                         ["claude", "mcp", "add", "--scope", "user", "rbot", *flags, "--", script, "serve"])
+                        self.assertEqual(shlex.split(setup.render("codex")),
+                                         ["codex", "mcp", "add", "rbot", *flags, "--", script, "serve"])
+                    if sys.version_info >= (3, 11):
+                        import tomllib
+                        parsed = tomllib.loads(setup.render("chatgpt"))["mcp_servers"]["rbot"]
+                        self.assertEqual(parsed, entry)
+        cmd = [sys.executable, "-m", "rbot.ai", "mcp_config"]
+        text = subprocess.check_output(cmd, text=True, stderr=subprocess.DEVNULL)
+        self.assertEqual(text.count("\n# ") + text.startswith("# "), len(setup.CLIENTS))
+        self.assertNotEqual(subprocess.run(cmd + ["unknown"], capture_output=True).returncode, 0)
+
     def test_stdio(self):
         from mcp import ClientSession, StdioServerParameters
         from mcp.client.stdio import stdio_client

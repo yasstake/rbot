@@ -17,12 +17,12 @@ list_markets の ai_history_supported と ai_strategy_supported は AI 用の対
 
 ## 導入
 
-リポジトリから導入する場合の例（macOS または Linux、Python 3.12）。ソースからビルドする際は Rust のビルド環境が必要。MCP 対応 wheel の公開後は [インストール手順](../README.md#インストール) を参照。
+GitHub Release のビルド済み wheel から導入する例（macOS または Linux、Python 3.10 以上）。Rust は不要。対応環境とソースからの導入は [インストール手順](../README.md#インストール) を参照。
 
 ```sh
-python3.12 -m venv .venv
+python3 -m venv .venv
 . .venv/bin/activate
-python -m pip install '.[ai]'
+python -m pip install --find-links https://github.com/yasstake/rbot/releases/expanded_assets/v0.4.0a1 "rbot[ai]==0.4.0a1"
 rbot-ai list_markets '{"exchange":"binance","symbol":"BTC/USDT"}'
 rbot-ai index_history '{"symbol":"BTC/USDT","start":"2025-01-03","end":"2025-01-05"}'
 ```
@@ -45,7 +45,16 @@ rbot-ai sync '{"exchange":"bybit","symbol":"BTC/USDT:USDT","start":"2025-06-01",
 
 ## MCP 接続
 
-クライアントの stdio 設定例。command は仮想環境の実際の絶対パスに置き換える。API キーは不要。rbot-ai は RBOT_PUBLIC_ONLY を設定し、取引所の鍵を読み込まない。履歴取得、任意コード、実注文のツールは公開しない。
+rbot-ai mcp_config は、実行した rbot-ai の絶対パスを埋めた登録手順を表示する。設定ファイルは変更しない。RBOT_DB_ROOT を指定して実行すると、その保存先も設定に含める。仮想環境の場所を変えたときは再実行して登録し直す。
+
+```sh
+rbot-ai mcp_config                     # 全クライアント分を表示
+rbot-ai mcp_config claude-code | sh    # Claude Code に登録（macOS・Linux）
+```
+
+クライアント名は claude-code、claude-desktop、chatgpt、codex。Claude Code に登録済みの場合は、先に `claude mcp remove --scope user rbot` を実行する。
+
+手で書く場合の stdio 設定例。command は仮想環境の実際の絶対パスに置き換える。API キーは不要。rbot-ai は RBOT_PUBLIC_ONLY を設定し、取引所の鍵を読み込まない。履歴取得、任意コード、実注文のツールは公開しない。
 
 ```json
 {
