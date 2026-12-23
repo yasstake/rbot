@@ -14,6 +14,12 @@ python -m pip install --pre rbot
 python -m pip install --pre "rbot[ai]"
 ```
 
+Prebuilt wheels are also attached to each [GitHub release](https://github.com/yasstake/rbot/releases):
+
+```sh
+python -m pip install --find-links https://github.com/yasstake/rbot/releases/expanded_assets/v0.4.0a1 "rbot[ai]==0.4.0a1"
+```
+
 The 0.4 series starts with prereleases. For stable releases omit `--pre`.
 When a compatible wheel is unavailable, a source build requires a Rust toolchain
 and platform build tools.
@@ -32,6 +38,7 @@ print(rbot.MarketCatalog.symbols("bitbank", "spot")[:5])
 
 ```sh
 rbot-ai list_markets '{"exchange":"binance","symbol":"BTC/USDT"}'
+rbot-ai mcp_config   # print setup for Claude, ChatGPT and Codex
 rbot-ai serve
 ```
 

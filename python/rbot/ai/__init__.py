@@ -69,9 +69,16 @@ def main():
         tools += (evaluate_strategy_plan,)
     commands = {fn.__name__: fn for fn in (*tools, sync, index_history)}
     parser = argparse.ArgumentParser()
-    parser.add_argument("command", choices=[*commands, "serve"])
-    parser.add_argument("arguments", nargs="?", default="{}", help="JSON object")
+    parser.add_argument("command", choices=[*commands, "serve", "mcp_config"])
+    parser.add_argument("arguments", nargs="?", default="{}", help="JSON object, or a client name for mcp_config")
     args = parser.parse_args()
+    if args.command == "mcp_config":
+        from .setup import render, render_all
+        try:
+            print(render_all() if args.arguments == "{}" else render(args.arguments))
+        except ValueError as exc:
+            parser.error(str(exc))
+        return
     if args.command == "serve":
         if sys.version_info < (3, 10):
             parser.error("MCP requires Python 3.10 or later")

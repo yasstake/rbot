@@ -4,14 +4,19 @@ Rust と Python で動作する暗号資産の取引フレームワークです�
 
 ## インストール
 
-通常版と MCP 版は同じ配布パッケージです。MCP サーバーには Python 3.10 以上が必要です。開発版を手元で試す場合は Python 3.12 と Rust のビルド環境を用意し、リポジトリのルートで次のどちらかを実行してください。
+GitHub Release に添付したビルド済みの wheel から導入します。Rust は不要です。pip が OS に合うファイルを自動で選び、依存パッケージは PyPI から取得します。
 
 ```sh
-python -m pip install .
-python -m pip install ".[ai]"
+python -m venv .venv
+. .venv/bin/activate        # Windows の PowerShell では .venv\Scripts\Activate.ps1
+python -m pip install --find-links https://github.com/yasstake/rbot/releases/expanded_assets/v0.4.0a1 "rbot[ai]==0.4.0a1"
 ```
 
-PyPI の安定版は `python -m pip install rbot` で導入できます。MCP 対応の 0.4 系が PyPI に公開された後は `python -m pip install --pre "rbot[ai]>=0.4.0a1"` でプレリリースを含めて選べます。MCP サーバーは `rbot-ai serve` で起動します。TestPyPI と本番は別の配布先です。
+対応環境は macOS（Apple Silicon・Intel）、Linux x86_64、Windows x64 です。それ以外では同じ Release のソース配布物が使われ、Rust のビルド環境が必要になります。MCP サーバーには Python 3.10 以上が必要です。MCP が不要なら `rbot[ai]` を `rbot` に変えてください。ほかのバージョンは [Releases](https://github.com/yasstake/rbot/releases) で確認し、URL とバージョンの両方を変更します。
+
+MCP サーバーは `rbot-ai serve` で起動し、AI アプリへの登録手順は `rbot-ai mcp_config` で表示します。
+
+PyPI の安定版（0.3 系）は `python -m pip install rbot` で導入できます。開発中のソースから入れる場合は Python 3.12 と Rust を用意し、リポジトリのルートで `python -m pip install ".[ai]"` を実行します。
 
 [開発者向けのビルド・検査・公開手順](doc/release.md)
 

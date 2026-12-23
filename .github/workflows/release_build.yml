@@ -141,6 +141,38 @@ jobs:
           path: dist/*
           if-no-files-found: error
 
+  github-release:
+    needs: [preflight, verify]
+    if: needs.preflight.outputs.channel != 'build' && github.event_name == 'push' && github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: verified-distributions
+          path: dist
+      - name: Attach verified distributions to the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -eu
+          version="${GITHUB_REF_NAME#v}"
+          url="https://github.com/$GITHUB_REPOSITORY/releases/expanded_assets/$GITHUB_REF_NAME"
+          {
+            echo 'pip picks the wheel for your platform from the assets below:'
+            echo
+            echo '```sh'
+            echo "python -m pip install --find-links $url \"rbot[ai]==$version\""
+            echo '```'
+          } > notes.md
+          case "$version" in
+            *a*|*b*|*rc*) set -- --prerelease ;;
+            *) set -- ;;
+          esac
+          gh release create "$GITHUB_REF_NAME" dist/* --verify-tag --title "rbot $version" --notes-file notes.md "$@"
+
   testpypi:
     needs: [preflight, verify]
     if: needs.preflight.outputs.channel != 'build' && github.event_name == 'push' && github.ref_type == 'tag'

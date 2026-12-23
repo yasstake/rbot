@@ -101,6 +101,10 @@ pytest -v test/
 - DEX keys reuse `{EXCHANGE}_API_KEY` (account address) and `{EXCHANGE}_API_SECRET` (API wallet private key)
 - `MarketConfig.price_sig_figs` limits significant figures of limit prices on top of `price_unit`
 
+### AI / MCP
+- `python/rbot/ai/` holds the `rbot-ai` CLI and stdio MCP server (see `doc/ai-ticks.md`)
+- `rbot-ai mcp_config [client]` prints client registration with this install's absolute path (`python/rbot/ai/setup.py`); it never edits client settings
+
 ### Data Storage
 - Old Historical data stored in Parquet format (changed from SQLite in v0.4.0)
 - Recent(with in a day) historical data is stored in SQLite
