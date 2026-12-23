@@ -294,7 +294,9 @@ class Local(unittest.TestCase):
         from unittest import mock
         from rbot.ai import setup
         with tempfile.TemporaryDirectory() as tmp:
-            script = os.path.join(os.path.realpath(tmp), "my venv", "rbot-ai")
+            # Windows only finds launchers that have an executable extension.
+            name = "rbot-ai.exe" if sys.platform == "win32" else "rbot-ai"
+            script = os.path.join(os.path.realpath(tmp), "my venv", name)
             os.makedirs(os.path.dirname(script))
             with open(script, "w") as f:
                 f.write("#!/bin/sh\n")
