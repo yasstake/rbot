@@ -80,10 +80,17 @@ jobs:
       - name: Build Windows wheel from sdist
         if: runner.os == 'Windows'
         shell: pwsh
+        # C dependencies embed their source paths, which RUSTFLAGS does not remap
+        # for MSVC. Keep sources and temporary files outside the user profile.
         run: |
+          $env:CARGO_HOME = "C:\cargo"
+          $env:TMP = $env:TEMP = "C:\tmp"
+          New-Item -ItemType Directory -Force $env:TMP | Out-Null
           $env:RUSTFLAGS = "--remap-path-prefix=$env:USERPROFILE=C:\build"
           maturin build --release --locked --sdist -i python -o dist
       - name: Prepare wheel and test both installations
+        # PowerShell would only report a failure of the last command.
+        shell: bash
         run: |
           python scripts/prepare-wheel.py dist
           python scripts/check-release.py --dist dist

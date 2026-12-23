@@ -20,9 +20,17 @@ from rbot.ai.history import (archive, interval, index_history, sync, analyze_mar
 DATES = dict(symbol="BTC/USDT", start="2025-01-03", end="2025-01-05")
 
 
+def temporary_directory():
+    # Markets and sessions keep their DB open, and Windows cannot delete open files.
+    # The option needs Python 3.10.
+    if os.name == "nt" and sys.version_info >= (3, 10):
+        return tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+    return tempfile.TemporaryDirectory()
+
+
 class Local(unittest.TestCase):
     def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
+        self.tmp = temporary_directory()
         self.addCleanup(self.tmp.cleanup)
         self.addCleanup(rbot.set_data_root, os.path.dirname(rbot.get_data_root()))
         rbot.set_data_root(self.tmp.name)
@@ -355,8 +363,9 @@ class Local(unittest.TestCase):
                 self.assertEqual(result.structuredContent.get("result",result.structuredContent),cli)
                 data = await client.call_tool("get_ohlcv", self.query)
                 self.assertEqual(data.structuredContent.get("result",data.structuredContent),get_ohlcv(**self.query))
-        asyncio.run(check(False))
-        asyncio.run(check(True))
+        # A server that stops answering must fail the test instead of blocking it.
+        for enabled in (False, True):
+            asyncio.run(asyncio.wait_for(check(enabled), 180))
 
 
 if __name__ == "__main__":

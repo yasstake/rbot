@@ -85,6 +85,7 @@ pytest -v test/
 - `rbot_session` handles trading logic and Python bindings using PyO3
 - Exchange modules (`exchanges/`) implement exchange-specific APIs and WebSocket handling
 - The project uses a workspace structure with shared dependencies
+- Every workspace member must be reachable from the root package, directly or through another member, as a dependency or dev-dependency (optional is not enough); otherwise the sdist drops it and release builds fail with `--locked`
 
 ### Key Components
 - **Session**: Provides abstraction layer for market interaction, ordering, and data access

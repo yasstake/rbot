@@ -67,8 +67,10 @@ def check_archive(path, version, scan_dir):
                 r"|(?:modules/rbot_\w+|exchanges/\w+)/(?:Cargo.toml|.+\.(?:rs|py)|tests/orders.json|src/common/exchange.json)",
                 name)
         require(allowed, f"Unexpected file in {path.name}: {name}")
-        require(not re.search(rb"(?i)/(?:users|home)/[\w.-]+/|[a-z]:[\\/]+users[\\/]+[\w.-]+[\\/]", content),
-                f"Local home path in {path.name}: {name}")
+        home = re.search(rb"(?i)(?:/(?:users|home)/|[a-z]:[\\/]+users[\\/]+)[\w.-]+([\\/][\w.\\/-]*)", content)
+        # Show what follows the user name, never the name itself.
+        require(not home, f"Local home path in {path.name}: {name}: "
+                          f"<home>{home[1][:160].decode() if home else ''}")
         if name == metadata:
             fields = BytesParser().parsebytes(content)
             require(fields["Name"] == "rbot" and fields["Version"] == version, "Metadata mismatch")
