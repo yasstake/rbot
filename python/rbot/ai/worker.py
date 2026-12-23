@@ -21,30 +21,32 @@ def run(plan):
     src,name = archive(plan["symbol"], venue)
     first,split = interval(plan["start"],plan["split"])
     _,stop = interval(plan["split"],plan["end"])
-    with tempfile.TemporaryDirectory(dir=".") as tmp:
-        rbot.set_data_root(str(Path(tmp).resolve()))
-        folder,_ = archive(plan["symbol"], venue)
-        folder.mkdir(parents=True)
-        expected = 0
-        budget = min(10_000_000_000, shutil.disk_usage(tmp).free // 2)
-        for row in info["days"]:
-            filename = name+"-"+row["date"]+".parquet"
-            budget -= (src/filename).stat().st_size
-            if budget < 0:
-                raise ValueError("STAGING_LIMIT")
-            data = (src/filename).read_bytes()
-            if hashlib.sha256(data).hexdigest()!=row["sha256"]:
-                raise ValueError("STALE_DATASET")
-            (folder/filename).write_bytes(data)
-            expected += row["count"]
-        exchange = VENUES[venue](production=True)
-        market = exchange.open_market(plan["symbol"])
-        replay = Replay(plan,first,split,stop)
-        rbot.Runner().back_test(exchange=exchange,market=market,agent=replay,
-                                start_time=first,end_time=stop-1,log_memory=False)
-        if expected != replay.count:
-            raise ValueError("INCOMPLETE_REPLAY")
-        return replay.result()
+    # The caller deletes its working directory once this process has exited. Do
+    # not delete here: the market still has its DB open, which Windows refuses.
+    tmp = tempfile.mkdtemp(dir=".")
+    rbot.set_data_root(str(Path(tmp).resolve()))
+    folder,_ = archive(plan["symbol"], venue)
+    folder.mkdir(parents=True)
+    expected = 0
+    budget = min(10_000_000_000, shutil.disk_usage(tmp).free // 2)
+    for row in info["days"]:
+        filename = name+"-"+row["date"]+".parquet"
+        budget -= (src/filename).stat().st_size
+        if budget < 0:
+            raise ValueError("STAGING_LIMIT")
+        data = (src/filename).read_bytes()
+        if hashlib.sha256(data).hexdigest()!=row["sha256"]:
+            raise ValueError("STALE_DATASET")
+        (folder/filename).write_bytes(data)
+        expected += row["count"]
+    exchange = VENUES[venue](production=True)
+    market = exchange.open_market(plan["symbol"])
+    replay = Replay(plan,first,split,stop)
+    rbot.Runner().back_test(exchange=exchange,market=market,agent=replay,
+                            start_time=first,end_time=stop-1,log_memory=False)
+    if expected != replay.count:
+        raise ValueError("INCOMPLETE_REPLAY")
+    return replay.result()
 
 
 if __name__ == "__main__":

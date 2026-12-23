@@ -20,6 +20,14 @@ rbot_server = {path="modules/rbot_server"}
 rbot_market = {path="modules/rbot_market"}
 pyo3 = { workspace = true }
 
+# Not used by the package. Every workspace member must be reachable from here,
+# or the source distribution leaves it out while its Cargo.lock still lists it,
+# and `--locked` builds from the sdist fail. Optional dependencies are not
+# enough: `maturin build --sdist` drops those that no feature enables.
+[dev-dependencies]
+bitflyer = { workspace = true }
+rbot_wallet = { workspace = true }
+
 
 [workspace]
 

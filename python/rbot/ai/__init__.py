@@ -81,6 +81,14 @@ def main():
             if exc.name != "mcp":
                 raise
             parser.error('Install MCP support with python -m pip install "rbot[ai]"')
+        # Load native modules before the server starts waiting on stdin. Loading
+        # them inside a tool call can hang on Windows while that read is pending.
+        # pyarrow imports pandas by itself when it converts values.
+        import pandas  # noqa: F401
+        import pyarrow.compute  # noqa: F401
+        import pyarrow.csv  # noqa: F401
+        import pyarrow.dataset  # noqa: F401
+        import pyarrow.parquet  # noqa: F401
         server = FastMCP("rbot", instructions=(
             "Use get_data_coverage first for binance, bitbank or bybit, UTC dates [start,end). "
             "Pass the same exchange, unified symbol and dataset_id for tick queries, get_trade_context, get_ohlc and get_volume_bars. "

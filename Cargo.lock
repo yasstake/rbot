@@ -5620,6 +5620,7 @@ version = "0.4.0-alpha.1"
 dependencies = [
  "binance",
  "bitbank",
+ "bitflyer",
  "bybit",
  "hyperliquid",
  "pyo3",
@@ -5627,6 +5628,7 @@ dependencies = [
  "rbot_market",
  "rbot_server",
  "rbot_session",
+ "rbot_wallet",
 ]
 
 [[package]]

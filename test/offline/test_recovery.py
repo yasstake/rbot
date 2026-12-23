@@ -11,6 +11,14 @@ from rbot import (ExchangeConfig, ExecuteMode, Order, OrderSide, OrderStatus,
                   OrderType, Session)
 
 
+def temporary_directory():
+    # Markets and sessions keep their DB open, and Windows cannot delete open files.
+    # The option needs Python 3.10.
+    if os.name == "nt" and sys.version_info >= (3, 10):
+        return tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+    return tempfile.TemporaryDirectory()
+
+
 class Exchange:
     production = False
     user_stream_ready = market_stream_ready = enable_order_with_my_own_risk = True
@@ -61,7 +69,7 @@ def worker(venue, phase):
 
 class RecoveryTest(unittest.TestCase):
     def setUp(self):
-        directory = tempfile.TemporaryDirectory()
+        directory = temporary_directory()
         self.addCleanup(directory.cleanup)
         self.root = Path(directory.name)
         from unittest.mock import patch

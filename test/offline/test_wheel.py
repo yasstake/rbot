@@ -4,11 +4,20 @@ import inspect
 from decimal import Decimal
 import os
 from unittest.mock import patch
+import sys
 import tempfile
 import unittest
 from types import SimpleNamespace
 
 from rbot import OrderSide, OrderStatus, MarketCatalog, Binance, Bitbank, Bybit, Hyperliquid, ExecuteMode, ExchangeConfig, FeeType, MarketConfig, Runner, Session, set_data_root
+
+
+def temporary_directory():
+    # Markets and sessions keep their DB open, and Windows cannot delete open files.
+    # The option needs Python 3.10.
+    if os.name == "nt" and sys.version_info >= (3, 10):
+        return tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+    return tempfile.TemporaryDirectory()
 
 
 class OfflineSessionTest(unittest.TestCase):
@@ -44,7 +53,7 @@ class OfflineSessionTest(unittest.TestCase):
         from pathlib import Path
         day = 1735689600000000
         end = day + 86400000000
-        with tempfile.TemporaryDirectory() as root:
+        with temporary_directory() as root:
             set_data_root(root)
             market = Binance().open_market("ETH/USDT")
             self.assertEqual(market.verify_data(day, end), [
@@ -58,7 +67,7 @@ class OfflineSessionTest(unittest.TestCase):
             self.assertEqual(damaged.read_bytes(), b"broken")
             with self.assertRaisesRegex(RuntimeError, "completed UTC days"):
                 market.repair_data(end, day)
-            with tempfile.TemporaryDirectory() as other_root:
+            with temporary_directory() as other_root:
                 set_data_root(other_root)
                 fresh = Binance().open_market("ETH/USDT")
                 self.assertEqual(fresh.verify_data(day, end)[0]["status"], "missing")
@@ -169,7 +178,7 @@ class OfflineSessionTest(unittest.TestCase):
                 exchange.enable_order_with_my_own_risk = True
                 with self.assertRaisesRegex(RuntimeError, "limit_order.*unverified"):
                     exchange.limit_order(config, "Buy", 95000, 0.001)
-        with tempfile.TemporaryDirectory() as directory:
+        with temporary_directory() as directory:
             set_data_root(directory)
             market = Hyperliquid().open_market("BTC/USDC:USDC")
             self.assertFalse(market.market_stream_ready)
@@ -182,7 +191,7 @@ class OfflineSessionTest(unittest.TestCase):
         from datetime import datetime, timezone
         day_us = 86400_000000
         day = (int(datetime.now(timezone.utc).timestamp() * 1e6) // day_us - 3) * day_us
-        with tempfile.TemporaryDirectory() as directory:
+        with temporary_directory() as directory:
             set_data_root(directory)
             folder = Path(directory) / "node_fills_by_block" / "day"
             folder.mkdir(parents=True)
@@ -240,7 +249,7 @@ class OfflineSessionTest(unittest.TestCase):
             Runner().dry_run(exchange=exchange, market=market, agent=agent)
 
     def test_shared_bindings(self):
-        with tempfile.TemporaryDirectory() as directory:
+        with temporary_directory() as directory:
             set_data_root(directory)
             for adapter, symbol in [(Bybit, "BTC/USDT:USDT"), (Binance, "BTC/USDT"),
                                     (Bitbank, "BTC/JPY")]:
@@ -293,7 +302,7 @@ class OfflineSessionTest(unittest.TestCase):
         def unavailable(config):
             raise TimeoutError("offline sync failure")
 
-        directory = tempfile.TemporaryDirectory()
+        directory = temporary_directory()
         self.addCleanup(directory.cleanup)
         env = patch.dict(os.environ, RBOT_ORDER_DIR=directory.name, RBOT_ORDER_ACCOUNT="offline")
         env.start()
