@@ -11,7 +11,7 @@ GitHub Actions の **Build and publish Python distributions** で **Run workflow
 1. 各 OS でビルドし、部品表のローカルパスと連絡先を除去して wheel の RECORD を再作成する。
 2. 作成済み wheel を別々の空の仮想環境に`rbot` と `rbot[ai]` でインストールし、依存関係、バージョン、CLI、オフラインテスト、MCP 接続を確認する。
 3. 4種類の wheel とソース配布物のファイル構成・バージョン・プラットフォームを照合し、Twine と Gitleaks を実行する。検査後の成果物は `verified-distributions`。
-4. タグ push の場合だけ、検査済み成果物を再ビルドせず公開する。`github-release` ジョブは同名の GitHub Release を作成して wheel とソース配布物を添付する（a・b・rc は prerelease 扱い）。TestPyPI と PyPI の設定や成否には依存しない。README と `doc/ai-ticks.md` の導入手順はこの Release を参照するため、新しい版では記載のバージョンも更新する。
+4. タグ push の場合だけ、検査済み成果物を再ビルドせず公開する。`github-release` ジョブは同名の GitHub Release を作成して wheel とソース配布物を添付する（a・b・rc は prerelease 扱い）。TestPyPI と PyPI の設定や成否には依存しない。README、`doc/ai-ticks.md`、`doc/pypi.md` の導入手順にはバージョンを書いているため、新しい版では更新する。
 
 ## 公開前の一度だけの設定
 
@@ -39,20 +39,20 @@ PyPI 系の公開ジョブだけが `id-token: write` を持つ。`github-releas
 | 0.4.0-rc.1 | v0.4.0rc1 | TestPyPI 成功後に PyPI |
 | 0.4.0 | v0.4.0 | TestPyPI 成功後に PyPI |
 
-タグとバージョンの不一致や main に含まれないコミットは公開前に拒否する。通常のリリースは最新の main で手動ビルドとオフライン CI の成功を確認してから実施する。次は **TestPyPI に実際に公開する** 場合の例。
+タグとバージョンの不一致や main に含まれないコミットは公開前に拒否する。通常のリリースは最新の main で手動ビルドとオフライン CI の成功を確認してから実施する。README、`doc/ai-ticks.md`、`doc/pypi.md` の導入手順は PyPI の版を指すので、main への反映後は間を空けずにタグを公開する。次は **TestPyPI と PyPI に実際に公開する** 場合の例。
 
 ```sh
 git switch main
 git pull --ff-only origin main
-python scripts/check-release.py --tag v0.4.0a1
-git tag -a v0.4.0a1 -m "rbot 0.4.0a1"
-git push origin refs/tags/v0.4.0a1
+python scripts/check-release.py --tag v0.4.0b1
+git tag -a v0.4.0b1 -m "rbot 0.4.0b1"
+git push origin refs/tags/v0.4.0b1
 ```
 
 TestPyPI には依存パッケージを探しに行かない。空の環境で対象 wheel だけを TestPyPI から取得し、通常の PyPI から依存を解決する。
 
 ```sh
-python -m pip download --index-url https://test.pypi.org/simple/ --no-deps --only-binary=:all: --dest preview rbot==0.4.0a1
+python -m pip download --index-url https://test.pypi.org/simple/ --no-deps --only-binary=:all: --dest preview rbot==0.4.0b1
 python scripts/test-release.py preview
 ```
 

@@ -17,12 +17,10 @@ list_markets の ai_history_supported と ai_strategy_supported（spot_breakout_
 
 ## 導入
 
-GitHub Release のビルド済み wheel から導入する例（macOS または Linux、Python 3.10 以上）。Rust は不要。0.4.0a1 では `[ai]` の指定が必要。以降の版とソースからの `pip install .` では、MCP のライブラリも標準で入る。対応環境とソースからの導入は [インストール手順](../README.md#インストール) を参照。
+[uv](https://docs.astral.sh/uv/getting-started/installation/) で導入する例。仮想環境の作成と Rust は不要。MCP のライブラリも入る。pip での導入、対応環境、ソースからの導入は [インストール手順](../README.md#インストール) を参照。
 
 ```sh
-python3 -m venv .venv
-. .venv/bin/activate
-python -m pip install --find-links https://github.com/yasstake/rbot/releases/expanded_assets/v0.4.0a1 "rbot[ai]==0.4.0a1"
+uv tool install --python 3.12 rbot==0.4.0b1
 rbot-ai list_markets '{"exchange":"binance","symbol":"BTC/USDT"}'
 rbot-ai index_history '{"symbol":"BTC/USDT","start":"2025-01-03","end":"2025-01-04"}'
 ```
@@ -56,7 +54,7 @@ rbot-ai mcp_config claude-code | sh    # Claude Code に登録（macOS・Linux�
 
 クライアント名は claude-code、claude-desktop、chatgpt、codex。Claude Code に登録済みの場合は、先に `claude mcp remove --scope user rbot` を実行する。
 
-手で書く場合の stdio 設定例。command は仮想環境の実際の絶対パスに置き換える。API キーは不要。rbot-ai は RBOT_PUBLIC_ONLY を設定し、取引所の鍵を読み込まない。履歴取得、任意コード、実注文のツールは公開しない。
+手で書く場合の stdio 設定例。command は rbot-ai の実際の絶対パスに置き換える。API キーは不要。rbot-ai は RBOT_PUBLIC_ONLY を設定し、取引所の鍵を読み込まない。履歴取得、任意コード、実注文のツールは公開しない。
 
 ```json
 {

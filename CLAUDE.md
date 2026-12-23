@@ -36,7 +36,7 @@ Successfully tested Bitbank BTC/JPY market data download functionality:
 
 ### Environment Setup Notes
 - Virtual environment activation: `source .venv/bin/activate`
-- Current rbot version: 0.4.0-alpha.1 (`Cargo.toml`)
+- Current rbot version: 0.4.0-beta.1 (`Cargo.toml`)
 - Database uses hybrid storage: Parquet for historical data, SQLite for recent data
 
 ## Build and Development Commands
