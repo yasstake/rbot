@@ -5,16 +5,15 @@ The package includes adapters for Binance, Bybit and Bitbank.
 
 ## Install
 
-Use a virtual environment. Install the core package or add the optional MCP server
-(Python 3.10 or later). Python 3.12 is recommended.
+Use a virtual environment. Python 3.12 is recommended. The MCP server needs Python 3.10
+or later, and its libraries are installed with the package.
 
 ```sh
 python -m pip install --pre rbot
-# With the optional MCP server
-python -m pip install --pre "rbot[ai]"
 ```
 
-Prebuilt wheels are also attached to each [GitHub release](https://github.com/yasstake/rbot/releases):
+Prebuilt wheels are also attached to each [GitHub release](https://github.com/yasstake/rbot/releases).
+Version 0.4.0a1 still needs the `ai` extra for MCP:
 
 ```sh
 python -m pip install --find-links https://github.com/yasstake/rbot/releases/expanded_assets/v0.4.0a1 "rbot[ai]==0.4.0a1"

@@ -12,8 +12,8 @@ from pathlib import Path
 from typing import Any, Dict
 
 from rbot import get_data_root, MarketCatalog
-from . import VENUES, page
-from .history import get_data_coverage, interval
+from . import VENUES, arbitrage, page
+from .history import get_data_coverage, periods, shift
 
 ENGINE = "spot_breakout_v1"
 LIMITS = {"lookback": (1,168), "hold_hours": (1,168), "min_buy_pct": (0,100),
@@ -24,10 +24,23 @@ REQUIRED = set(LIMITS) | {"strategy","symbol","start","split","end","dataset_id"
 
 
 def validate_strategy_plan(plan: Dict[str, Any]) -> Dict[str, Any]:
-    """Check spot_breakout_v1. Optional exchange: binance, bybit or bitbank spot.
-    UTC dates start < split < end. capital and quantity
+    """Check a plan for spot_breakout_v1 (one market) or two_venue_spread_v1 (two markets).
+
+    spot_breakout_v1: Optional exchange: binance, bybit or bitbank spot.
+    UTC dates start < split <= end, end day included; the split day opens the evaluation. capital and quantity
     are positive decimal strings. Integer lookback/hold_hours, hours_utc (list),
-    min_buy_pct (inclusive), optional max_buy_pct (exclusive), fee_bps, slippage_bps, min_trades, max_drawdown_pct."""
+    min_buy_pct (inclusive), optional max_buy_pct (exclusive), fee_bps, slippage_bps, min_trades, max_drawdown_pct.
+
+    two_venue_spread_v1: sells the dearer and buys the cheaper market when price_a/price_b leaves
+    its trailing mean, closes when it returns. legs: list of two {exchange, symbol, dataset_id,
+    integer fee_bps and slippage_bps} with the same base coin (Bybit linear allowed). UTC dates
+    start < split <= end, end day included. capital (quote currency of the first leg) and quantity (base coin) are
+    positive decimal strings. quote_rate (decimal string) converts the quote currency of the second
+    leg into that of the first, required when they differ. Integers: lookback_min, entry_bps >
+    exit_bps, hold_sec, max_price_age_sec, latency_ms, min_trades, max_drawdown_pct."""
+    if plan.get("strategy") == arbitrage.ENGINE:
+        errors = arbitrage.validate(plan)
+        return dict(schema_version=1,valid=not errors,errors=errors,required=sorted(arbitrage.REQUIRED))
     errors = ["missing:"+key for key in sorted(REQUIRED-plan.keys())]
     if "max_buy_pct" in plan:
         upper = plan["max_buy_pct"]
@@ -53,8 +66,7 @@ def validate_strategy_plan(plan: Dict[str, Any]) -> Dict[str, Any]:
         errors.append("INVALID_HOURS")
     if not errors:
         try:
-            interval(plan["start"],plan["split"])
-            interval(plan["split"],plan["end"])
+            periods(plan)
             info = get_data_coverage(plan["symbol"],plan["start"],plan["end"],venue)
             if info["verified_days"] != len(info["days"]) or info["dataset_id"] != plan["dataset_id"]:
                 errors.append("INCOMPLETE_OR_STALE")
@@ -68,15 +80,21 @@ def database():
 
 
 def evaluate_strategy_plan(plan: Dict[str, Any]) -> Dict[str, Any]:
-    """Run the fixed breakout model against indexed ticks. Stores research results locally."""
+    """Replay a plan that validate_strategy_plan accepts against indexed ticks, one market or two.
+    Never sends orders. Stores research results locally."""
     check = validate_strategy_plan(plan)
     if not check["valid"]:
         return dict(**check,status="not_evaluated")
+    pair = plan["strategy"] == arbitrage.ENGINE
+    symbol = arbitrage.label(plan) if pair else plan["symbol"]
     venue = plan.get("exchange", "binance")
     if venue == "binance":
         plan = {k:v for k,v in plan.items() if k != "exchange"}
     raw = json.dumps(plan,sort_keys=True)
     run = hashlib.sha256((MarketCatalog.version()+raw).encode()).hexdigest()
+    # The end column has always held the day after the last one. Keep it, so that
+    # runs saved before plans included their end day still compare correctly.
+    stop = shift(plan["end"],1)
     with sqlite3.connect(database()) as db:
         db.execute("CREATE TABLE IF NOT EXISTS runs(id TEXT PRIMARY KEY,symbol TEXT,start TEXT,end TEXT,report TEXT)")
         db.execute("BEGIN IMMEDIATE")
@@ -85,7 +103,7 @@ def evaluate_strategy_plan(plan: Dict[str, Any]) -> Dict[str, Any]:
             return summary(json.loads(saved[0]))
         reused = db.execute("SELECT 1 FROM runs WHERE symbol=? AND start<? AND end>? "
                             "AND coalesce(json_extract(report, '$.plan.exchange'), 'binance')=?",
-                            (plan["symbol"],plan["end"],plan["split"],venue)).fetchone()
+                            (symbol,stop,plan["split"],venue)).fetchone()
         if db.execute("SELECT count(*) FROM runs").fetchone()[0] >= 100:
             return dict(schema_version=1,status="inconclusive",reason="RUN_LIMIT")
         with tempfile.TemporaryDirectory() as tmp:
@@ -100,11 +118,21 @@ def evaluate_strategy_plan(plan: Dict[str, Any]) -> Dict[str, Any]:
             except subprocess.TimeoutExpired:
                 return dict(schema_version=1,status="inconclusive",reason="TIME_LIMIT")
             if proc.returncode:
-                return dict(schema_version=1,status="inconclusive",reason="REPLAY_FAILED")
+                known = re.search(r"^ValueError: (FILL_LIMIT|INSUFFICIENT_SIMULATED_CAPITAL)$",proc.stderr,re.M)
+                return dict(schema_version=1,status="inconclusive",reason=known[1] if known else "REPLAY_FAILED")
             results = json.loads(proc.stdout.splitlines()[-1])
         a,b = (results["evaluate"][k] for k in ("base","candidate"))
         if reused:
             status = "exploratory_only"
+        elif pair:
+            # The base leaves costs out, so the candidate has to earn money by itself.
+            if b["completed"] < plan["min_trades"]:
+                status = "inconclusive"
+            elif (Decimal(b["return_ratio"]) > 0 and
+                  Decimal(b["max_drawdown"])*100 <= plan["max_drawdown_pct"]):
+                status = "historical_criteria_met"
+            else:
+                status = "rejected"
         elif min(a["completed"],b["completed"]) < plan["min_trades"]:
             status = "inconclusive"
         elif (Decimal(b["return_ratio"]) > Decimal(a["return_ratio"]) and
@@ -112,11 +140,11 @@ def evaluate_strategy_plan(plan: Dict[str, Any]) -> Dict[str, Any]:
             status = "historical_criteria_met"
         else:
             status = "rejected"
-        report = dict(schema_version=1,exchange=venue,run_id=run,plan=plan,status=status,results=results,
+        report = dict(schema_version=1,**({} if pair else dict(exchange=venue)),run_id=run,plan=plan,end_inclusive=True,status=status,results=results,
                       catalog_version=MarketCatalog.version(),
-                      model="simulated prints, capped by tick size; no book or queue")
+                      model=arbitrage.MODEL if pair else "simulated prints, capped by tick size; no book or queue")
         db.execute("INSERT INTO runs VALUES(?,?,?,?,?)",
-                   (run,plan["symbol"],plan["start"],plan["end"],json.dumps(report)))
+                   (run,symbol,plan["start"],stop,json.dumps(report)))
     return summary(report)
 
 
@@ -134,7 +162,12 @@ def read_run(run_id):
         with sqlite3.connect(database().as_uri()+"?mode=ro",uri=True) as db:
             row = db.execute("SELECT report FROM runs WHERE id=?",(run_id,)).fetchone()
             if row:
-                return json.loads(row[0])
+                report = json.loads(row[0])
+                if not report.get("end_inclusive"):
+                    # Saved when the plan end was exclusive: show it the current way.
+                    report["plan"]["end"] = shift(report["plan"]["end"],-1)
+                    report["end_inclusive"] = True
+                return report
     raise ValueError("NOT_FOUND")
 
 
@@ -144,9 +177,12 @@ def list_runs(offset: int=0,limit: int=50) -> Dict[str, Any]:
     if not database().exists():
         return page([],offset,limit)
     with sqlite3.connect(database().as_uri()+"?mode=ro",uri=True) as db:
-        rows = db.execute("SELECT id,symbol,start,end,coalesce(json_extract(report, '$.plan.exchange'), 'binance') FROM runs ORDER BY rowid DESC LIMIT ? OFFSET ?",
+        rows = db.execute("SELECT id,symbol,start,end,coalesce(json_extract(report, '$.plan.exchange'), 'binance'),"
+                          "json_extract(report, '$.plan.legs') FROM runs ORDER BY rowid DESC LIMIT ? OFFSET ?",
                           (limit+1,offset)).fetchall()
-    result = page([dict(run_id=i,symbol=s,start=a,end=b,exchange=e) for i,s,a,b,e in rows],0,limit)
+    result = page([dict(run_id=i,symbol=s,start=a,end=shift(b,-1),**(dict(legs=[
+        {k: leg[k] for k in ("exchange","symbol")} for leg in json.loads(legs)]) if legs else dict(exchange=e)))
+        for i,s,a,b,e,legs in rows],0,limit)
     if result["next_offset"]:
         result["next_offset"] += offset
     return result
@@ -161,23 +197,30 @@ def trace_order(run_id: str,order_id: str,variant: str="candidate",period: str="
     for order in report["results"][period][variant]["orders"]:
         if order["order_id"] == order_id:
             fills = page(order.pop("fills"),offset,limit)
-            return dict(**fills,order=order,plan=report["plan"],exchange=report["plan"].get("exchange","binance"))
+            plan = report["plan"]
+            leg = plan["legs"][arbitrage.NAMES.index(order["leg"])] if "leg" in order else plan
+            return dict(**fills,order=order,plan=plan,exchange=leg.get("exchange","binance"),symbol=leg["symbol"])
     raise ValueError("NOT_FOUND")
 
 
 def compare_runs(base_run_id: str,candidate_run_id: str) -> Dict[str, Any]:
     """Compare evaluation candidates on the same data, split and capital."""
     a,b = read_run(base_run_id),read_run(candidate_run_id)
-    different = [k for k in ("dataset_id","split","capital","strategy","symbol")
-                 if a["plan"][k]!=b["plan"][k]]
+    def data(plan):
+        return [(leg.get("exchange","binance"),leg["symbol"],leg["dataset_id"]) for leg in plan.get("legs",[plan])]
+    different = [k for k in ("dataset_id","split","capital","strategy","symbol","quote_rate")
+                 if a["plan"].get(k)!=b["plan"].get(k)]
+    if "legs" in a["plan"] and "legs" in b["plan"] and data(a["plan"]) != data(b["plan"]):
+        different.append("legs")
     if different:
         return dict(schema_version=1,status="INCOMPARABLE",fields=different)
     left,right = [r["results"]["evaluate"]["candidate"] for r in (a,b)]
     from itertools import zip_longest
     divergence = None
     for x,y in zip_longest(left["orders"],right["orders"]):
-        if not x or not y or (x["timestamp_us"],x["side"],x["fills"][0]["trade_id"]) != (
-                y["timestamp_us"],y["side"],y["fills"][0]["trade_id"]):
+        def key(o):
+            return o["timestamp_us"],o["side"],o.get("leg"),o["fills"][0]["trade_id"] if o["fills"] else None
+        if not x or not y or key(x) != key(y):
             divergence = [o["order_id"] if o else None for o in (x,y)]
             break
     delta = {k:str(Decimal(right[k])-Decimal(left[k])) for k in

@@ -12,11 +12,11 @@ python -m venv .venv
 python -m pip install --find-links https://github.com/yasstake/rbot/releases/expanded_assets/v0.4.0a1 "rbot[ai]==0.4.0a1"
 ```
 
-対応環境は macOS（Apple Silicon・Intel）、Linux x86_64、Windows x64 です。それ以外では同じ Release のソース配布物が使われ、Rust のビルド環境が必要になります。MCP サーバーには Python 3.10 以上が必要です。MCP が不要なら `rbot[ai]` を `rbot` に変えてください。ほかのバージョンは [Releases](https://github.com/yasstake/rbot/releases) で確認し、URL とバージョンの両方を変更します。
+対応環境は macOS（Apple Silicon・Intel）、Linux x86_64、Windows x64 です。それ以外では同じ Release のソース配布物が使われ、Rust のビルド環境が必要になります。MCP サーバーには Python 3.10 以上が必要です。MCP のライブラリは次の版から標準で入ります。上の 0.4.0a1 では `[ai]` の指定が必要です。ほかのバージョンは [Releases](https://github.com/yasstake/rbot/releases) で確認し、URL とバージョンの両方を変更します。
 
 MCP サーバーは `rbot-ai serve` で起動し、AI アプリへの登録手順は `rbot-ai mcp_config` で表示します。
 
-PyPI の安定版（0.3 系）は `python -m pip install rbot` で導入できます。開発中のソースから入れる場合は Python 3.12 と Rust を用意し、リポジトリのルートで `python -m pip install ".[ai]"` を実行します。
+PyPI の安定版（0.3 系）は `python -m pip install rbot` で導入できます。開発中のソースから入れる場合は Python 3.12 と Rust を用意し、リポジトリのルートで `python -m pip install .` を実行します。MCP のライブラリも一緒に入ります。
 
 [開発者向けのビルド・検査・公開手順](doc/release.md)
 
@@ -310,6 +310,10 @@ session = runner.back_test(
                 verbose=True     # verbose to print progress.
             )
 ```
+
+### backtest on several markets
+
+`runner.back_test_multi` replays trades of several markets in time order for one agent, for example to compare two exchanges. Its callbacks take a dict of sessions, so agents written for `back_test` must be ported. See [複数市場のバックテスト](doc/multi-market-backtest.md).
 
 ### dry run
 ```python

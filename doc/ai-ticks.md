@@ -6,41 +6,43 @@
 
 履歴系 API は下表の全市場で使える。exchange を省略すると従来どおり binance になる。市場は統一シンボルで区別する。
 
-| exchange | symbol の例 | 約定データ・四本値・各種集計 | spot_breakout_v1 |
-|---|---|---|---|
-| binance | BTC/USDT | 現物 | 対応 |
-| bitbank | BTC/JPY | 現物 | 対応 |
-| bybit | BTC/USDT | 現物 | 対応 |
-| bybit | BTC/USDT:USDT | リニア無期限 | 対象外 |
+| exchange | symbol の例 | 約定データ・四本値・各種集計 | spot_breakout_v1 | two_venue_spread_v1 |
+|---|---|---|---|---|
+| binance | BTC/USDT | 現物 | 対応 | 対応 |
+| bitbank | BTC/JPY | 現物 | 対応 | 対応 |
+| bybit | BTC/USDT | 現物 | 対応 | 対応 |
+| bybit | BTC/USDT:USDT | リニア無期限 | 対象外 | 対応 |
 
-list_markets の ai_history_supported と ai_strategy_supported は AI 用の対応範囲を示す。Bybit 現物の公開 CSV は CLI 専用のデコーダーで処理する。通常の Rust アダプターの archive 対応と区別する。公開ファイルの有無は銘柄・日付で異なる。板の厚み、指値の待ち行列、発注者の同一性は約定履歴から特定できない。
+list_markets の ai_history_supported と ai_strategy_supported（spot_breakout_v1）、ai_strategies は AI 用の対応範囲を示す。Bybit 現物の公開 CSV は CLI 専用のデコーダーで処理する。通常の Rust アダプターの archive 対応と区別する。公開ファイルの有無は銘柄・日付で異なる。板の厚み、指値の待ち行列、発注者の同一性は約定履歴から特定できない。
 
 ## 導入
 
-GitHub Release のビルド済み wheel から導入する例（macOS または Linux、Python 3.10 以上）。Rust は不要。対応環境とソースからの導入は [インストール手順](../README.md#インストール) を参照。
+GitHub Release のビルド済み wheel から導入する例（macOS または Linux、Python 3.10 以上）。Rust は不要。0.4.0a1 では `[ai]` の指定が必要。以降の版とソースからの `pip install .` では、MCP のライブラリも標準で入る。対応環境とソースからの導入は [インストール手順](../README.md#インストール) を参照。
 
 ```sh
 python3 -m venv .venv
 . .venv/bin/activate
 python -m pip install --find-links https://github.com/yasstake/rbot/releases/expanded_assets/v0.4.0a1 "rbot[ai]==0.4.0a1"
 rbot-ai list_markets '{"exchange":"binance","symbol":"BTC/USDT"}'
-rbot-ai index_history '{"symbol":"BTC/USDT","start":"2025-01-03","end":"2025-01-05"}'
+rbot-ai index_history '{"symbol":"BTC/USDT","start":"2025-01-03","end":"2025-01-04"}'
 ```
 
-既存の rbot 保存先を使う。変更するときは CLI と MCP の両方で同じ RBOT_DB_ROOT を指定する。index_history は通信せず、日次ファイルを検査して隣に索引を作る。対象は開始日を含み終了日を含まない UTC の完了日（最大366日）。同じ保存先での同時更新は避ける。
+既存の rbot 保存先を使う。変更するときは CLI と MCP の両方で同じ RBOT_DB_ROOT を指定する。index_history は通信せず、日次ファイルを検査して隣に索引を作る。対象は UTC の完了日（最大366日）。同じ保存先での同時更新は避ける。
+
+日付（YYYY-MM-DD）で指定する期間は、どのコマンドとツールでも start の UTC 0時から end の翌日 UTC 0時まで。end の日も丸ごと含む。1日分なら start と end を同じ日にする。end に指定できるのは UTC の前日まで。from_us と to_us のようなマイクロ秒の整数は時刻の指定で、to_us ちょうどは含まない。0.4.0a1 では end の日を含まなかったため、以前のコマンドや計画の end は1日前に直す。
 
 不足分を取得する場合に限り、CLI で次を実行する。Binance の sync は既存の [repair_data](archive-repair.md) で欠損・異常日を取得する。旧形式の unverified は自動交換しない。max_bytes は銘柄別の取得開始前の停止目安で、最終日の取得やバックアップにより超過し得る。自動スケジュールは設定しない。
 
 ```sh
-rbot-ai sync '{"symbol":"BTC/USDT","start":"2025-01-03","end":"2025-01-05","max_bytes":10000000000}'
+rbot-ai sync '{"symbol":"BTC/USDT","start":"2025-01-03","end":"2025-01-04","max_bytes":10000000000}'
 ```
 
 Bybit と Bitbank の sync は、欠けている日の公開ファイルを取得し、行の時刻順・対象日・売買方向・正の価格と数量・日内の ID 重複を検査して保存する。既存の異常ファイルは自動上書きしない。日付付き ID がない Bybit 現物の既存ファイルは unverified とする。
 
 ```sh
-rbot-ai sync '{"exchange":"bitbank","symbol":"BTC/JPY","start":"2025-06-01","end":"2025-06-02"}'
-rbot-ai sync '{"exchange":"bybit","symbol":"BTC/USDT","start":"2025-06-01","end":"2025-06-02"}'
-rbot-ai sync '{"exchange":"bybit","symbol":"BTC/USDT:USDT","start":"2025-06-01","end":"2025-06-02"}'
+rbot-ai sync '{"exchange":"bitbank","symbol":"BTC/JPY","start":"2025-06-01","end":"2025-06-01"}'
+rbot-ai sync '{"exchange":"bybit","symbol":"BTC/USDT","start":"2025-06-01","end":"2025-06-01"}'
+rbot-ai sync '{"exchange":"bybit","symbol":"BTC/USDT:USDT","start":"2025-06-01","end":"2025-06-01"}'
 ```
 
 ## MCP 接続
@@ -84,20 +86,33 @@ rbot-ai mcp_config claude-code | sh    # Claude Code に登録（macOS・Linux�
 | get_trade_context | trade_id と前後の件数 before、after を指定。対象も含め最大200件。日をまたいでも指定期間内の約定を記録順に返す。selected_index は対象の0始まりの位置。from_us と to_us は不要 |
 | analyze_market | from_us と to_us は不要。UTC または Asia/Tokyo の時間帯別分析。price_step が正の整数なら価格帯別出来高。partial=true の場合のみ検査できない日を明示して除外 |
 
+### 保存場所と容量を調べる
+
+get_storage_info は、データの保存場所（data_root）と使用容量を返す。引数は不要。ファイルの大きさを読むだけで、変更や通信はしない。CLI でも使える。
+
+```sh
+rbot-ai get_storage_info
+```
+
+- total_bytes は全体、bytes はその内訳。archive は日次ファイルと索引、database は直近の約定を持つ SQLite、backup は修復時に残した元ファイル、other は AI の検証結果など。単位はバイト。
+- items は市場ごとの場所と容量を大きい順に返す。production が false の行はテストネットのデータ。archive_days、first_day、last_day は日次ファイルの数と最初・最後の日で、途中の欠けや中身は検査しない。検査には get_data_coverage を使う。
+- disk_free_bytes は保存先ディスクの空き容量。
+- 保存場所のパスは AI アプリにも渡る。パスにはユーザー名が含まれることがある。
+
 ### 例　日をまたぐ90秒足
 
 get_data_coverage で同じ exchange、symbol、start、end を指定し、取得した dataset_id を使う。次の引数で get_ohlc を呼ぶと、2025年6月1日 23:58:20 UTC から翌日 00:02:55 UTC までを集計する。
 
 ```json
 {
-  "symbol": "BTC/USDT", "start": "2025-06-01", "end": "2025-06-03",
+  "symbol": "BTC/USDT", "start": "2025-06-01", "end": "2025-06-02",
   "dataset_id": "REPLACE_WITH_DATASET_ID",
   "from_us": 1748822300000000, "to_us": 1748822575000000,
   "interval_us": 90000000, "limit": 50
 }
 ```
 
-250ミリ秒足は 250000、7分足は 420000000 を指定する。from_us と to_us を省略すると対象期間全体になる。get_ohlc と get_ohlcv は開始を含み終了を含まない。日付が変わっても足を区切り直さない。無約定区間は省略し、終了時刻で短くなった足は complete=false とする。上の例では最後の5秒が該当する。価格は十進文字列。既定50件、最大200件。
+250ミリ秒足は 250000、7分足は 420000000 を指定する。from_us と to_us を省略すると対象期間全体になる。from_us ちょうどは含み、to_us ちょうどは含まない。日付が変わっても足を区切り直さない。無約定区間は省略し、終了時刻で短くなった足は complete=false とする。上の例では最後の5秒が該当する。価格は十進文字列。既定50件、最大200件。
 
 ### 戦略案を検証する
 
@@ -107,7 +122,7 @@ validate_strategy_plan に次の JSON を渡す。Bitbank・Bybit の現物で�
 {
   "plan": {
     "strategy":"spot_breakout_v1", "symbol":"BTC/USDT",
-    "start":"2025-01-03", "split":"2025-01-04", "end":"2025-01-05",
+    "start":"2025-01-03", "split":"2025-01-04", "end":"2025-01-04",
     "dataset_id":"REPLACE_WITH_DATASET_ID",
     "lookback":3, "hold_hours":2, "hours_utc":[0,1,2,3,4,5],
     "min_buy_pct":55, "capital":"10000", "quantity":"0.001",
@@ -116,9 +131,54 @@ validate_strategy_plan に次の JSON を渡す。Bitbank・Bybit の現物で�
 }
 ```
 
-- Runner.back_test の on_backtest_trade(trade) は初期化中も含めて全約定を受け取る。従来の on_tick は変更していない。検証対象は組み込みの現物買い戦略のみ。
+- Runner.back_test の on_backtest_trade(trade) は初期化中も含めて全約定を受け取る。従来の on_tick は変更していない。この節の検証対象は組み込みの現物買い戦略のみ。
 - 確定した UTC 1時間足の終値が直前 lookback 本の高値を超えれば、次の時間帯の最初の約定から買う。候補はさらにエントリー時刻と確定足の買い数量比率で絞る。買い数量比率の下限 min_buy_pct はその値を含む。任意の上限 max_buy_pct はその値を含まない。例えば 0 と 55 を指定すると、買い数量が55%以上の足を見送る。基準戦略は両フィルターを外す。全量購入から hold_hours 後の最初の約定から売る。
 - 仮想約定は各ティックの数量を上限とし、残量を次へ繰り越す。観測価格に不利な方向のスリッページと手数料を適用する。Session の注文処理とは独立した簡易モデルで、板、取引所の最小発注条件、通信遅延は再現しない。
-- split で資産とポジションをリセットし、過去の指標は引き継ぐ。期末は最終価格で時価評価する。return_ratio と max_drawdown は比率、損益と手数料は決済通貨単位。評価期間で両案が最低取引数に達し、候補の収益率が基準を上回り、最大下落率が許容内なら historical_criteria_met。以前の実行期間と評価期間が重なる新しい案は exploratory_only。事前の閲覧履歴は追跡しないため、未使用期間の確保は別途必要。
+- split は評価期間の最初の日。start より後、end 以前を指定する。split で資産とポジションをリセットし、過去の指標は引き継ぐ。期末は最終価格で時価評価する。return_ratio と max_drawdown は比率、損益と手数料は決済通貨単位。評価期間で両案が最低取引数に達し、候補の収益率が基準を上回り、最大下落率が許容内なら historical_criteria_met。以前の実行期間と評価期間が重なる新しい案は exploratory_only。事前の閲覧履歴は追跡しないため、未使用期間の確保は別途必要。
+- end の日を含まなかった版で保存した実行も、list_runs、trace_order、compare_runs では今の表し方（end の日を含む）に直して返す。
 - list_runs、trace_order、compare_runs は同じ保存先の ai-research.sqlite に記録した組み込み戦略だけを参照する。trace_order の order_id は期間・戦略ごとに1から始まる。各仮想約定の trade_id を get_ticks で照合できる。比較は最初に注文が異なる箇所を返す。
 - 評価は固定コードの別プロセスで行う。制限は実時間180秒、macOS と Linux の CPU 150秒、Linux の仮想メモリ4 GiB、保存100実行、各戦略・期間1万約定。作業コピーは10 GB と空き容量の半分の小さい方まで。大規模データでは短い期間から試す。サーバー起動時に管理者が RBOT_AI_LONG_REPLAY=1 を指定すると実時間720秒、macOS と Linux の CPU 600秒まで延長できる。MCP クライアント側も応答待ちの時間を調整する。OS レベルの通信遮断は行わない。実行失敗や件数不足を利益の証拠として扱わない。
+
+### 2つの市場を比べる
+
+同じコインの2市場を対象にする。それぞれ同じ期間で get_data_coverage を呼び、dataset_id を取得しておく。
+
+analyze_spread は両市場の直近の約定価格を時刻順に比べ、最大200区間（最大24時間）の比率を返す。ratio は `価格a ÷（価格b × quote_rate）`。両方の価格が max_price_age_us 以内のときだけ集計し、low、high、close には根拠の約定 ID を付ける。約定価格の比較なので、気配の差、手数料、数量は含まない。
+
+```json
+{
+  "legs": [
+    {"exchange":"bitbank", "symbol":"BTC/JPY", "dataset_id":"REPLACE"},
+    {"exchange":"bybit", "symbol":"BTC/USDT:USDT", "dataset_id":"REPLACE"}
+  ],
+  "start":"2026-12-03", "end":"2026-12-04", "quote_rate":"160",
+  "from_us":1796256000000000, "to_us":1796259600000000, "bucket_us":600000000
+}
+```
+
+売買の検証は two_venue_spread_v1 を validate_strategy_plan に渡す。実行は1市場の戦略と同じく `RBOT_AI_EVALUATE=1` のサーバーで evaluate_strategy_plan を使う。注文は送らない。数値は操作例。
+
+```json
+{
+  "plan": {
+    "strategy":"two_venue_spread_v1",
+    "legs": [
+      {"exchange":"bitbank", "symbol":"BTC/JPY", "dataset_id":"REPLACE", "fee_bps":10, "slippage_bps":1},
+      {"exchange":"bybit", "symbol":"BTC/USDT:USDT", "dataset_id":"REPLACE", "fee_bps":5, "slippage_bps":1}
+    ],
+    "start":"2026-12-03", "split":"2026-12-04", "end":"2026-12-04",
+    "capital":"10000000", "quantity":"0.01", "quote_rate":"160",
+    "lookback_min":30, "entry_bps":20, "exit_bps":2, "hold_sec":1800,
+    "max_price_age_sec":10, "latency_ms":300, "min_trades":5, "max_drawdown_pct":20
+  }
+}
+```
+
+- 1分ごとに価格の比を記録し、直近 lookback_min 分の平均を基準にする。比が基準から entry_bps 以上離れたら、割高な市場で売り、割安な市場で同じ数量を買う。exit_bps 以内に戻るか、hold_sec が過ぎたら両方を閉じる。どちらかの価格が max_price_age_sec より古い間は新規に入らない。記録が基準期間の半分に満たないときも入らない。
+- capital は1番目の市場の決済通貨建て。決済通貨が違うときは quote_rate（2番目の通貨1単位が1番目の通貨でいくらか）が必要。期間中は一定とみなすため、為替の変動による損益は含まない。
+- 約定は [back_test_multi](multi-market-backtest.md) のモデルを使い、latency_ms と約定数量の上限を適用する。slippage_bps は銘柄別の既定スリッページに上乗せする。売る側は在庫または証拠金がある前提。資金調達料、借入費用、送金は含まない。
+- 結果の candidate が条件どおりの検証、base は手数料、slippage_bps、数量上限なし、遅延1ミリ秒の理想的な場合。差が執行の影響になる。max_unhedged_size と unhedged_seconds は、片側だけ約定していた最大数量と合計時間。
+- 期間ごとに資産、ポジション、基準を最初から作り直す。評価期間で candidate の利益がプラス、min_trades 回以上完了、最大下落率が許容内なら historical_criteria_met。以前の実行と評価期間が重なれば exploratory_only。
+- trace_order の注文は leg（a は1番目、b は2番目の市場）と、判断時の価格と経過時間を持つ。
+- 仮想約定が各条件・期間で1万件を超えると、結果は inconclusive、reason は FILL_LIMIT になる。entry_bps を上げるか期間を短くする。
+- 約定が多い市場は時間がかかる。制限時間を超えたら期間を短くするか、RBOT_AI_LONG_REPLAY=1 で起動する。

@@ -91,6 +91,7 @@ pytest -v test/
 - **Session**: Provides abstraction layer for market interaction, ordering, and data access
 - **Market**: API and database wrapper for specific trading pairs per exchange
 - **Runner**: Orchestrates session execution across different modes (backtest/dry_run/production)
+- **Multi-market back test**: `Runner.back_test_multi` (`modules/rbot_session/src/runner/multi.rs`, fill model in `session/simulation.rs`, see `doc/multi-market-backtest.md`). Agents get a dict of sessions. A `Session` without a `Simulation` must keep the `back_test` behaviour
 - **Logger**: Stores execution results in Polars DataFrames for analysis
 
 ### DEX support
@@ -103,6 +104,9 @@ pytest -v test/
 
 ### AI / MCP
 - `python/rbot/ai/` holds the `rbot-ai` CLI and stdio MCP server (see `doc/ai-ticks.md`)
+- `YYYY-MM-DD` periods in `rbot-ai` include the `end` day (`history.interval`); microsecond integers (`to_us`, `end_time`) stay exclusive. A plan's `split` is the first evaluation day (`history.periods`). The `runs` table's `end` column holds the day after the last one
+- `get_storage_info` (`storage.py`) reports the data root, bytes per market and free disk space from file sizes only
+- Strategies are fixed code: `spot_breakout_v1` (`replay.py`) and `two_venue_spread_v1` (`arbitrage.py`, two markets on `back_test_multi`)
 - `rbot-ai mcp_config [client]` prints client registration with this install's absolute path (`python/rbot/ai/setup.py`); it never edits client settings
 
 ### Data Storage
@@ -122,7 +126,7 @@ Each market directory contains the files below;
 - Test files are organized in `test/` directory
 - Exchange-specific tests in subdirectories (`binance_test/`, `bybit_test/`, etc.)
 - Integration tests in `test/00_suite/`
-- Offline Python checks run by CI in `test/offline/` (wheel, recovery, AI/MCP, new-exchange template)
+- Offline Python checks run by CI in `test/offline/` (wheel, recovery, multi-market back test, AI/MCP, new-exchange template)
 - CI (`.github/workflows/offline-tests.yml`) runs `cargo test --workspace` and `cargo clippy --workspace --all-targets` (clippy errors fail, warnings pass)
 - Manual testing notebooks in `test/manual/`
 

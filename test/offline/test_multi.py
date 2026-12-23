@@ -1,0 +1,357 @@
+"""Back test one agent on several markets with synthetic archives. No network access."""
+
+import json
+import os
+import shutil
+import sys
+import tempfile
+import unittest
+from datetime import datetime, timezone
+from decimal import Decimal
+from pathlib import Path
+
+from rbot import Bitbank, Hyperliquid, OrderSide, OrderStatus, Runner, set_data_root
+
+SEC = 1_000_000
+DAY = 86400 * SEC
+START = (int(datetime.now(timezone.utc).timestamp() * 1e6) // DAY - 4) * DAY
+END = START + 2 * DAY
+
+
+def temporary_directory():
+    # Markets keep their DB open, and Windows cannot delete open files.
+    if os.name == "nt" and sys.version_info >= (3, 10):
+        return tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+    return tempfile.TemporaryDirectory()
+
+
+class Recorder:
+    """Records every callback, and trades on a fixed schedule."""
+
+    def __init__(self, trade=None):
+        self.calls = []
+        self.events = []
+        self.tape = []
+        self.trade = trade
+
+    def on_backtest_trade(self, name, trade):
+        self.tape.append((name, trade.id))
+
+    def on_init(self, sessions):
+        for session in sessions.values():
+            session.clock_interval_sec = 3600
+
+    def on_clock(self, sessions, clock):
+        self.calls.append(("clock", None, clock))
+
+    def on_tick(self, sessions, name, side, price, size):
+        session = sessions[name]
+        self.calls.append(("tick", name, session.timestamp, side, price, size))
+        if self.trade:
+            self.trade(self, sessions, name)
+
+    def on_update(self, sessions, name, order):
+        self.events.append((name, order.status, order.order_side, order.execute_price,
+                            order.execute_size, order.update_time))
+
+
+class MultiMarketTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        directory = temporary_directory()
+        cls.addClassCleanup(directory.cleanup)
+        cls.root = directory.name
+        set_data_root(cls.root)
+        fills = Path(directory.name) / "node_fills_by_block"
+        for day in range(2):
+            folder = fills / str(day)
+            folder.mkdir(parents=True)
+            lines = []
+            for i in range(1440):
+                base = (START + day * DAY) // 1000 + i * 60_000
+                events = []
+                # SOL twice a minute. ETH every third minute, sometimes at the same time.
+                for coin, every, shift, price in (("SOL", 1, 0, 100), ("ETH", 3, i % 2 * 500, 2000)):
+                    if i % every == 0:
+                        tid = day * 10_000 + i + (1_000_000 if coin == "ETH" else 0)
+                        fill = dict(coin=coin, px=str(price + (i // every) % 7), sz="1.5",
+                                    side="B" if (i // every) % 2 else "A", time=base + shift,
+                                    tid=tid, crossed=True, oid=tid)
+                        events += [["0xt", fill], ["0xm", dict(fill, crossed=False)]]
+                fill = dict(coin="SOL", px=str(103 + i % 3), sz="1.5", side="A" if i % 2 else "B",
+                            time=base + 30_000, tid=2_000_000 + day * 10_000 + i, crossed=True, oid=1)
+                events += [["0xt", fill], ["0xm", dict(fill, crossed=False)]]
+                lines.append(json.dumps(dict(local_time="", block_time="", block_number=i, events=events)))
+                if (i + 1) % 60 == 0:
+                    (folder / str(i // 60)).write_text("\n".join(lines))
+                    lines = []
+        cls.hyper = Hyperliquid()
+        cls.sol = cls.hyper.open_market("SOL/USDC:USDC")
+        cls.eth = cls.hyper.open_market("ETH/USDC:USDC")
+        for market in (cls.sol, cls.eth):
+            reports = market.import_node_fills(str(fills))
+            assert [r["status"] for r in reports] == ["archived"] * 2, reports
+        # The same ETH trades, stored as another exchange.
+        cls.bitbank = Bitbank()
+        cls.xrp = cls.bitbank.open_market("XRP/JPY")
+        archives = {p.parent.parent.name: p for p in Path(directory.name).rglob("ARCHIVE")}
+        for path in archives["ETH"].glob("*.parquet"):
+            shutil.copy(path, archives["xrp_jpy"] / path.name.replace("ETH", "xrp_jpy"))
+        cls.xrp = cls.bitbank.open_market("XRP/JPY")
+
+    def run_multi(self, agent, markets=None, **kwargs):
+        if markets is None:
+            markets = {"sol": (self.hyper, self.sol), "eth": (self.hyper, self.eth)}
+        args = dict(start_time=START, end_time=END)
+        args.update(kwargs)
+        return Runner().back_test_multi(markets=markets, agent=agent, **args)
+
+    def test_trades_are_merged_in_time_order(self):
+        agent = Recorder()
+        sessions = self.run_multi(agent)
+        self.assertEqual(list(sessions), ["sol", "eth"])
+        ticks = [c for c in agent.calls if c[0] == "tick"]
+        keys = [(c[2], ("sol", "eth").index(c[1])) for c in ticks]
+        self.assertEqual(keys, sorted(keys))
+        self.assertGreater(len({t for t, i in keys if i == 0} & {t for t, i in keys if i == 1}), 100)
+        # The first trade of each market is used to warm up.
+        self.assertEqual(sum(c[1] == "sol" for c in ticks), 5760 - 1)
+        self.assertEqual(sum(c[1] == "eth" for c in ticks), 960 - 1)
+        # The tape has every trade, including the warm-up, with its original ID.
+        self.assertEqual(len(set(agent.tape)), 5760 + 960)
+        self.assertEqual(agent.tape[:3], [("sol", "0"), ("eth", "1000000"), ("sol", "2000000")])
+        clocks = [c[2] for c in agent.calls if c[0] == "clock"]
+        self.assertEqual(clocks, [START + h * 3600 * SEC for h in range(1, 48)])
+        # Every trade before the clock has been delivered, and none after it.
+        for before, call, after in zip(agent.calls, agent.calls[1:], agent.calls[2:]):
+            if call[0] == "clock":
+                self.assertLess(before[2], call[2])
+                self.assertGreaterEqual(after[2], call[2])
+
+    def test_no_market_sees_the_future(self):
+        checked = []
+
+        def look(agent, sessions, name):
+            now = sessions[name].timestamp
+            for key, session in sessions.items():
+                self.assertEqual(session.timestamp, now)
+                self.assertLessEqual(session.last_trade_time, now)
+                self.assertEqual(session.price_age_sec, (now - session.last_trade_time) / SEC)
+                self.assertLess(session.price_age_sec, 60 if key == "sol" else 181)
+            if len(agent.calls) % 499 == 0:
+                for key, session in sessions.items():
+                    for width in (50, 60, 600):
+                        bar = session.ohlcv(width, 30).rows(named=True)[-1]
+                        begin = round(bar["timestamp"].replace(tzinfo=timezone.utc).timestamp()) * SEC
+                        past = [c for c in agent.calls if c[1] == key and begin <= c[2] < now]
+                        self.assertEqual(bar["count"], len(past), (key, width, now))
+                        self.assertEqual(bar["close"], past[-1][4])
+                        both = session.ohlcvv(width, 30).rows(named=True)
+                        self.assertEqual(sum(b["count"] for b in both if b["timestamp"] == bar["timestamp"]),
+                                         len(past))
+                        checked.append(now % (60 * SEC) != 0)
+        self.run_multi(Recorder(look))
+        self.assertIn(True, checked)  # some checks fell inside a minute
+        self.assertGreater(len(checked), 50)
+
+    def test_two_exchanges_trade_separately(self):
+        sent = {}
+
+        def trade(agent, sessions, name):
+            ticks = len(agent.calls)
+            if ticks == 100:
+                sent["sol"], = sessions["sol"].market_order("Buy", Decimal(2))
+                sent["xrp"], = sessions["xrp"].market_order("Sell", Decimal(1))
+            for order in sent.values():
+                self.assertEqual(order.status, OrderStatus.New)
+        agent = Recorder(trade)
+        sessions = self.run_multi(agent, {"sol": (self.hyper, self.sol), "xrp": (self.bitbank, self.xrp)})
+        self.assertEqual((sessions["sol"].position, sessions["xrp"].position), (2, -1))
+        self.assertNotEqual(sent["sol"].order_id, sent["xrp"].order_id)
+        # 2 SOL need two prints of 1.5. 1 XRP needs one.
+        self.assertEqual([(n, str(s), size) for n, s, _, _, size, _ in agent.events if n == "sol"],
+                         [("sol", "PartiallyFilled", 1.5), ("sol", "Filled", 0.5)])
+        self.assertEqual([e[4] for e in agent.events if e[0] == "xrp"], [1])
+        self.assertTrue(all(e[5] > sent["sol"].create_time for e in agent.events))
+
+    def test_one_market_matches_back_test(self):
+        def orders(session, count):
+            if count % 97 == 5:
+                session.market_order("Buy" if count % 2 else "Sell", Decimal(2))
+            if count % 31 == 7:
+                session.limit_order("Buy", Decimal(102), Decimal(2))
+            if count % 41 == 9:
+                session.limit_order("Sell", Decimal(104), Decimal(2))
+            if count % 53 == 0 and session.buy_orders:
+                session.cancel_order(session.buy_orders[0].order_id)
+
+        class Single:
+            def __init__(self):
+                self.calls, self.events, self.bars = [], [], []
+
+            def on_init(self, session):
+                session.clock_interval_sec = 3600
+
+            def on_clock(self, session, clock):
+                self.calls.append(("clock", None, clock))
+                self.bars.append(session.ohlcv(600, 5).rows())
+
+            def on_tick(self, session, side, price, size):
+                self.calls.append(("tick", "sol", session.timestamp, side, price, size))
+                orders(session, len(self.calls))
+
+            def on_update(self, session, order):
+                self.events.append(("sol", order.status, order.order_side, order.execute_price,
+                                    order.execute_size, order.update_time))
+
+        class Multi(Recorder):
+            bars = None
+
+            def on_clock(self, sessions, clock):
+                super().on_clock(sessions, clock)
+                self.bars = (self.bars or []) + [sessions["sol"].ohlcv(600, 5).rows()]
+
+        single = Single()
+        expected = Runner().back_test(exchange=self.hyper, market=self.sol, agent=single,
+                                      start_time=START, end_time=END - 1)
+        multi = Multi(lambda agent, sessions, name: orders(sessions[name], len(agent.calls)))
+        actual = self.run_multi(multi, {"sol": (self.hyper, self.sol)},
+                                order_latency_ms=0, cap_to_trade_volume=False)["sol"]
+        self.assertGreater(len(single.events), 100)
+        self.assertEqual(multi.calls, single.calls)
+        self.assertEqual(multi.events, single.events)
+        self.assertEqual(multi.bars, single.bars)
+        self.assertTrue(all(len(bars) == 5 for bars in multi.bars[1:]))
+        for key in ("position", "profit", "total_profit", "home_change", "foreign_change"):
+            self.assertEqual(getattr(actual, key), getattr(expected, key), key)
+
+    def test_back_test_bars_have_no_future_trades(self):
+        test = self
+        checked = []
+
+        class Agent:
+            past, last = [], None
+
+            def on_init(self, session):
+                session.clock_interval_sec = 60
+
+            def on_backtest_trade(self, trade):
+                if self.last is not None:
+                    self.past.append(self.last)
+                self.last = trade.time
+
+            def check(self, session, now, past):
+                for width in (50, 60, 600):
+                    bar = session.ohlcv(width, 5).rows(named=True)[-1]
+                    begin = round(bar["timestamp"].replace(tzinfo=timezone.utc).timestamp()) * SEC
+                    count = sum(begin <= t < now for t in past)
+                    test.assertEqual(bar["count"], count, (width, now))
+                    rows = session.ohlcvv(width, 5).rows(named=True)
+                    test.assertEqual(sum(b["count"] for b in rows if b["timestamp"] == bar["timestamp"]), count)
+                    checked.append(now % (60 * SEC) != 0)
+                expected = sum(1.5 for t in past if now - 600 * SEC <= t < now)
+                for end in (0, END, now):
+                    vap = session.vap(now - 600 * SEC, end, 1)
+                    test.assertAlmostEqual(vap["volume"].sum(), expected)
+
+            def on_clock(self, session, clock):
+                if len(self.past) % 98 == 0:
+                    self.check(session, clock, self.past)  # includes the last trade
+
+            def on_tick(self, session, side, price, size):
+                if len(self.past) % 97 == 50:
+                    self.check(session, self.last, self.past)
+        Runner().back_test(exchange=self.hyper, market=self.sol, agent=Agent(),
+                           start_time=START, end_time=END - 1)
+        self.assertEqual({True, False}, set(checked))
+        self.assertGreater(len(checked), 100)
+        # An explicit end inside a minute is respected too, and 0 still means everything.
+        self.assertEqual(self.sol.ohlcv(START, START + 90 * SEC, 60)["count"].to_list(), [2, 1])
+        for _ in range(3):  # reading again must not count the last trade twice
+            self.assertEqual(self.sol.ohlcv(START, 0, 60)["count"].sum(), 5760)
+            self.assertEqual(self.sol.ohlcvv(START, 0, 60)["count"].sum(), 5760)
+
+    def test_runs_are_repeatable(self):
+        def trade(agent, sessions, name):
+            if len(agent.calls) % 50 == 0:
+                sessions["sol"].market_order("Buy", Decimal(2))
+                sessions["eth"].market_order("Sell", Decimal(2))
+        first, second = Recorder(trade), Recorder(trade)
+        self.run_multi(first)
+        self.run_multi(second)
+        self.assertGreater(len(first.events), 100)
+        self.assertEqual((first.calls, first.events), (second.calls, second.events))
+
+    def test_period_and_price_age(self):
+        agent = Recorder()
+        self.run_multi(agent, start_time=START + 3600 * SEC, end_time=START + 7200 * SEC)
+        times = [c[2] for c in agent.calls]
+        self.assertGreaterEqual(min(times), START + 3600 * SEC)
+        self.assertLess(max(times), START + 7200 * SEC)
+
+        refused = []
+
+        def trade(agent, sessions, name):
+            if name == "sol" and sessions["eth"].price_age_sec > 90:
+                with self.assertRaisesRegex(ValueError, "stale price"):
+                    sessions["eth"].market_order("Buy", Decimal(1))
+                refused.append(1)
+        self.run_multi(Recorder(trade), max_price_age_sec=90)
+        self.assertTrue(refused)
+
+    def test_bad_requests_fail_before_replay(self):
+        def never(*args):
+            self.fail("the agent must not be called")
+
+        class Old:
+            on_init = lambda self, session: never()
+            on_clock = lambda self, session, clock: never()
+
+        class OldTick:
+            on_tick = lambda self, session, side, price, size: never()
+
+        class New:
+            on_tick = lambda self, sessions, name, side, price, size: never()
+
+        for agent, reason in [(Old(), "rename 'session'"), (OldTick(), "must be ported")]:
+            with self.assertRaisesRegex(RuntimeError, reason):
+                self.run_multi(agent)
+        for kwargs, reason in [
+            (dict(start_time=START - DAY), "'sol' lacks 1 day.*'eth' lacks 1 day"),
+            (dict(end_time=END + 1), "lacks 1 day"),
+            (dict(start_time=END, end_time=START), "earlier"),
+            (dict(markets={}), "empty"),
+            (dict(markets={"sol": self.sol}), "tuple"),
+            (dict(order_latency_ms=-1), "order_latency_ms"),
+            (dict(max_price_age_sec=float("nan")), "max_price_age_sec"),
+            (dict(catalog_version="other"), "catalog version mismatch"),
+        ]:
+            with self.subTest(reason=reason), self.assertRaisesRegex(RuntimeError, reason):
+                self.run_multi(New(), **kwargs)
+
+    def test_clock_interval_must_agree(self):
+        class Agent(Recorder):
+            def on_init(self, sessions):
+                sessions["sol"].clock_interval_sec = 60
+                sessions["eth"].clock_interval_sec = 300
+        with self.assertRaisesRegex(RuntimeError, "clock_interval_sec differs"):
+            self.run_multi(Agent())
+
+    def test_damaged_archive_is_an_error(self):
+        with temporary_directory() as root:
+            set_data_root(root)
+            try:
+                broken = self.bitbank.open_market("ETH/JPY")
+                folder = next(Path(root).rglob("ARCHIVE"))
+                for day in (START, START + DAY):
+                    date = datetime.fromtimestamp(day / SEC, timezone.utc).strftime("%Y%m%d")
+                    (folder / f"eth_jpy-{date}.parquet").write_bytes(b"broken")
+                broken = self.bitbank.open_market("ETH/JPY")
+                with self.assertRaisesRegex(RuntimeError, "market 'broken'"):
+                    self.run_multi(Recorder(), {"broken": (self.bitbank, broken)})
+            finally:
+                set_data_root(self.root)
+
+
+if __name__ == "__main__":
+    unittest.main()

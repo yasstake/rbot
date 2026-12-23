@@ -626,6 +626,13 @@ where
         lock.archive_recorded(start, end, force, allow_partial)
     }
 
+    /// UTC days a back test between the two times would replay.
+    fn archive_dates(&mut self, time_from: MicroSec, time_to: MicroSec) -> anyhow::Result<Vec<MicroSec>> {
+        let db = self.get_db();
+        let lock = db.lock().map_err(|_| anyhow!("db get lock error"))?;
+        lock.get_archive().select_dates(time_from, time_to)
+    }
+
     /// open back test channel
     /// returns:
     ///     actual date to start
@@ -656,8 +663,10 @@ where
                 Ok(())
             });
 
-            if result.is_err() {
-                log::error!("Error in select: {:?}", result.err().unwrap());
+            if let Err(e) = result {
+                log::error!("Error in select: {:?}", e);
+                // Without this a damaged file looks like the end of the data.
+                let _ = sender.send(MarketMessage::ErrorMessage(e.to_string()));
             }
         });
 

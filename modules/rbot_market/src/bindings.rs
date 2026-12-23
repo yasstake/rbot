@@ -301,6 +301,11 @@ macro_rules! python_market {
                 })
             }
 
+            /// UTC days (us) held in the local archive between the two times.
+            fn archive_dates(&mut self, time_from: MicroSec, time_to: MicroSec) -> anyhow::Result<Vec<MicroSec>> {
+                MarketImpl::archive_dates(self, time_from, time_to)
+            }
+
             fn open_backtest_channel(
                 &mut self,
                 time_from: MicroSec,

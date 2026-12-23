@@ -21,6 +21,8 @@ use rbot_lib::{
 
 use rbot_server::start_board_server;
 
+mod multi;
+
 #[pyclass(from_py_object)]
 #[derive(Debug, Clone)]
 pub struct Runner {
@@ -164,6 +166,43 @@ impl Runner {
             log_file,
             &mut |_, _remain_time| {},
         )
+    }
+
+    /// Back test one agent on several markets, with trades replayed in time order.
+    ///
+    /// `markets` maps a name to `(exchange, market)`. The period is `[start_time, end_time)`
+    /// in us, and every market must hold every UTC day in it. Callbacks get a dict of
+    /// sessions, and `on_tick`, `on_update` and `on_account_update` also get the market name.
+    /// Returns the sessions by name.
+    ///
+    /// Set `order_latency_ms=0, cap_to_trade_volume=False` for the fills of `back_test`.
+    #[pyo3(signature = (*, markets, agent, start_time, end_time, execute_time=0, verbose=false, log_memory=true, order_latency_ms=100, cap_to_trade_volume=true, max_price_age_sec=0.0, catalog_version=None))]
+    #[allow(clippy::too_many_arguments)]
+    pub fn back_test_multi(
+        &mut self,
+        markets: &Bound<pyo3::types::PyDict>,
+        agent: &Bound<PyAny>,
+        start_time: MicroSec,
+        end_time: MicroSec,
+        execute_time: i64,
+        verbose: bool,
+        log_memory: bool,
+        order_latency_ms: i64,
+        cap_to_trade_volume: bool,
+        max_price_age_sec: f64,
+        catalog_version: Option<&str>,
+    ) -> anyhow::Result<Py<pyo3::types::PyDict>> {
+        if let Some(expected) = catalog_version {
+            let actual = rbot_lib::common::catalog_version();
+            anyhow::ensure!(expected == actual, "catalog version mismatch (expected {expected}, embedded {actual})");
+        }
+        anyhow::ensure!((0..=3_600_000).contains(&order_latency_ms),
+            "order_latency_ms must be between 0 and 3600000");
+        anyhow::ensure!((0.0..=1e9).contains(&max_price_age_sec),
+            "max_price_age_sec must be 0 (no limit) or positive");
+        let simulation = super::Simulation::new(order_latency_ms * 1000, cap_to_trade_volume,
+            (max_price_age_sec * 1e6) as MicroSec);
+        self.run_multi(markets, agent, start_time, end_time, execute_time, verbose, log_memory, simulation)
     }
 
     #[pyo3(signature = (*, exchange, market, agent, log_memory=false, execute_time=0, verbose=false, log_file=None, client=false, no_download=false))]

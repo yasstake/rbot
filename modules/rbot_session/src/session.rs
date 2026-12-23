@@ -3,6 +3,8 @@
 mod lifecycle;
 mod journal;
 mod recovery;
+mod simulation;
+pub(crate) use simulation::Simulation;
 use std::sync::Mutex;
 use std::{collections::VecDeque, sync::Arc};
 
@@ -78,6 +80,8 @@ pub struct Session {
     live_market: Option<Py<PyAny>>,
     current_timestamp: MicroSec,
     current_clock_time: MicroSec,
+    last_trade_time: MicroSec,
+    simulation: Option<Simulation>,
     pub session_name: String,
     order_number: i64,
     transaction_number: i64,
@@ -181,6 +185,8 @@ impl Session {
             live_market,
             current_timestamp: 0,
             current_clock_time: 0,
+            last_trade_time: 0,
+            simulation: None,
             session_name,
             order_number: 0,
             transaction_number: 0,
@@ -240,8 +246,7 @@ impl Session {
         count: i64,
         market: Option<&MarketConfig>,
     ) -> anyhow::Result<PyDataFrame> {
-        let time_from = calc_ohlcv_start(self.current_timestamp, interval, count)?;
-        let time_to = self.current_timestamp;
+        let (time_from, time_to) = self.bar_range(interval, count)?;
 
         let df = {
             log::debug!(
@@ -266,8 +271,7 @@ impl Session {
         count: i64,
         market: Option<&MarketConfig>,
     ) -> anyhow::Result<PyDataFrame> {
-        let time_from = calc_ohlcv_start(self.current_timestamp, interval, count)?;
-        let time_to = self.current_timestamp;
+        let (time_from, time_to) = self.bar_range(interval, count)?;
 
         let df = {
             log::debug!(
@@ -294,6 +298,13 @@ impl Session {
         let db = self.get_db(None).unwrap();
         let mut lock = db.lock().unwrap();
 
+        // Never show an agent trades it has not reached yet. 0 means the latest.
+        let now = self.calc_log_timestamp();
+        let end_time = if self.execute_mode == ExecuteMode::BackTest && (end_time == 0 || now < end_time) {
+            now
+        } else {
+            end_time
+        };
         let vap = lock.vap(start_time, end_time, price_unit)?;
 
         Ok(PyDataFrame(vap))
@@ -302,6 +313,19 @@ impl Session {
     #[getter]
     pub fn get_timestamp(&self) -> MicroSec {
         self.current_timestamp
+    }
+
+    /// Time of the last trade of this market. In `back_test_multi` the session clock
+    /// also moves with the other markets, so this can be older than `timestamp`.
+    #[getter]
+    pub fn get_last_trade_time(&self) -> MicroSec {
+        self.last_trade_time
+    }
+
+    /// Seconds since the last trade of this market.
+    #[getter]
+    pub fn get_price_age_sec(&self) -> f64 {
+        (self.calc_log_timestamp() - self.last_trade_time) as f64 / 1e6
     }
 
     #[setter]
@@ -606,6 +630,7 @@ impl Session {
         }
         let execute_price = self.calc_dummy_execute_price_by_slip(order_side);
         self.market_config.validate_market_order(&side, size, execute_price)?;
+        self.check_price_age()?;
         let local_id = self.new_order_id();
 
         let mut order = Order::new(
@@ -620,6 +645,13 @@ impl Session {
             dec![0.0],
             size,
         );
+
+        if self.delays_fills() {
+            order.status = OrderStatus::New;
+            order.update_time = self.current_timestamp;
+            self.send_simulated(order.clone());
+            return Ok(vec![order]);
+        }
 
         order.transaction_id = self.dummy_transaction_id();
         order.update_time = self.current_timestamp;
@@ -694,6 +726,7 @@ impl Session {
         size: Decimal,
     ) -> Result<Vec<Order>, PyErr> {
         self.market_config.validate_limit_order(&side, price, size)?;
+        self.check_price_age()?;
         let local_id = self.new_order_id();
 
         let order_side = OrderSide::from(&side);
@@ -774,7 +807,8 @@ impl Session {
     #[getter]
     pub fn get_dummy_q(&self) -> Vec<Vec<Order>> {
         let q = self.dummy_q.lock().unwrap();
-        q.iter().cloned().collect()
+        let waiting = self.simulation.iter().flat_map(|s| s.waiting());
+        q.iter().cloned().chain(waiting.map(|order| vec![order.clone()])).collect()
     }
 
     pub fn __str__(&self) -> String {
@@ -812,6 +846,14 @@ impl Session {
 }
 
 impl Session {
+    /// Period of the latest bars: trades before now, or before the clock in on_clock.
+    /// When the clock fires, every trade before it was delivered, including the last one.
+    fn bar_range(&self, interval: i64, count: i64) -> anyhow::Result<(MicroSec, MicroSec)> {
+        let end = self.calc_log_timestamp();
+        let last = if self.current_timestamp < end { self.current_timestamp + 1 } else { end };
+        Ok((calc_ohlcv_start(last, interval, count)?, end))
+    }
+
     fn wire_client_id<'a>(&self, py: Python<'_>, id: &'a str) -> PyResult<Option<&'a str>> {
         let exchange = self.exchange.bind(py);
         if exchange.hasattr("capabilities")? {
@@ -962,6 +1004,7 @@ impl Session {
     /// 約定情報の処理
     fn on_tick(&mut self, tick: &Trade) -> Vec<Order> {
         self.current_timestamp = tick.time;
+        self.last_trade_time = tick.time;
 
         if tick.order_side == OrderSide::Buy {
             self.ask_edge = tick.price;
@@ -1243,6 +1286,12 @@ impl Session {
     */
 
     fn push_dummy_q(&mut self, message: &Vec<Order>) {
+        if self.delays_fills() {
+            for order in message {
+                self.send_simulated(order.clone());
+            }
+            return;
+        }
         let mut q = self.dummy_q.lock().unwrap();
         q.push_back(message.clone());
     }
@@ -1273,6 +1322,10 @@ impl Session {
     }
 
     fn execute_dummuy_tick(&mut self, tick: &Trade) -> Vec<Order> {
+        if self.delays_fills() {
+            return self.execute_simulated_tick(tick);
+        }
+
         // process dummy order queue
         let orders = self.pop_dummy_q();
         if let Some(mut order_vec) = orders {

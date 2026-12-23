@@ -1,4 +1,4 @@
-"""Install exactly one built wheel in clean core and MCP environments."""
+"""Install exactly one built wheel in clean environments, with and without the old ai extra."""
 import argparse
 import os
 from pathlib import Path
@@ -26,18 +26,12 @@ import importlib.util
 import rbot
 import sys
 assert rbot.__version__ == rbot.rbot.__version__ == metadata.version('rbot') == sys.argv[1]
-assert (importlib.util.find_spec('mcp') is not None) == (sys.argv[2] == '[ai]')
-""", wheel.name.split("-")[1], extra)
+assert (importlib.util.find_spec('mcp') is not None) == (sys.version_info >= (3, 10))
+""", wheel.name.split("-")[1])
         subprocess.run([cli, "--help"], env=env, check=True)
-        if extra:
-            run("test/offline/test_ai.py")
-        else:
-            result = subprocess.run([cli, "serve"], env=env, stdin=subprocess.DEVNULL,
-                                    capture_output=True, text=True, timeout=30)
-            if result.returncode != 2 or "rbot[ai]" not in result.stderr:
-                raise SystemExit("Expected an installation hint for the missing MCP extra")
-            run("test/offline/test_wheel.py")
-            run("test/offline/test_recovery.py")
+        if not extra:
+            for name in ("wheel", "recovery", "multi", "ai"):
+                run(f"test/offline/test_{name}.py")
 
 
 if __name__ == "__main__":
