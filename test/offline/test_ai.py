@@ -329,8 +329,9 @@ class Local(unittest.TestCase):
                 self.assertEqual(result.structuredContent.get("result",result.structuredContent),cli)
                 data = await client.call_tool("get_ohlcv", self.query)
                 self.assertEqual(data.structuredContent.get("result",data.structuredContent),get_ohlcv(**self.query))
-        asyncio.run(check(False))
-        asyncio.run(check(True))
+        # A server that stops answering must fail the test instead of blocking it.
+        for enabled in (False, True):
+            asyncio.run(asyncio.wait_for(check(enabled), 180))
 
 
 if __name__ == "__main__":
