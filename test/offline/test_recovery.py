@@ -13,7 +13,10 @@ from rbot import (ExchangeConfig, ExecuteMode, Order, OrderSide, OrderStatus,
 
 def temporary_directory():
     # Markets and sessions keep their DB open, and Windows cannot delete open files.
-    return tempfile.TemporaryDirectory(ignore_cleanup_errors=os.name == "nt")
+    # The option needs Python 3.10.
+    if os.name == "nt" and sys.version_info >= (3, 10):
+        return tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+    return tempfile.TemporaryDirectory()
 
 
 class Exchange:

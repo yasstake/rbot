@@ -4,6 +4,7 @@ import inspect
 from decimal import Decimal
 import os
 from unittest.mock import patch
+import sys
 import tempfile
 import unittest
 from types import SimpleNamespace
@@ -13,7 +14,10 @@ from rbot import OrderSide, OrderStatus, MarketCatalog, Binance, Bitbank, Bybit,
 
 def temporary_directory():
     # Markets and sessions keep their DB open, and Windows cannot delete open files.
-    return tempfile.TemporaryDirectory(ignore_cleanup_errors=os.name == "nt")
+    # The option needs Python 3.10.
+    if os.name == "nt" and sys.version_info >= (3, 10):
+        return tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+    return tempfile.TemporaryDirectory()
 
 
 class OfflineSessionTest(unittest.TestCase):
