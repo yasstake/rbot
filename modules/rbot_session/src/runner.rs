@@ -147,6 +147,7 @@ impl Runner {
     /// an `end_time` at midnight adds that day. Days that are not stored are skipped with a
     /// `UserWarning` that names them and the command to download them. Show it to the user.
     /// 0 means from the first or to the last stored day. Returns the `Session`.
+    /// It is an error if no day of the period is stored, or if a stored file cannot be read.
     ///
     /// `session.total_profit` is realized profit after fees, in the quote currency, so do not
     /// subtract fees again. `session.profit` is before fees. The rates are `maker_fee` and
@@ -185,7 +186,6 @@ impl Runner {
             anyhow::ensure!(expected == actual, "catalog version mismatch (expected {expected}, embedded {actual})");
         }
         self.execute_time = execute_time;
-        self.print_interval = SEC(60 * 60);
         self.verbose = verbose;
         self.execute_mode = ExecuteMode::BackTest;
 
@@ -763,7 +763,9 @@ impl Runner {
     where
         F: FnMut(&Py<Session>, i64),
     {
-        self.start_timestamp = 0;
+        // A clock left from an earlier run would keep on_clock silent.
+        self.reset_count();
+        self.print_interval = if self.execute_mode == ExecuteMode::BackTest { SEC(60 * 60) } else { SEC(5) };
 
         let object = exchange.as_borrowed();
         let exchange_status = object.getattr("production").unwrap();
@@ -857,7 +859,11 @@ impl Runner {
         let checked = std::cell::Cell::new(Instant::now());
         let receive = || -> anyhow::Result<Option<MarketMessage>> {
             if backtest {
-                return Ok(receiver.recv().ok());
+                return match receiver.recv() {
+                    // The replay stops here, so the result would cover only a part of the period.
+                    Ok(MarketMessage::ErrorMessage(e)) => anyhow::bail!("back test data is incomplete: {e}"),
+                    message => Ok(message.ok()),
+                };
             }
             let mut idle = false;
             loop {
