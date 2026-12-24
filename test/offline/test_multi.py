@@ -81,6 +81,10 @@ class MultiMarketTest(unittest.TestCase):
                 fill = dict(coin="SOL", px=str(103 + i % 3), sz="1.5", side="A" if i % 2 else "B",
                             time=base + 30_000, tid=2_000_000 + day * 10_000 + i, crossed=True, oid=1)
                 events += [["0xt", fill], ["0xm", dict(fill, crossed=False)]]
+                # BTC is only ever bought.
+                fill = dict(coin="BTC", px="100000", sz="0.01", side="B", time=base,
+                            tid=3_000_000 + day * 10_000 + i, crossed=True, oid=2)
+                events += [["0xt", fill], ["0xm", dict(fill, crossed=False)]]
                 lines.append(json.dumps(dict(local_time="", block_time="", block_number=i, events=events)))
                 if (i + 1) % 60 == 0:
                     (folder / str(i // 60)).write_text("\n".join(lines))
@@ -88,7 +92,8 @@ class MultiMarketTest(unittest.TestCase):
         cls.hyper = Hyperliquid()
         cls.sol = cls.hyper.open_market("SOL/USDC:USDC")
         cls.eth = cls.hyper.open_market("ETH/USDC:USDC")
-        for market in (cls.sol, cls.eth):
+        cls.btc = cls.hyper.open_market("BTC/USDC:USDC")
+        for market in (cls.sol, cls.eth, cls.btc):
             reports = market.import_node_fills(str(fills))
             assert [r["status"] for r in reports] == ["archived"] * 2, reports
         # The same ETH trades, stored as another exchange.
@@ -281,6 +286,36 @@ class MultiMarketTest(unittest.TestCase):
         self.run_multi(second)
         self.assertGreater(len(first.events), 100)
         self.assertEqual((first.calls, first.events), (second.calls, second.events))
+
+    def test_fills_before_the_first_tick_are_reported(self):
+        # From 30 s on only SOL trades. ETH follows at 180.5 s, which ends the warm-up.
+        class Agent(Recorder):
+            accounts = []
+
+            def on_init(self, sessions):
+                sessions["sol"].limit_order("Sell", Decimal(100), Decimal("1.5"))
+
+            def on_update(self, sessions, name, order):
+                super().on_update(sessions, name, order)
+                self.calls.append(("update", name, order.update_time))
+
+            def on_account_update(self, sessions, name, account):
+                self.accounts.append((name, sessions["sol"].position, account["SOL"].volume))
+        agent = Agent()
+        sessions = self.run_multi(agent, start_time=START + SEC, end_time=START + 600 * SEC)
+        self.assertEqual(sessions["sol"].position, -1.5)
+        self.assertEqual(agent.events, [
+            ("sol", OrderStatus.New, OrderSide.Sell, 0, 0, START + 30 * SEC),
+            ("sol", OrderStatus.Filled, OrderSide.Sell, 100, 1.5, START + 60 * SEC)])
+        self.assertEqual([c[0] for c in agent.calls[:3]], ["update", "update", "tick"])
+        self.assertEqual([(name, float(size)) for name, _, size in agent.accounts], [("sol", -1.5)])
+
+    def test_a_market_without_both_sides_is_an_error(self):
+        class Agent:
+            def on_tick(agent, sessions, name, side, price, size):
+                self.fail("the agent must not be called")
+        with self.assertRaisesRegex(RuntimeError, "'btc' has no Sell trade"):
+            self.run_multi(Agent(), {"sol": (self.hyper, self.sol), "btc": (self.hyper, self.btc)})
 
     def test_period_and_price_age(self):
         agent = Recorder()

@@ -87,13 +87,24 @@ impl Session {
         while sim.in_flight.front().is_some_and(|(arrival, _)| *arrival <= tick.time) {
             let Some((_, order)) = sim.in_flight.pop_front() else { break };
             if order.status == OrderStatus::Canceled {
-                // The order may have been filled while the cancel was on its way.
+                let id = &order.order_id;
                 let list = if order.order_side == OrderSide::Buy {
                     &mut self.buy_orders
                 } else {
                     &mut self.sell_orders
                 };
-                if let Some(mut open) = list.remove(&order.order_id) {
+                // It rests in the book, waits as a market order, or arrived just now. None of
+                // these if it was filled or canceled while this cancel was on its way.
+                let open = list.remove(id)
+                    .or_else(|| {
+                        let index = sim.working.iter().position(|o| o.order_id == *id)?;
+                        sim.working.remove(index)
+                    })
+                    .or_else(|| {
+                        let last = events.iter().rev().find(|o: &&Order| o.order_id == *id)?;
+                        (last.status == OrderStatus::New).then(|| last.clone())
+                    });
+                if let Some(mut open) = open {
                     open.status = OrderStatus::Canceled;
                     events.push(open);
                 }
@@ -119,9 +130,9 @@ impl Session {
                 waiting.push_back(order);
                 continue;
             }
-            if sim.cap_to_trade_volume {
-                available -= size;
-            }
+            // Without the cap a market order may take more than the print. Resting orders
+            // still get only what is left.
+            available = (available - size).max(Decimal::ZERO);
             order.remain_size -= size;
             order.execute_size = size;
             order.execute_price = if order.order_side == OrderSide::Buy {
@@ -245,6 +256,67 @@ mod tests {
         assert_eq!((done[0].status, done[0].remain_size), (OrderStatus::Canceled, dec!(2)));
         assert!(s.get_buy_orders().is_empty());
         assert_eq!(s.get_position(), 1.0);
+    }
+
+    #[test]
+    fn a_print_is_shared_even_without_the_volume_cap() {
+        let mut s = session(Some(Simulation::new(100_000, false, 0)));
+        tick(&mut s, 0, Sell, dec!(99), dec!(5));
+        tick(&mut s, 0, Buy, dec!(100), dec!(5));
+        s.limit_order("Sell".into(), dec!(101), dec!(2)).unwrap();
+        tick(&mut s, 200, Sell, dec!(99), dec!(1));
+        s.market_order("Buy".into(), dec!(2)).unwrap();
+        s.market_order("Buy".into(), dec!(2)).unwrap();
+        let events = tick(&mut s, 400, Buy, dec!(102), dec!(5));
+        let sizes: Vec<_> = events.iter().map(|o| o.execute_size).collect();
+        assert_eq!(sizes, [dec!(2), dec!(2), dec!(1)]); // both market orders in full, the rest for the limit
+        s.market_order("Buy".into(), dec!(9)).unwrap();
+        let events = tick(&mut s, 600, Buy, dec!(102), dec!(5));
+        assert_eq!(events.len(), 1, "nothing is left for the resting order");
+        assert_eq!(events[0].execute_size, dec!(9));
+    }
+
+    #[test]
+    fn a_cancel_stops_the_rest_of_a_market_order() {
+        let mut s = session(Some(Simulation::new(100_000, true, 0)));
+        tick(&mut s, 0, Sell, dec!(99), dec!(5));
+        tick(&mut s, 0, Buy, dec!(100), dec!(5));
+        let id = s.market_order("Buy".into(), dec!(3)).unwrap()[0].order_id.clone();
+        tick(&mut s, 100, Buy, dec!(100), dec!(1));
+        Python::attach(|py| assert!(!s.cancel_order(&id).unwrap().is_none(py)));
+        s.cancel_order(&id).unwrap(); // a repeated cancel is harmless
+        // Still on its way: a fill can beat the cancel.
+        assert_eq!(tick(&mut s, 150, Buy, dec!(100), dec!(1))[0].execute_size, dec!(1));
+        let done = tick(&mut s, 200, Buy, dec!(100), dec!(9));
+        assert_eq!(done.len(), 1);
+        assert_eq!((done[0].status, done[0].remain_size), (OrderStatus::Canceled, dec!(1)));
+        assert_eq!((done[0].free_home_change, done[0].lock_home_change), (dec!(0), dec!(0)));
+        assert!(tick(&mut s, 300, Buy, dec!(100), dec!(9)).is_empty());
+        assert_eq!(s.get_position(), 2.0);
+        assert!(s.get_dummy_q().is_empty());
+        Python::attach(|py| assert!(s.cancel_order(&id).unwrap().is_none(py)));
+    }
+
+    #[test]
+    fn an_order_can_be_canceled_before_it_arrives() {
+        let mut s = session(Some(Simulation::new(100_000, true, 0)));
+        tick(&mut s, 0, Sell, dec!(99), dec!(5));
+        tick(&mut s, 0, Buy, dec!(100), dec!(5));
+        let market = s.market_order("Buy".into(), dec!(3)).unwrap()[0].order_id.clone();
+        let limit = s.limit_order("Sell".into(), dec!(101), dec!(3)).unwrap()[0].order_id.clone();
+        for id in [&market, &limit, &limit] {
+            s.cancel_order(id).unwrap();
+        }
+        // Order and cancel arrive before the same trade, which fills neither.
+        let events = tick(&mut s, 200, Buy, dec!(105), dec!(9));
+        let seen: Vec<_> = events.iter().map(|o| (o.order_id.clone(), o.status)).collect();
+        assert_eq!(seen, [(limit.clone(), OrderStatus::New), (market, OrderStatus::Canceled),
+            (limit, OrderStatus::Canceled)]);
+        let locked: Decimal = events.iter().map(|o| o.lock_foreign_change).sum();
+        assert_eq!(locked, dec!(0));
+        assert!(tick(&mut s, 300, Buy, dec!(105), dec!(9)).is_empty());
+        assert!(s.get_sell_orders().is_empty());
+        assert_eq!(s.get_position(), 0.0);
     }
 
     #[test]

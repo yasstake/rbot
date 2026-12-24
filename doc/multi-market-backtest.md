@@ -50,7 +50,8 @@ print(sessions["bitbank"].total_profit, sessions["bybit"].total_profit)
 - すべての `Session` の `timestamp` は合流後の時刻に進む。`last_trade_time` と `price_age_sec` で、その市場の最終約定からの経過を確認できる。
 - `on_clock` は全市場で共通。間隔は `on_init` で `clock_interval_sec` に設定し、市場ごとに違う値は指定できない。呼ばれた時点で、その時刻より前の約定はすべて反映済み。
 - `ohlcv`、`ohlcvv`、`vap` は現在時刻以後の約定を含まない。`back_test` も同じ。
-- 全市場で売り気配と買い気配の初期値が得られるまでは、`on_tick` などを呼ばない（各市場とも最大500約定まで待つ）。
+- 全市場で売り気配と買い気配の初期値が得られるまでは、`on_tick` などを呼ばない。最初の500約定に買いか売りの一方しかない市場があれば、市場名を示すエラーで止まる。
+- `on_init` で出した注文は、この準備中にも約定する。残高にはその時点で反映し、`on_update` と `on_account_update` は準備が終わった時にまとめて呼ぶ。約定の時刻は `order.update_time` で分かる。
 
 ## 約定モデル
 
@@ -60,7 +61,7 @@ print(sessions["bitbank"].total_profit, sessions["bybit"].total_profit)
 | `cap_to_trade_volume` | True | 成行の約定を、到着後の約定の数量までに制限する |
 | `max_price_age_sec` | 0 | 最終約定がこれより古い市場への新規注文を `ValueError` で拒否する。0 は無効 |
 
-成行は到着後に同じ方向の約定が出たときに、その価格と `market_order_price_slip` で約定する。買いは買い約定だけを使う。残りは次の約定へ繰り越す。`market_order` の戻り値は `New` で、約定は `on_update` で受け取る。指値は到着した次の約定から対象になる。取消が届く前に約定することもある。一つの約定の数量を、自分の成行と指値で二重に使わない。
+成行は到着後に同じ方向の約定が出たときに、その価格と `market_order_price_slip` で約定する。買いは買い約定だけを使う。残りは次の約定へ繰り越す。`market_order` の戻り値は `New` で、約定は `on_update` で受け取る。指値は到着した次の約定から対象になる。取消が届く前に約定することもある。成行の未約定の残りと、まだ届いていない注文も取り消せる。一つの約定の数量を、自分の成行と指値で二重に使わない（`cap_to_trade_volume=False` では成行は約定の数量を超えて全量約定し、指値は残った数量だけ約定する）。
 
 `order_latency_ms=0, cap_to_trade_volume=False` にすると `back_test` と同じ約定になる。
 

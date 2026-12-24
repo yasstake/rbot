@@ -87,6 +87,8 @@ def evaluate_strategy_plan(plan: Dict[str, Any]) -> Dict[str, Any]:
         return dict(**check,status="not_evaluated")
     pair = plan["strategy"] == arbitrage.ENGINE
     symbol = arbitrage.label(plan) if pair else plan["symbol"]
+    # The same two markets in the other order are the same data.
+    swapped = arbitrage.label(dict(plan, legs=plan["legs"][::-1])) if pair else symbol
     venue = plan.get("exchange", "binance")
     if venue == "binance":
         plan = {k:v for k,v in plan.items() if k != "exchange"}
@@ -101,9 +103,9 @@ def evaluate_strategy_plan(plan: Dict[str, Any]) -> Dict[str, Any]:
         saved = db.execute("SELECT report FROM runs WHERE id=?",(run,)).fetchone()
         if saved:
             return summary(json.loads(saved[0]))
-        reused = db.execute("SELECT 1 FROM runs WHERE symbol=? AND start<? AND end>? "
+        reused = db.execute("SELECT 1 FROM runs WHERE symbol IN (?,?) AND start<? AND end>? "
                             "AND coalesce(json_extract(report, '$.plan.exchange'), 'binance')=?",
-                            (symbol,stop,plan["split"],venue)).fetchone()
+                            (symbol,swapped,stop,plan["split"],venue)).fetchone()
         if db.execute("SELECT count(*) FROM runs").fetchone()[0] >= 100:
             return dict(schema_version=1,status="inconclusive",reason="RUN_LIMIT")
         with tempfile.TemporaryDirectory() as tmp:
@@ -219,7 +221,7 @@ def compare_runs(base_run_id: str,candidate_run_id: str) -> Dict[str, Any]:
     divergence = None
     for x,y in zip_longest(left["orders"],right["orders"]):
         def key(o):
-            return o["timestamp_us"],o["side"],o.get("leg"),o["fills"][0]["trade_id"] if o["fills"] else None
+            return o["timestamp_us"],o["side"],o.get("leg"),o.get("size"),o["fills"][0]["trade_id"] if o["fills"] else None
         if not x or not y or key(x) != key(y):
             divergence = [o["order_id"] if o else None for o in (x,y)]
             break

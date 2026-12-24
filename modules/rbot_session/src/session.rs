@@ -535,6 +535,10 @@ impl Session {
                     order
                 } else if let Some(order) = self.sell_orders.get_item_by_id(order_id) {
                     order
+                } else if let Some(order) = self.simulation.as_ref().and_then(|sim| {
+                    sim.waiting().find(|o| o.order_id == order_id && o.status != OrderStatus::Canceled)
+                }) {
+                    order.clone()
                 } else {
                     log::error!("dummy_cancel_order: order not found: {}", order_id);
                     return Ok(Python::None(py));

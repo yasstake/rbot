@@ -223,7 +223,11 @@ class SpreadAgent:
         self.peak = max(self.peak, self.equity)
         self.drawdown = max(self.drawdown, (self.peak-self.equity)/self.peak)
 
-    def report(self):
+    def report(self, end):
+        # No print follows the last one, but an open leg stays open until the end.
+        if self.position["a"]+self.position["b"]:
+            self.unhedged_us += end-self.now
+            self.now = end
         return dict(orders=self.orders, completed=self.completed, fees=str(self.fees),
                     net_realized=str(self.realized),
                     unrealized=str(self.equity-self.capital-self.realized),
@@ -246,7 +250,7 @@ def replay(plan, markets, expected):
             Runner().back_test_multi(
                 markets=markets, agent=agent, start_time=begin, end_time=end, log_memory=False,
                 order_latency_ms=plan["latency_ms"] if real else 1, cap_to_trade_volume=real)
-            results[period][variant] = agent.report()
+            results[period][variant] = agent.report(end)
         for name in NAMES:
             counts[name] += agent.counts[name]
     if counts != expected:
@@ -261,7 +265,8 @@ def analyze_spread(legs: List[Dict[str, str]], start: str, end: str, from_us: in
     legs: two of {exchange, symbol, dataset_id}. ratio = price_a / (price_b * quote_rate), where
     quote_rate converts the quote currency of b into that of a. Sampled at each trade while both
     prices are at most max_price_age_us old. Trade prices are not executable quotes: bid/ask
-    spread, fees and depth are not included. IDs link to get_ticks."""
+    spread, fees and depth are not included. IDs link to get_ticks. Prices from before from_us
+    (within start, max 24h) still count while valid, so low, high and close may name such a trade."""
     errors = pair_errors(legs, quote_rate, {"exchange", "symbol", "dataset_id"})
     # Unlike a plan, a wrong scale is harmless here, so quote_rate may stay at 1.
     errors = [e for e in errors if e != "invalid:quote_rate" or not positive(quote_rate)]
@@ -275,9 +280,12 @@ def analyze_spread(legs: List[Dict[str, str]], start: str, end: str, from_us: in
     if max_price_age_us <= 0:
         raise ValueError("INVALID_PRICE_AGE")
 
+    # Prices still valid at from_us come from before it.
+    seed = max(first, from_us-min(max_price_age_us, 86400*SECOND))
+
     def tape(name, leg):
         for t, price, _, _, trade_id in ticks(leg["symbol"], start, end, leg["dataset_id"], full=True,
-                                              window=(from_us, to_us), exchange=leg["exchange"]):
+                                              window=(seed, to_us), exchange=leg["exchange"]):
             yield t, name, price, trade_id
 
     rate = float(quote_rate)
@@ -285,6 +293,9 @@ def analyze_spread(legs: List[Dict[str, str]], start: str, end: str, from_us: in
     rows = {}
     for t, name, price, trade_id in merge(*(tape(n, leg) for n, leg in zip(NAMES, legs)),
                                           key=lambda r: r[:2]):
+        if t < from_us:
+            last[name] = (t, price, trade_id)
+            continue
         begin = from_us+(t-from_us)//bucket_us*bucket_us
         row = rows.setdefault(begin, dict(from_us=begin, to_us=min(begin+bucket_us, to_us),
                                           trades=dict(a=0, b=0), samples=0, total=0.0))

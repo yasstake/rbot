@@ -6,7 +6,7 @@
 use super::*;
 use crate::Simulation;
 use pyo3::types::{PyDict, PyDictMethods, PyTuple};
-use rbot_lib::common::{date_string, DAYS, FLOOR_DAY};
+use rbot_lib::common::{date_string, OrderSide, DAYS, FLOOR_DAY};
 
 const MAX_LISTED_DAYS: usize = 10; // days named in one error message
 
@@ -176,6 +176,8 @@ impl Runner {
         let observe = has_method(agent, "on_backtest_trade");
         let started = NOW();
         let mut warming_up = true;
+        // Fills of on_init orders during the warm-up. The agent hears of them when it ends.
+        let mut held: Vec<(usize, Vec<Order>, Option<AccountCoins>)> = Vec::new();
         loop {
             py.check_signals()?;
             // Earliest trade first. Markets listed first win ties.
@@ -190,11 +192,47 @@ impl Runner {
             }
 
             if warming_up {
-                self.update_sessions(py, &venues, index, &trade);
-                venues[index].warmup_steps += 1;
-                warming_up = venues.iter().any(|v| {
-                    v.warmup_steps < MAX_WARMUP_STEPS && !v.session.borrow(py).is_initialized()
-                });
+                let events = self.update_sessions(py, &venues, index, &trade);
+                let venue = &mut venues[index];
+                venue.warmup_steps += 1;
+                {
+                    let mut session = venue.session.borrow_mut(py);
+                    if MAX_WARMUP_STEPS <= venue.warmup_steps && !session.is_initialized() {
+                        let side = if trade.order_side == OrderSide::Buy { "Sell" } else { "Buy" };
+                        anyhow::bail!("market '{}' has no {side} trade in its first {MAX_WARMUP_STEPS} \
+                            trades, so its bid and ask are not both known", venue.name);
+                    }
+                    let mut changed = false;
+                    for order in &events {
+                        changed |= session.update_psudo_account_by_order(order);
+                    }
+                    let account = if changed && self.has_account_update {
+                        let account = session.get_account();
+                        session.log_account(&account.extract_pair(&venue.config))?;
+                        Some(account)
+                    } else {
+                        None
+                    };
+                    if !events.is_empty() {
+                        held.push((index, events, account));
+                    }
+                }
+                warming_up = venues.iter().any(|v| !v.session.borrow(py).is_initialized());
+                if !warming_up {
+                    for (index, events, account) in held.drain(..) {
+                        let name = &venues[index].name;
+                        if self.has_on_update {
+                            for order in events {
+                                agent.call_method1("on_update", (&shared, name, order))?;
+                                self.on_update_count += 1;
+                            }
+                        }
+                        if let Some(account) = account {
+                            agent.call_method1("on_account_update", (&shared, name, account))?;
+                            self.on_account_update_count += 1;
+                        }
+                    }
+                }
                 continue;
             }
 
