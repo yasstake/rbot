@@ -45,7 +45,7 @@ PyPI 系の公開ジョブだけが `id-token: write` を持つ。GitHub Release
 | 0.5.0-alpha.2 | v0.5.0a2 | 不可 |
 | 0.5.0-beta.1 | v0.5.0b1 | 可 |
 | 0.5.0-rc.1 | v0.5.0rc1 | 可 |
-| 0.5.0 | v0.5.0 | 可 |
+| 0.5.1 | v0.5.1 | 可 |
 
 どのタグも GitHub Release と TestPyPI に公開する。タグだけでは PyPI に公開されない。
 
@@ -54,15 +54,15 @@ PyPI 系の公開ジョブだけが `id-token: write` を持つ。GitHub Release
 ```sh
 git switch main
 git pull --ff-only origin main
-python scripts/check-release.py --tag v0.5.0a2
-git tag -a v0.5.0a2 -m "rbot 0.5.0a2"
-git push origin refs/tags/v0.5.0a2
+python scripts/check-release.py --tag v0.5.1
+git tag -a v0.5.1 -m "rbot 0.5.1"
+git push origin refs/tags/v0.5.1
 ```
 
 TestPyPI には依存パッケージを探しに行かない。空の環境で対象 wheel だけを TestPyPI から取得し、通常の PyPI から依存を解決する。
 
 ```sh
-python -m pip download --index-url https://test.pypi.org/simple/ --no-deps --only-binary=:all: --dest preview rbot==0.5.0a2
+python -m pip download --index-url https://test.pypi.org/simple/ --no-deps --only-binary=:all: --dest preview rbot==0.5.1
 python scripts/test-release.py preview
 ```
 
@@ -70,7 +70,7 @@ python scripts/test-release.py preview
 
 ## PyPI に公開する
 
-ベータ版以降を TestPyPI で確認した後、GitHub Actions の **Publish to PyPI** を main から実行し、version に v を付けない版（例: 0.5.0b1）を入力する。
+ベータ版以降を TestPyPI で確認した後、GitHub Actions の **Publish to PyPI** を main から実行し、version に v を付けない版（例: 0.5.1）を入力する。
 
 1. main 以外からの実行、アルファ版、タグがない版、main に含まれないタグを拒否する。
 2. TestPyPI のファイルをダウンロードし、GitHub Release と名前と SHA-256 が全て一致することを `scripts/fetch-release.py` で確かめる。再ビルドはしない。TestPyPI への公開が失敗した版は公開できない。

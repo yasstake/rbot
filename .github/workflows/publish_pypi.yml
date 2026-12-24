@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Version to publish, without v (for example 0.5.0b1). Test it from TestPyPI first.'
+        description: 'Version to publish, without v (for example 0.5.1). Test it from TestPyPI first.'
         required: true
         type: string
 
