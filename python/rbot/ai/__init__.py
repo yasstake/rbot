@@ -71,6 +71,12 @@ def list_markets(exchange: str, category: str = "spot", symbol: Optional[str] = 
     return result
 
 
+# What to do about an error. An AI that skipped get_data_coverage starts here.
+HINTS = dict.fromkeys(("STALE_DATASET", "INCOMPLETE_DATA"),
+                      ": call get_data_coverage for the same exchange, symbol and dates. If it returns "
+                      "suggested_commands, show them to the user to run and wait. Then use its dataset_id.")
+
+
 def _public_tool(fn):
     @wraps(fn)
     def public(**kwargs):
@@ -79,7 +85,7 @@ def _public_tool(fn):
         except ValueError as exc:
             code = str(exc)
             if code.isidentifier() and code.isupper():
-                raise ValueError(code) from None
+                raise ValueError(code + HINTS.get(code, "")) from None
             raise ValueError("INVALID_REQUEST") from None
         except Exception:
             raise ValueError("RESEARCH_TOOL_FAILED") from None
@@ -148,6 +154,10 @@ def main():
         print(json.dumps({"error": str(exc)}), file=sys.stderr)
         raise SystemExit(2)
     print(json.dumps(result, allow_nan=False))
+    if args.command in ("sync", "index_history"):
+        # For the person at the terminal. stdout stays JSON only.
+        print("%d of %d days are ready. Data folder: %s" % (
+            result["verified_days"], len(result["days"]), result["saved_to"]), file=sys.stderr)
 
 
 # At the end, because it uses the names above. For the user's Python: from rbot.ai import scan_trades

@@ -46,6 +46,7 @@ python -m pip install "rbot>=0.5.1"
 - 約定が一度に大量に届くと、ライブの実行が止まる問題を修正
 - `rbot-ai` の日付指定は end の日を含む（0.4.0a1 では含まなかった）
 - Python 3.8 の対応を終了し、Polars 1.30 以上を必須に変更。古い Polars で `session.ohlcv` がエラーになる問題を防ぐため
+- `back_test` で約定のない日があると警告し、取得コマンドを表示
 - Intel Mac 用のビルド済みパッケージを終了
 
 ## 0.4 系の変更点
@@ -161,6 +162,8 @@ market.download(
     verbose=True    # print progress
 )
 ```
+
+It prints the folder of the stored data when it finishes. `rbot-ai sync` does the same, and adds it to its JSON output as `saved_to`.
 
 ### get OHLCV data
 
@@ -337,6 +340,8 @@ session = runner.back_test(
                 verbose=True     # verbose to print progress.
             )
 ```
+
+Days that are not stored are skipped with a `UserWarning`, and a market without any stored trades is an error. For Binance spot, Bitbank spot, and Bybit spot and linear, both show the `rbot-ai sync` command that downloads the missing days.
 
 ### backtest on several markets
 

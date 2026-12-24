@@ -10,6 +10,8 @@ from datetime import datetime, timezone
 from decimal import Decimal
 from pathlib import Path
 
+import pyarrow as pa
+import pyarrow.parquet as pq
 from rbot import Bitbank, Hyperliquid, OrderSide, OrderStatus, Runner, set_data_root
 
 SEC = 1_000_000
@@ -406,6 +408,52 @@ class MultiMarketTest(unittest.TestCase):
         self.assertEqual(Runner().feed_stats, {})
         sessions = self.run_multi(Recorder(), end_time=START + DAY)
         self.assertEqual([s.stream_ready for s in sessions.values()], [True, True])
+
+    def test_missing_days_come_with_a_command(self):
+        import warnings
+        class Counter:
+            ticks = 0
+            def on_tick(self, session, side, price, size):
+                self.ticks += 1
+        def run(**period):
+            agent = Counter()
+            with warnings.catch_warnings(record=True) as caught:
+                warnings.simplefilter("always")
+                Runner().back_test(exchange=self.bitbank, market=market, agent=agent, **period)
+            return agent.ticks, [str(w.message) for w in caught]
+        with temporary_directory() as root:
+            set_data_root(root)
+            try:
+                market = self.bitbank.open_market("XRP/JPY")
+                day = lambda n: datetime.fromtimestamp((START + n * DAY) / SEC, timezone.utc)
+                command = """rbot-ai sync '{"exchange": "bitbank", "symbol": "XRP/JPY", "start": "%s", "end": "%s"}'"""
+                wanted = command % (day(0).date(), day(1).date())
+                period = dict(start_time=START, end_time=START + 2 * DAY)
+                with self.assertRaisesRegex(RuntimeError, "no trades of this market are stored") as error:
+                    run(**period)
+                self.assertIn(wanted, str(error.exception))
+                self.assertIn("(data folder: " + root, str(error.exception))
+                with self.assertRaisesRegex(RuntimeError, '"start": "YYYY-MM-DD"'):
+                    run()
+                with self.assertRaisesRegex(RuntimeError, "'x' lacks 2 day") as error:
+                    self.run_multi(Recorder(), {"x": (self.bitbank, market)}, end_time=START + 2 * DAY)
+                self.assertIn(wanted, str(error.exception))
+                folder = next(Path(root).rglob("ARCHIVE"))
+                rows = 100
+                pq.write_table(pa.table(dict(
+                    timestamp=[START + i * SEC for i in range(rows)], order_side=["Buy", "Sell"] * (rows // 2),
+                    price=[100.0, 99.0] * (rows // 2), size=[1.0] * rows, id=list(map(str, range(rows))))),
+                    folder / f"xrp_jpy-{day(0):%Y%m%d}.parquet")
+                market = self.bitbank.open_market("XRP/JPY")
+                ticks, messages = run(start_time=START, end_time=START + DAY)
+                self.assertEqual((ticks > 0, messages), (True, []))
+                self.assertEqual(run(), (ticks, []))
+                same, messages = run(start_time=START - DAY, end_time=START + 3 * DAY)
+                self.assertEqual((same, len(messages)), (ticks, 1))
+                self.assertIn("not stored, 3 day(s): ", messages[0])
+                self.assertIn(command % (day(-1).date(), day(2).date()), messages[0])
+            finally:
+                set_data_root(self.root)
 
     def test_clock_interval_must_agree(self):
         class Agent(Recorder):

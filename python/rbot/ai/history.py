@@ -16,6 +16,7 @@ from . import VENUES, page
 from .venues import DAY, index_day
 
 NEXT_STEP = ("Show suggested_commands to the user and ask them to run these in a terminal, then wait. "
+             "Each command prints the folder it saved to. "
              "Do not run them, and do not fetch the data another way.")
 
 
@@ -98,7 +99,8 @@ def _index(symbol, start, end, max_bytes, exchange):
         tmp = path.with_suffix(".index.%d" % os.getpid())
         tmp.write_text(json.dumps(record))
         tmp.replace(path.with_suffix(".index.json"))
-    return get_data_coverage(symbol, start, end, exchange)
+    # CLI only. get_data_coverage itself is a tool, and shows no local path.
+    return dict(get_data_coverage(symbol, start, end, exchange), saved_to=str(folder))
 
 
 def get_data_coverage(symbol: str, start: str, end: str, exchange: str = "binance") -> Dict[str, Any]:
@@ -217,7 +219,8 @@ def _frames(info, symbol, exchange, first, begin, until):
 
 def exact(size):
     """Sizes as decimals that add up without rounding errors. Casting floats directly cuts 2.51
-    to 2.5099999999 in older Polars, and is inexact for large sizes in every version."""
+    to 2.5099999999 in older Polars, and is inexact for large sizes in every version. Keeps 10 decimals; the supported exchanges use
+    at most 8 (size_unit of the market catalog)."""
     import polars as pl
     kind = pl.Decimal(38, 10)
     # Text gives the written number. Older versions cannot parse 1e-08, which the cast handles.

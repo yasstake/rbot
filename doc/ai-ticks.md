@@ -29,7 +29,7 @@ rbot-ai index_history '{"symbol":"BTC/USDT","start":"2025-01-03","end":"2025-01-
 
 日付（YYYY-MM-DD）で指定する期間は、どのコマンドとツールでも start の UTC 0時から end の翌日 UTC 0時まで。end の日も丸ごと含む。1日分なら start と end を同じ日にする。end に指定できるのは UTC の前日まで。from_us と to_us のようなマイクロ秒の整数は時刻の指定で、to_us ちょうどは含まない。0.4.0a1 では end の日を含まなかったため、以前のコマンドや計画の end は1日前に直す。
 
-不足分を取得する場合に限り、CLI で次を実行する。Binance の sync は既存の [repair_data](archive-repair.md) で欠損・異常日を取得する。旧形式の unverified は自動交換しない。max_bytes は銘柄別の取得開始前の停止目安で、最終日の取得やバックアップにより超過し得る。自動スケジュールは設定しない。
+不足分を取得する場合に限り、CLI で次を実行する。Binance の sync は既存の [repair_data](archive-repair.md) で欠損・異常日を取得する。旧形式の unverified は自動交換しない。終了時に、検証できた日数と保存先のフォルダーを標準エラー出力に表示し、標準出力の JSON には saved_to として入れる。max_bytes は銘柄別の取得開始前の停止目安で、最終日の取得やバックアップにより超過し得る。自動スケジュールは設定しない。
 
 ```sh
 rbot-ai sync '{"symbol":"BTC/USDT","start":"2025-01-03","end":"2025-01-04","max_bytes":10000000000}'
@@ -99,6 +99,7 @@ rbot で足りない場合は、別の方法を使う前に、足りない点を
 ### 調査手順
 
 1. get_data_coverage に index_history と同じ引数を渡す。日ごとの件数・先頭と末尾の ID・検査状態を確認し、dataset_id を取得する。未取得や未索引の日があれば、suggested_commands に利用者がターミナルで実行する sync または index_history のコマンドを連続する日ごとにまとめて返す。MCP サーバーは取得を行わず、AI にもコマンドを実行させない。コマンドがあるときは、利用者に見せて待つよう AI に伝える next_step も付く。実行後に get_data_coverage を呼び直す。これらのコマンドで直らない日（Binance の unverified や cross_day_id_gap、Bybit・Bitbank の既存の異常ファイルなど）は needs_review に返す。Binance のみ日をまたぐ ID の連続性も検査する（id_continuity_checked）。Bitbank の ID には飛び番があり、Bybit 無期限は文字列 ID を使う。Bybit 現物は日次 CSV の行 ID を YYYYMMDD:ID として扱う。ローカルの検査で配信元の完全性までは保証できない。
+   確認を省いて分析ツールを呼んだ場合や、期間内に未検証の日がある場合は、get_data_coverage を呼ぶよう伝える STALE_DATASET か INCOMPLETE_DATA のエラーになる。
 2. 同じ exchange、symbol、start、end、dataset_id に from_us と to_us を加える。たとえば 2025-01-03 00:00 UTC の最初の1分は 1735862400000000 以上、1735862460000000 未満。ティック照会は一度に最大24時間。
 3. 次のツールで範囲を絞る。全件をモデルに渡さずに集計できる。生の約定、ティック足、出来高足は next_after_id を次の after_id に指定し、ほかの条件を固定して続きから読む。
 

@@ -7,12 +7,11 @@
 use super::*;
 use crate::Simulation;
 use pyo3::types::{PyDict, PyDictMethods, PyTuple};
-use rbot_lib::common::{date_string, OrderSide, DAYS, FLOOR_DAY};
+use rbot_lib::common::OrderSide;
 
 mod live;
 pub(super) use live::FeedStats;
 
-const MAX_LISTED_DAYS: usize = 10; // days named in one error message
 
 /// The fill model from the arguments of `back_test_multi` and `dry_run_multi`.
 pub(super) fn simulation(latency_ms: i64, cap_to_trade_volume: bool, max_price_age_sec: f64) -> anyhow::Result<Simulation> {
@@ -216,20 +215,10 @@ impl Runner {
         // A day held by only one market would be replayed as if the other had stopped.
         let mut gaps = Vec::new();
         for (name, _, market) in &entries {
-            let held: Vec<MicroSec> =
-                market.call_method1("archive_dates", (start_time, end_time - 1))?.extract()?;
-            let mut missing = Vec::new();
-            let mut day = FLOOR_DAY(start_time);
-            while day < end_time {
-                if !held.contains(&day) {
-                    missing.push(date_string(day));
-                }
-                day += DAYS(1);
-            }
+            let missing = missing::missing_days(market, start_time, end_time)?;
             if !missing.is_empty() {
-                let more = if MAX_LISTED_DAYS < missing.len() { ", ..." } else { "" };
-                gaps.push(format!("'{name}' lacks {} day(s): {}{more}", missing.len(),
-                    missing[..missing.len().min(MAX_LISTED_DAYS)].join(", ")));
+                gaps.push(format!("'{name}' lacks {}. {}", missing::list_days(&missing),
+                    missing::how_to_download(market, &missing)?));
             }
         }
         anyhow::ensure!(gaps.is_empty(), "archive is incomplete: {}", gaps.join("; "));
@@ -361,7 +350,10 @@ impl Runner {
             }
             if account_changed && self.has_account_update {
                 let account = session.get_account();
-                session.log_account(&account.extract_pair(&venue.config))?;
+                // Keep the error of the agent. Ctrl-C must still return the sessions.
+                if let Err(e) = session.log_account(&account.extract_pair(&venue.config)) {
+                    log::error!("could not log the account of '{}': {e}", venue.name);
+                }
             }
         }
         called?;

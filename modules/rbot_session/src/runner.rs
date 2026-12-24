@@ -22,6 +22,7 @@ use rbot_lib::{
 
 use rbot_server::start_board_server;
 
+mod missing;
 mod multi;
 
 /// Live runs in tests depend on time, and `run` keeps the GIL while it waits.
@@ -143,8 +144,9 @@ impl Runner {
     ///
     /// `market` comes from `exchange.open_market(symbol)`. `start_time` and `end_time` are UTC
     /// microseconds. The replay covers whole UTC days: every stored day the period touches, so
-    /// an `end_time` at midnight adds that day. Days that are not stored are skipped without an
-    /// error, so check the data first. 0 means from the first or to the last stored day. Returns the `Session`.
+    /// an `end_time` at midnight adds that day. Days that are not stored are skipped with a
+    /// `UserWarning` that names them and the command to download them. Show it to the user.
+    /// 0 means from the first or to the last stored day. Returns the `Session`.
     ///
     /// `session.total_profit` is realized profit after fees, in the quote currency, so do not
     /// subtract fees again. `session.profit` is before fees. The rates are `maker_fee` and
@@ -190,6 +192,7 @@ impl Runner {
         self.update_market_info(market)?;
         self.update_agent_info(agent)?;
         self.check_requirements(exchange, agent, false, true)?;
+        missing::check_period(market, start_time, end_time, execute_time)?;
 
         let (start_time, end_time, receiver) =
             Self::open_backtest_receiver(market, start_time, end_time)?;

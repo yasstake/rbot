@@ -45,7 +45,7 @@ print(sessions["bitbank"].total_profit, sessions["bybit"].total_profit)
 
 ## 時刻とデータ
 
-- 期間は `start_time` 以上 `end_time` 未満。両方必須。期間内の UTC の各日のアーカイブが全市場にそろっていなければ、足りない日を示して開始前に止まる。`back_test` は日単位で再生するが、こちらは指定時刻で切る。
+- 期間は `start_time` 以上 `end_time` 未満。両方必須。期間内の UTC の各日のアーカイブが全市場にそろっていなければ、足りない日と取得コマンドを示して開始前に止まる。`back_test` は日単位で再生するが、こちらは指定時刻で切る。
 - 同時刻の約定は `markets` に書いた順に渡す。同じ入力なら結果も同じになる。
 - すべての `Session` の `timestamp` は合流後の時刻に進む。`last_trade_time` と `price_age_sec` で、その市場の最終約定からの経過を確認できる。
 - `on_clock` は全市場で共通。間隔は `on_init` で `clock_interval_sec` に設定し、市場ごとに違う値は指定できない。呼ばれた時点で、その時刻より前の約定はすべて反映済み。

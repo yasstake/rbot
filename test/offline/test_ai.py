@@ -640,17 +640,26 @@ class Local(unittest.TestCase):
         self.assertEqual([r["exchange"] for r in info["items"]], ["bybit", "binance"])
         self.assertEqual((info["items"][0]["production"], info["items"][0]["first_day"]), (False, None))
         self.assertEqual(info["items"][1]["archive_days"], 2)
+        self.assertNotIn("next_step", info)
         first = get_storage_info(limit=1)
         self.assertEqual((first["items"], first["next_offset"]), (info["items"][:1], 1))
         with temporary_directory() as empty:
             rbot.set_data_root(os.path.join(empty, "unused"))
             info = get_storage_info()
             self.assertEqual((info["exists"], info["total_bytes"], info["items"]), (False, 0, []))
+            self.assertIn("get_data_coverage", info["next_step"])
             self.assertFalse(os.path.exists(rbot.get_data_root()))
 
     def test_history(self):
         self.assertEqual(self.info["verified_days"], 2)
-        self.assertEqual(sync(**DATES)["dataset_id"], self.query["dataset_id"])
+        saved = sync(**DATES)
+        self.assertEqual(saved["dataset_id"], self.query["dataset_id"])
+        self.assertEqual(saved["saved_to"], str(self.path.parent))
+        self.assertNotIn("saved_to", get_data_coverage(**DATES))  # an MCP tool
+        done = subprocess.run([sys.executable, "-I", "-m", "rbot.ai", "index_history", json.dumps(DATES)],
+                              capture_output=True, text=True, env=dict(os.environ, RBOT_DB_ROOT=self.tmp.name))
+        self.assertEqual(json.loads(done.stdout.splitlines()[-1])["verified_days"], 2)
+        self.assertIn("2 of 2 days are ready. Data folder: " + str(self.path.parent), done.stderr)
         self.assertEqual(get_ohlcv(**self.query,limit=1)["items"][0]["volume"],"3.0")
         result = analyze_market(**self.query, timezone_name="Asia/Tokyo")
         self.assertEqual(sum(r["count"] for r in result["items"] if r["weekend"]),33)
@@ -916,6 +925,11 @@ class Local(unittest.TestCase):
                 tape = await client.call_tool("get_ticks",dict(**self.query,from_us=first,to_us=first+2))
                 body = tape.structuredContent
                 self.assertEqual([t["trade_id"] for t in body.get("result",body)["items"]],["0","1"])
+                # An AI that skipped get_data_coverage is told to call it.
+                for args in (dict(self.query, dataset_id="0"), dict(self.query, end="2025-01-06")):
+                    stale = await client.call_tool("get_ohlcv", args)
+                    self.assertTrue(stale.isError)
+                    self.assertRegex(stale.content[0].text, "STALE_DATASET: call get_data_coverage .*suggested_commands")
                 self.assertEqual("evaluate_strategy_plan" in names, enabled)
                 storage = await client.call_tool("get_storage_info", {})
                 body = storage.structuredContent
