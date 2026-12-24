@@ -107,6 +107,13 @@ class Local(unittest.TestCase):
         self.assertAlmostEqual(float(high["high"]["ratio"]), 1.005)
         self.assertEqual(high["trades"], dict(a=12, b=12))
         self.assertEqual(high["close"]["trade_ids"], dict(a="bitbank-0-371", b="bybit-0-371"))
+        # Only b trades in this window. The price of a from just before it is still valid.
+        now, = analyze_spread(legs, **dates, from_us=half+500_000, to_us=half+1_500_000, quote_rate="150")["items"]
+        self.assertEqual((now["trades"], now["samples"]), (dict(a=0, b=1), 1))
+        self.assertEqual(now["close"]["trade_ids"], dict(a="bitbank-0-360", b="bybit-0-360"))
+        now, = analyze_spread(legs, **dates, from_us=half+500_000, to_us=half+1_500_000, quote_rate="150",
+                              max_price_age_us=999_999)["items"]
+        self.assertEqual((now["trades"], now["samples"], now["close"]), (dict(a=0, b=1), 0, None))
         with self.assertRaisesRegex(ValueError, "STALE_DATASET"):
             analyze_spread([dict(legs[0], dataset_id="x"), legs[1]], **dates, from_us=first, to_us=first+1)
         with self.assertRaisesRegex(ValueError, "INVALID_LEGS"):
@@ -161,6 +168,27 @@ class Local(unittest.TestCase):
         compared = compare_runs(run, costly["run_id"])
         self.assertIsNone(compared["first_order_difference"])
         self.assertLess(Decimal(compared["delta"]["net_realized"]), 0)
+        # A size that fills in the same prints is still another order.
+        smaller = evaluate_strategy_plan(dict(plan, quantity="0.009"))
+        self.assertEqual(compare_runs(run, smaller["run_id"])["first_order_difference"], ["1", "1"])
+        # Another spelling of the same size is not.
+        same = evaluate_strategy_plan(dict(plan, quantity="0.010"))
+        self.assertNotEqual(same["run_id"], run)
+        self.assertIsNone(compare_runs(run, same["run_id"])["first_order_difference"])
+        # The same two markets in the other order are not new data.
+        swapped = evaluate_strategy_plan(dict(plan, legs=plan["legs"][::-1], quote_rate="0.006666666667"))
+        self.assertEqual(swapped["status"], "exploratory_only")
+
+    def test_unhedged_time_runs_to_the_end(self):
+        from decimal import Decimal
+        from rbot.ai.arbitrage import SpreadAgent
+        leg = dict(fee_bps=0, slippage_bps=0)
+        plan = dict(quantity="1", capital="1000", max_price_age_sec=1, legs=[leg, leg])
+        for sold, expected in [(0, 7), (-1, 2)]:
+            agent = SpreadAgent(plan, costs=False)
+            agent.position.update(a=Decimal(1), b=Decimal(sold))
+            agent.now, agent.unhedged_us = 5_000_000, 2_000_000
+            self.assertEqual(Decimal(agent.report(10_000_000)["unhedged_seconds"]), expected)
 
     def test_observer(self):
         seen = []

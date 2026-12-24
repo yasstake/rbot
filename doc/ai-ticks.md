@@ -169,7 +169,7 @@ validate_strategy_plan に次の JSON を渡す。Bitbank・Bybit の現物で�
 
 同じコインの2市場を対象にする。それぞれ同じ期間で get_data_coverage を呼び、dataset_id を取得しておく。
 
-analyze_spread は両市場の直近の約定価格を時刻順に比べ、最大200区間（最大24時間）の比率を返す。ratio は `価格a ÷（価格b × quote_rate）`。両方の価格が max_price_age_us 以内のときだけ集計し、low、high、close には根拠の約定 ID を付ける。約定価格の比較なので、気配の差、手数料、数量は含まない。
+analyze_spread は両市場の直近の約定価格を時刻順に比べ、最大200区間（最大24時間）の比率を返す。ratio は `価格a ÷（価格b × quote_rate）`。両方の価格が max_price_age_us 以内のときだけ集計し、low、high、close には根拠の約定 ID を付ける。from_us の直前の価格も、期限内なら使う（期間 start 以後、最大24時間前まで。件数 trades には数えない）。約定価格の比較なので、気配の差、手数料、数量は含まない。
 
 ```json
 {
@@ -204,7 +204,7 @@ analyze_spread は両市場の直近の約定価格を時刻順に比べ、最�
 - capital は1番目の市場の決済通貨建て。決済通貨が違うときは quote_rate（2番目の通貨1単位が1番目の通貨でいくらか）が必要。期間中は一定とみなすため、為替の変動による損益は含まない。
 - 約定は [back_test_multi](multi-market-backtest.md) のモデルを使い、latency_ms と約定数量の上限を適用する。slippage_bps は銘柄別の既定スリッページに上乗せする。売る側は在庫または証拠金がある前提。資金調達料、借入費用、送金は含まない。
 - 結果の candidate が条件どおりの検証、base は手数料、slippage_bps、数量上限なし、遅延1ミリ秒の理想的な場合。差が執行の影響になる。max_unhedged_size と unhedged_seconds は、片側だけ約定していた最大数量と合計時間。
-- 期間ごとに資産、ポジション、基準を最初から作り直す。評価期間で candidate の利益がプラス、min_trades 回以上完了、最大下落率が許容内なら historical_criteria_met。以前の実行と評価期間が重なれば exploratory_only。
+- 期間ごとに資産、ポジション、基準を最初から作り直す。評価期間で candidate の利益がプラス、min_trades 回以上完了、最大下落率が許容内なら historical_criteria_met。以前の実行と評価期間が重なれば exploratory_only（a と b を入れ替えても同じ市場の組として扱う）。
 - trace_order の注文は leg（a は1番目、b は2番目の市場）と、判断時の価格と経過時間を持つ。
 - 仮想約定が各条件・期間で1万件を超えると、結果は inconclusive、reason は FILL_LIMIT になる。entry_bps を上げるか期間を短くする。
 - 約定が多い市場は時間がかかる。制限時間を超えたら期間を短くするか、RBOT_AI_LONG_REPLAY=1 で起動する。

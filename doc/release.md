@@ -9,7 +9,7 @@ GitHub Actions の **Build and publish Python distributions** で **Run workflow
 [release_build.yml](../.github/workflows/release_build.yml) は Linux x86_64、Windows x64、macOS Intel、macOS Apple Silicon の wheel をソース配布物から作る。CPython 3.8 以降の通常の GIL 付き ABI を対象にし、インストール試験は CPython 3.12 で実施する。ソース配布物は Linux ビルド分を使う。
 
 1. 各 OS でビルドし、部品表のローカルパスと連絡先を除去して wheel の RECORD を再作成する。
-2. 作成済み wheel を別々の空の仮想環境に`rbot` と `rbot[ai]` でインストールし、依存関係、バージョン、CLI、オフラインテスト、MCP 接続を確認する。
+2. 作成済み wheel を別々の空の仮想環境に`rbot` と `rbot[ai]` でインストールし、依存関係、バージョン、MCP SDK の有無、CLI のヘルプを確認する。オフラインテストと MCP の接続試験は `rbot` の環境だけで行う。
 3. 4種類の wheel とソース配布物のファイル構成・バージョン・プラットフォームを照合し、Twine と Gitleaks を実行する。検査後の成果物は `verified-distributions`。
 4. タグ push の場合だけ、検査済み成果物を再ビルドせず公開する。`github-release` ジョブは同名の GitHub Release を作成して wheel とソース配布物を添付する（a・b・rc は prerelease 扱い）。TestPyPI と PyPI の設定や成否には依存しない。README、`doc/ai-ticks.md`、`doc/pypi.md` の導入手順にはバージョンを書いているため、新しい版では更新する。
 
