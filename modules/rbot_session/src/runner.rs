@@ -768,7 +768,7 @@ impl Runner {
         } else {
             None
         };
-        let receive = || {
+        let next_event = || {
             let Some(feed) = &private else { return receiver.recv(); };
             loop {
                 crossbeam_channel::select! {
@@ -780,6 +780,14 @@ impl Runner {
                     }
                 }
             }
+        };
+        // A back test ends with its data. A live run that stops receiving is a failure:
+        // returning normally would hide that open orders and positions are left unattended.
+        let backtest = self.execute_mode == ExecuteMode::BackTest;
+        let receive = || match next_event() {
+            Ok(message) => Ok(Some(message)),
+            Err(_) if backtest => Ok(None),
+            Err(_) => Err(anyhow::anyhow!("market data stream closed unexpectedly")),
         };
 
         let py_session = self.create_session(exchange, market, client_mode, log_memory, log_file)?;
@@ -802,7 +810,7 @@ impl Runner {
 
         // warm up loop
         let mut warm_up_step: i64 = 1;
-        while let Ok(message) = receive() {
+        while let Some(message) = receive()? {
             observe_trade(&message)?;
             self.execute_message_update_session(&py_session, &message)?;
 
@@ -823,7 +831,7 @@ impl Runner {
         let mut remain_time: i64 = 0;
         let loop_start_time = NOW();
 
-        while let Ok(message) = receive() {
+        while let Some(message) = receive()? {
             //------- MAIN LOOP ---------
             observe_trade(&message)?;
             self.execute_message(&py_session, agent, &message, interval_sec)?;

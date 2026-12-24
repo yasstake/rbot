@@ -108,3 +108,57 @@ def on_tick(session, *args):
         }
     });
 }
+
+/// A live run must not look finished when its market data ends.
+#[test]
+fn a_live_run_reports_the_end_of_its_market_data() {
+    Python::initialize();
+    Python::attach(|py| {
+        let mock = PyModule::from_code(
+            py,
+            c"
+production = False
+enable_order_with_my_own_risk = False
+ticks = 0
+market_stream_ready = user_stream_ready = True
+def get_open_orders(config): return []
+def on_tick(session, *args):
+    global ticks
+    ticks += 1
+",
+            c"closed.py",
+            c"closed_mock",
+        )
+        .unwrap();
+        let mut config = MarketConfig::default();
+        config.trade_symbol = "CLOSED_TEST".into();
+        mock.add("config", config).unwrap();
+        for (mode, prints) in [
+            (ExecuteMode::BackTest, 3),
+            (ExecuteMode::Dry, 3),
+            (ExecuteMode::Real, 3),
+            // Closed during the warm-up.
+            (ExecuteMode::Dry, 0),
+        ] {
+            mock.setattr("ticks", 0).unwrap();
+            let (tx, rx) = crossbeam_channel::unbounded();
+            for i in 0..prints {
+                tx.send(MarketMessage::Trade(Trade::new(SEC(100 + i), OrderSide::Sell, dec!(100), dec!(1),
+                    LogStatus::UnFix, &i.to_string()))).unwrap();
+            }
+            drop(tx);
+            let mut runner = Runner::new();
+            runner.execute_mode = mode.clone();
+            runner.update_agent_info(&mock).unwrap();
+            let result = runner.run(&mock, &mock, &rx, &mock, false, true, None, &mut |_, _| {});
+            if mode == ExecuteMode::BackTest {
+                result.unwrap();
+            } else {
+                let error = result.unwrap_err().to_string();
+                assert!(error.contains("market data stream closed"), "{error}");
+            }
+            // The first print is the warm-up.
+            assert_eq!(mock.getattr("ticks").unwrap().extract::<i64>().unwrap(), (prints - 1).max(0));
+        }
+    });
+}
