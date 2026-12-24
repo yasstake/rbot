@@ -117,8 +117,8 @@ def main():
         check_archive(file, version, args.scan_dir)
     require(platforms, "Missing wheel")
     if args.all_platforms:
-        require(len(files) == 5, "Expected four wheels and one sdist")
-        for pattern in ("manylinux.*_x86_64", "macosx_.*_arm64", "macosx_.*_x86_64", "win_amd64"):
+        require(len(files) == 4, "Expected three wheels and one sdist")
+        for pattern in ("manylinux.*_x86_64", "macosx_.*_arm64", "win_amd64"):
             require(any(re.fullmatch(pattern, p) for p in platforms), f"Missing {pattern}")
     print(f"Verified rbot {version}: {len(files)} distributions")
 

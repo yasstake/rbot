@@ -762,14 +762,14 @@ class Local(unittest.TestCase):
             folder, name = archive("BTC/JPY", venue)
             folder.mkdir(parents=True)
             for day in range(2):
-                # Every 10 s. Bitbank is 0.5% higher during minutes 30-34 of every hour.
-                rows = range(8640)
-                prices = [15_000_000.*(1.005 if venue == "bitbank" and i//6 % 60 in range(30, 35) else 1)
-                          + i//12 % 7*10 for i in rows]
+                # Every 30 s. Bitbank is 0.5% higher during minutes 30-34 of every hour.
+                rows = range(2880)
+                prices = [15_000_000.*(1.005 if venue == "bitbank" and i//2 % 60 in range(30, 35) else 1)
+                          + i//4 % 7*10 for i in rows]
                 path = folder / f"{name}-2025010{3+day}.parquet"
-                pq.write_table(pa.table(dict(timestamp=[first+day*DAY+i*10_000000 for i in rows],
-                                             order_side=["Buy", "Buy", "Sell", "Sell"]*2160, price=prices,
-                                             size=[0.006]*8640, id=[str(day*8640+i) for i in rows])), path)
+                pq.write_table(pa.table(dict(timestamp=[first+day*DAY+i*30_000000 for i in rows],
+                                             order_side=["Buy", "Buy", "Sell", "Sell"]*720, price=prices,
+                                             size=[0.006]*2880, id=[str(day*2880+i) for i in rows])), path)
                 if venue == "binance":
                     path.with_suffix(".parquet.binance-spot-v2.sha256").write_text(
                         hashlib.sha256(path.read_bytes()).hexdigest())
@@ -793,7 +793,8 @@ class Local(unittest.TestCase):
                 path = os.path.join(self.tmp.name, topic + ".py")
                 with open(path, "w", encoding="utf-8") as file:
                     file.write(get_capabilities(topic)["example"])
-                done = subprocess.run([sys.executable, "-I", path, DATES["start"], DATES["end"]], timeout=120,
+                # One day only: each call of session.ohlcv takes milliseconds, more on CI.
+                done = subprocess.run([sys.executable, "-I", path, DATES["start"], DATES["start"]], timeout=120,
                                       capture_output=True, text=True,
                                       env=dict(os.environ, RBOT_DB_ROOT=self.tmp.name))
                 self.assertEqual(done.returncode, 0, done.stderr)

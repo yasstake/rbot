@@ -40,6 +40,10 @@ Bybit と Bitbank は ID の飛びだけで欠落を判定できません。古�
 - WebSocket は Ping/Pong を含む受信が65秒途絶えると切断扱いになります。Bitbank の口座配信には PubNub の接続状態を使います。
 - 切断を検知すると ready が false になり、1秒から最大30秒まで待ち時間を倍増させて再接続します。認証と購読を再確認し、公開配信では板を再構築してから ready に戻ります。
 - Real の Session は指値・成行の新規注文前にも両方の状態を検査します。切断中も取消と状態照合は試行できます。取引所オブジェクトを直接呼ぶ REST 注文はこの Session の検査対象外です。
+- 公開配信は、購読ごとに上限のない待ち行列で渡します。約定が急に増えたり Agent の処理が遅れたりしても、プロセス内で約定を失いません。
+- `dry_run` と `real_run` は、約定の有無にかかわらず約1秒ごとに配信の状態と Ctrl-C を確認します。再接続中（`market_stream_ready` が false、`market_stream_alive` が true）は復旧を待ちます。配信の処理そのものが終わり、再接続しない場合（`market_stream_alive` が false）は `stream ended and will not reconnect` で停止します。Real では口座配信（`user_stream_alive`）も確認します。
+- 約定が届かなくても、`execute_time` を過ぎれば終了します。
+- `client=True` の Dry は、配信元が別プロセスなので、その終了を検知できません。
 - 再接続中に欠落した注文通知の自動復元は行いません。未確認注文の扱いは[注文状態管理](order-lifecycle.md)を参照してください。
 
 ## 口座通知と UDP

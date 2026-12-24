@@ -20,7 +20,7 @@ list_markets の ai_history_supported と ai_strategy_supported（spot_breakout_
 [uv](https://docs.astral.sh/uv/getting-started/installation/) で導入する例。仮想環境の作成と Rust は不要。MCP のライブラリも入る。pip での導入、対応環境、ソースからの導入は [インストール手順](../README.md#インストール) を参照。
 
 ```sh
-uv tool install --python 3.12 --find-links https://github.com/yasstake/rbot/releases/expanded_assets/v0.5.0a1 rbot==0.5.0a1
+uv tool install --python 3.12 --find-links https://github.com/yasstake/rbot/releases/expanded_assets/v0.5.0a2 rbot==0.5.0a2
 rbot-ai list_markets '{"exchange":"binance","symbol":"BTC/USDT"}'
 rbot-ai index_history '{"symbol":"BTC/USDT","start":"2025-01-03","end":"2025-01-04"}'
 ```
