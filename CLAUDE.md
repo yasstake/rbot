@@ -92,6 +92,7 @@ pytest -v test/
 - **Market**: API and database wrapper for specific trading pairs per exchange
 - **Runner**: Orchestrates session execution across different modes (backtest/dry_run/production)
 - **Multi-market back test**: `Runner.back_test_multi` (`modules/rbot_session/src/runner/multi.rs`, fill model in `session/simulation.rs`, see `doc/multi-market-backtest.md`). Agents get a dict of sessions. A `Session` without a `Simulation` must keep the `back_test` behaviour
+- **UDP relay**: `Runner.start_proxy` multicasts live data to `client=True` processes on the loopback interface only (`modules/rbot_lib/src/net/udp.rs`)
 - **Logger**: Stores execution results in Polars DataFrames for analysis
 
 ### DEX support
