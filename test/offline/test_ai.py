@@ -319,6 +319,8 @@ class Local(unittest.TestCase):
         info = get_data_coverage(**query)
         self.assertEqual(info["needs_review"], ["20250104"])
         self.assertEqual(len(info["suggested_commands"]), 2)
+        self.assertIn("Show suggested_commands to the user", info["next_step"])
+        self.assertNotIn("next_step", self.info)
 
     def test_end_day_is_included(self):
         first = 1735862400_000000  # 2025-01-03 00:00 UTC
@@ -487,6 +489,104 @@ class Local(unittest.TestCase):
         self.assertFalse(supported("spot","BTC/USDT"))
         self.assertTrue(supported("swap","BTC/USDT:USDT"))
 
+    def test_capabilities(self):
+        import socket
+        from unittest import mock
+        from rbot import Runner
+        from rbot.ai import capabilities
+        from rbot.ai.capabilities import INTERNAL, get_capabilities
+        with mock.patch.object(socket, "socket", side_effect=AssertionError("network")):
+            overview = get_capabilities()
+            pages = {topic: get_capabilities(topic) for topic in overview["topics"]}
+        self.assertEqual((overview["rbot_version"], overview["end_day_included"]), (rbot.__version__, True))
+        self.assertLess(len(json.dumps(overview)), 6000)
+        for version, linked in (("9.0.0a1", True), ("9.0.0b1", False), ("9.0.0", False)):
+            with mock.patch.object(rbot, "__version__", version):
+                setup = get_capabilities()["python_setup"]
+            self.assertIn("--with rbot==" + version, setup)
+            self.assertEqual("expanded_assets/v" + version in setup, linked)
+        rows = {row["name"]: row for row in overview["features"]}
+        self.assertEqual({row["name"] for row in overview["features"] if not row["available"]},
+                         {"run_builtin_strategy"})
+        # A new way to run a strategy must be added to the features, or to INTERNAL.
+        methods = {name for name in dir(Runner) if not name.startswith("_") and callable(getattr(Runner, name))}
+        listed = {row["entry"].split(".")[-1] for row in rows.values() if row["entry"].startswith("rbot.Runner.")}
+        self.assertEqual(methods-INTERNAL, listed)
+        for name in listed:
+            self.assertTrue(getattr(Runner, name).__doc__, name)
+        self.assertIn("back_test_multi", Runner.__doc__)
+        for topic in ("single_market_backtest", "multi_market_backtest"):
+            body = pages[topic]
+            self.assertLess(len(json.dumps(body)), 12000)
+            self.assertIn("agent", body["signature"])
+            self.assertIn("on_tick", body["reference"])
+            self.assertIn("Not reproduced", body["reference"])
+            self.assertIn("after fees", body["reference"])
+            self.assertIn("list_runs", body["results"])
+            compile(body["example"], topic, "exec")
+            self.assertNotIn(os.path.expanduser("~"), json.dumps(body))
+        self.assertIn("suggested_commands", " ".join(pages["prepare_data"]["steps"]))
+        with self.assertRaisesRegex(ValueError, "UNKNOWN_TOPIC"):
+            get_capabilities("x")
+        with mock.patch.dict(os.environ, RBOT_AI_EVALUATE="1"):
+            self.assertTrue(all(row["available"] for row in get_capabilities()["features"]))
+
+        class OldRunner:
+            back_test, dry_run, real_run = Runner.back_test, Runner.dry_run, Runner.real_run
+            start_proxy = Runner.start_proxy
+
+        with mock.patch.object(capabilities, "Runner", OldRunner):
+            row = next(r for r in get_capabilities()["features"] if r["name"] == "multi_market_backtest")
+            self.assertFalse(row["available"])
+            self.assertIn("RUNNER_METHOD_MISSING", row["reason"])
+            self.assertIn("upgrade", row["enable"])
+            body = get_capabilities("multi_market_backtest")
+            self.assertEqual((body["feature"], body["example"]), (row, None))
+
+    def test_examples(self):
+        from rbot.ai.capabilities import EXAMPLES, get_capabilities
+        first, _ = interval(DATES["start"], DATES["end"])
+        for venue in ("bitbank", "binance"):
+            folder, name = archive("BTC/JPY", venue)
+            folder.mkdir(parents=True)
+            for day in range(2):
+                # Every 10 s. Bitbank is 0.5% higher during minutes 30-34 of every hour.
+                rows = range(8640)
+                prices = [15_000_000.*(1.005 if venue == "bitbank" and i//6 % 60 in range(30, 35) else 1)
+                          + i//12 % 7*10 for i in rows]
+                path = folder / f"{name}-2025010{3+day}.parquet"
+                pq.write_table(pa.table(dict(timestamp=[first+day*DAY+i*10_000000 for i in rows],
+                                             order_side=["Buy", "Buy", "Sell", "Sell"]*2160, price=prices,
+                                             size=[0.006]*8640, id=[str(day*8640+i) for i in rows])), path)
+                if venue == "binance":
+                    path.with_suffix(".parquet.binance-spot-v2.sha256").write_text(
+                        hashlib.sha256(path.read_bytes()).hexdigest())
+        from decimal import Decimal
+        from types import SimpleNamespace
+        from rbot.ai.example_multi import SIZE, SpreadAgent
+        # The example must reverse its position, not only close it.
+        sent = []
+        book = {name: SimpleNamespace(price_age_sec=0, market_order=lambda side, size, name=name:
+                                      sent.append((name, side, size))) for name in ("bitbank", "binance")}
+        agent = SpreadAgent()
+        for name, price in (("binance", 100.), ("bitbank", 101.), ("bitbank", 99.)):
+            agent.on_tick(book, name, "Buy", price, 1.)
+        self.assertEqual(sent, [("bitbank", "Sell", SIZE), ("binance", "Buy", SIZE),
+                                ("bitbank", "Buy", 2*SIZE), ("binance", "Sell", 2*SIZE)])
+        self.assertIsInstance(SIZE, Decimal)
+        self.assertEqual(set(EXAMPLES), {"single_market_backtest", "multi_market_backtest"})
+        for topic in EXAMPLES:
+            with self.subTest(topic=topic):
+                # Run the text an AI receives, as a script of its own.
+                path = os.path.join(self.tmp.name, topic + ".py")
+                with open(path, "w", encoding="utf-8") as file:
+                    file.write(get_capabilities(topic)["example"])
+                done = subprocess.run([sys.executable, "-I", path, DATES["start"], DATES["end"]], timeout=120,
+                                      capture_output=True, text=True,
+                                      env=dict(os.environ, RBOT_DB_ROOT=self.tmp.name))
+                self.assertEqual(done.returncode, 0, done.stderr)
+                self.assertGreater(int(done.stdout.split("fills")[1]), 0, done.stdout)
+
     def test_mcp_config(self):
         import shlex
         from unittest import mock
@@ -530,8 +630,23 @@ class Local(unittest.TestCase):
             params = StdioServerParameters(command=cmd[0],args=cmd[1:]+["serve"],
                                           env={"RBOT_DB_ROOT": self.tmp.name, "RBOT_AI_EVALUATE": str(int(enabled))})
             async with stdio_client(params) as streams, ClientSession(*streams) as client:
-                await client.initialize()
-                names = {tool.name for tool in (await client.list_tools()).tools}
+                server = await client.initialize()
+                self.assertEqual(server.serverInfo.version, rbot.__version__)
+                intro = server.instructions.split("\n\n")[0]
+                self.assertLessEqual(len(intro), 512)
+                self.assertLess(len(server.instructions), 2048)
+                for text in ("get_capabilities", "back test", "tell the user why", "suggested_commands"):
+                    self.assertIn(text, intro)
+                tools = (await client.list_tools()).tools
+                self.assertEqual(tools[0].name, "get_capabilities")
+                names = {tool.name for tool in tools}
+                for args in ({}, {"topic": "multi_market_backtest"}):
+                    result = await client.call_tool("get_capabilities", args)
+                    self.assertFalse(result.isError, result.content)
+                    body = result.structuredContent
+                    body = body.get("result", body)
+                    self.assertEqual(body["rbot_version"], rbot.__version__)
+                self.assertIn("back_test_multi(", body["signature"])
                 self.assertNotIn("sync",names)
                 self.assertNotIn("index_history",names)
                 self.assertTrue({"get_ticks","get_tick_bars","analyze_tick_flow","analyze_spread"} <= names)

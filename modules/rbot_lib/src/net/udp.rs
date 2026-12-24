@@ -39,6 +39,7 @@ impl From<BroadcastMessage> for MarketMessage {
     }
 }
 
+/// Sends market data to every process on this machine. Never leaves the loopback interface.
 #[derive(Debug)]
 pub struct UdpSender {
     socket: Socket,
@@ -65,6 +66,13 @@ impl UdpSender {
             #[cfg(any(target_os = "linux", target_os = "macos"))]
             socket.set_reuse_port(true).unwrap();
         }
+
+        // Without an interface the OS picks a LAN one, which leaks the data and fails
+        // when the network is down or macOS denies local network access.
+        socket.bind(&SockAddr::from(SocketAddrV4::new(Ipv4Addr::LOCALHOST, 0))).unwrap();
+        socket.set_multicast_if_v4(&Ipv4Addr::LOCALHOST).unwrap();
+        socket.set_multicast_loop_v4(true).unwrap();
+        socket.set_multicast_ttl_v4(0).unwrap();
 
         let multicast_addr = format!(
             "{}:{}",
@@ -164,7 +172,7 @@ impl UdpReceiver {
             log::error!("bind error");
         }
 
-        let r = socket.join_multicast_v4(&multicast_addr, &Ipv4Addr::UNSPECIFIED);
+        let r = socket.join_multicast_v4(&multicast_addr, &Ipv4Addr::LOCALHOST);
         if r.is_err() {
             log::error!("join_multicast_v4 error");
         }
@@ -179,7 +187,14 @@ impl UdpReceiver {
     }
 
     pub fn receive(&mut self) -> Result<String, std::io::Error> {
-        let (amt, _addr) = self.socket.recv_from(&mut self.buf)?;
+        // The port is open on all interfaces, so drop anything another machine sends.
+        let amt = loop {
+            let (amt, addr) = self.socket.recv_from(&mut self.buf)?;
+            if addr.ip().is_loopback() {
+                break amt;
+            }
+            log::warn!("skip UDP message from another host: {}", addr);
+        };
 
         let msg = std::str::from_utf8(&self.buf[..amt])
             .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
@@ -195,11 +210,7 @@ impl UdpReceiver {
     }
 
     pub async fn async_receive(&mut self) -> Result<String, std::io::Error> {
-        let (amt, _addr) = self.socket.recv_from(&mut self.buf)?;
-
-        let msg = std::str::from_utf8(&self.buf[..amt])
-            .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
-        Ok(msg.to_string())
+        self.receive()
     }
 
     pub async fn async_receive_message(&mut self) -> Result<BroadcastMessage, std::io::Error> {
@@ -317,6 +328,41 @@ mod test_udp {
         let r = sender.send("hello world");
 
         assert!(r.is_ok());
+    }
+
+    /// Every receiver gets every message, in order, even without a network.
+    #[test]
+    fn all_receivers_get_the_same_messages() {
+        use crate::common::MarketMessage;
+        use std::time::{Duration, Instant};
+
+        // Other tests send to the same port, so look only at our own messages.
+        let exchange = format!("TEST{}", std::process::id());
+        let mut receivers = [super::UdpReceiver::open(), super::UdpReceiver::open()];
+        let sender = super::UdpSender::open();
+        let expected: Vec<String> = (0..10).map(|i| format!("message {i}")).collect();
+        for text in &expected {
+            sender
+                .send_market_message(&exchange, "spot", "BTC/JPY", &MarketMessage::make_message(text))
+                .unwrap();
+        }
+
+        for receiver in &mut receivers {
+            receiver.socket.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+            let deadline = Instant::now() + Duration::from_secs(10);
+            let mut got = Vec::new();
+            while got.len() < expected.len() && Instant::now() < deadline {
+                match receiver.receive_message() {
+                    Ok(msg) if msg.exchange == exchange => match msg.msg {
+                        MarketMessage::Message(text) => got.push(text),
+                        other => panic!("unexpected message {other:?}"),
+                    },
+                    Err(e) if e.kind() != std::io::ErrorKind::InvalidData => panic!("{e}"),
+                    _ => {}
+                }
+            }
+            assert_eq!(got, expected);
+        }
     }
 
     #[tokio::test]

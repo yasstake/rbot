@@ -7,7 +7,7 @@ Rust と Python で動作する暗号資産の取引フレームワークです�
 [uv](https://docs.astral.sh/uv/getting-started/installation/) があれば、次の1行で `rbot-ai` コマンドと MCP サーバーが入ります。仮想環境の作成も Rust も不要で、Python 3.12 がなければ uv が用意します。
 
 ```sh
-uv tool install --python 3.12 rbot==0.4.0b1
+uv tool install --python 3.12 --find-links https://github.com/yasstake/rbot/releases/expanded_assets/v0.5.0a1 rbot==0.5.0a1
 ```
 
 続けて `rbot-ai mcp_config` を実行すると、AI アプリへの登録手順が表示されます。Claude Code なら `rbot-ai mcp_config claude-code | sh` で登録まで終わります（macOS・Linux）。`rbot-ai` が見つからないときは `uv tool update-shell` を実行し、ターミナルを開き直します。
@@ -17,12 +17,12 @@ Python のプログラムや Jupyter から `import rbot` で使う場合は、�
 ```sh
 python -m venv .venv
 . .venv/bin/activate        # Windows の PowerShell では .venv\Scripts\Activate.ps1
-python -m pip install rbot==0.4.0b1
+python -m pip install --find-links https://github.com/yasstake/rbot/releases/expanded_assets/v0.5.0a1 rbot==0.5.0a1
 ```
 
-0.4 系はベータ版のため、バージョンを指定してください。指定しないと安定版の 0.3 系が入ります。
+0.5.0a1 はアルファ版で、PyPI ではなく [GitHub Release](https://github.com/yasstake/rbot/releases) から配布します。`--find-links` とバージョンを省略すると、PyPI の安定版（0.3 系）が入ります。
 
-ビルド済みの対応環境は macOS（Apple Silicon・Intel）、Linux x86_64、Windows x64 です。それ以外ではソース配布物が使われ、Rust のビルド環境が必要になります。MCP サーバーには Python 3.10 以上が必要です。同じファイルは [Releases](https://github.com/yasstake/rbot/releases) にも添付しています。
+ビルド済みの対応環境は macOS（Apple Silicon・Intel）、Linux x86_64、Windows x64 です。それ以外ではソース配布物が使われ、Rust のビルド環境が必要になります。MCP サーバーには Python 3.10 以上が必要です。ほかのバージョンを使うときは、URL とバージョンの両方を変更します。
 
 開発中のソースから入れる場合は Python 3.12 と Rust を用意し、リポジトリのルートで `python -m pip install .` を実行します。
 

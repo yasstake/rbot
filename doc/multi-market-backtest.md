@@ -71,6 +71,8 @@ print(sessions["bitbank"].total_profit, sessions["bybit"].total_profit)
 - 残高不足による拒否、取引所間の送金、無期限の資金調達料、借入費用
 - 通貨換算。損益は市場ごとの決済通貨建てで、合算は利用者が換算する
 
+すぐ動かせる例は [example_multi.py](../python/rbot/ai/example_multi.py) にある。AI には get_capabilities がこの例と `Runner.back_test_multi` の docstring を返すので、引数や約定モデルを変えたら docstring も直す。
+
 AI と MCP から使う場合は [全ティックを使うローカル MCP](ai-ticks.md) の「2つの市場を比べる」を参照。
 
 ## 過去の back_test の結果への影響

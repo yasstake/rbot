@@ -23,6 +23,16 @@ use rbot_server::start_board_server;
 
 mod multi;
 
+/// Runs a strategy (an agent) on stored trades or on a live market.
+///
+/// - `back_test`: one market, stored trades
+/// - `back_test_multi`: several markets or exchanges at once, stored trades (arbitrage)
+/// - `dry_run`: one market, live data, simulated orders
+/// - `real_run`: one market, live data, real orders
+///
+/// An agent is any object with some of the callbacks `on_init`, `on_clock`, `on_tick`,
+/// `on_update` and `on_account_update`. The same agent works in `back_test`, `dry_run`
+/// and `real_run`. `back_test_multi` passes different arguments.
 #[pyclass(from_py_object)]
 #[derive(Debug, Clone)]
 pub struct Runner {
@@ -116,6 +126,31 @@ impl Runner {
         self.last_print_real_time = 0;
     }
 
+    /// Back test one agent on one market. For several markets use `back_test_multi`.
+    ///
+    /// `market` comes from `exchange.open_market(symbol)`. `start_time` and `end_time` are UTC
+    /// microseconds. The replay covers whole UTC days: every stored day the period touches, so
+    /// an `end_time` at midnight adds that day. Days that are not stored are skipped without an
+    /// error, so check the data first. 0 means from the first or to the last stored day. Returns the `Session`.
+    ///
+    /// `session.total_profit` is realized profit after fees, in the quote currency, so do not
+    /// subtract fees again. `session.profit` is before fees. The rates are `maker_fee` and
+    /// `taker_fee` of `MarketCatalog.market(exchange, symbol)`. An open position is not valued.
+    ///
+    /// Callbacks, all optional:
+    ///
+    /// - `on_init(session)`: set `session.clock_interval_sec` here to get `on_clock`
+    /// - `on_clock(session, clock)`: clock in us
+    /// - `on_tick(session, side, price, size)`: every trade
+    /// - `on_update(session, order)`: order changes and fills
+    /// - `on_account_update(session, account)`
+    /// - `on_backtest_trade(trade)`: every trade with its original ID, including the warm-up
+    ///
+    /// Orders are simulated from trades, without latency. Not reproduced: order book depth,
+    /// queue position, market impact, funding, borrowing and rejected balances.
+    ///
+    /// `execute_time` stops after that many seconds of data (0: no limit). `log_file` saves the
+    /// session log. `catalog_version` fails if the embedded market catalog is another one.
     #[pyo3(signature = (*, exchange, market, agent, start_time=0, end_time=0, execute_time=0, verbose=false, log_memory=true, log_file=None, catalog_version=None))]
     pub fn back_test(
         &mut self,
@@ -171,11 +206,31 @@ impl Runner {
     /// Back test one agent on several markets, with trades replayed in time order.
     ///
     /// `markets` maps a name to `(exchange, market)`. The period is `[start_time, end_time)`
-    /// in us, and every market must hold every UTC day in it. Callbacks get a dict of
-    /// sessions, and `on_tick`, `on_update` and `on_account_update` also get the market name.
-    /// Returns the sessions by name.
+    /// in UTC us, and every market must hold every UTC day in it. Returns the sessions by name.
     ///
+    /// `session.total_profit` is realized profit after fees, so do not subtract fees again.
+    /// `session.profit` is before fees. The rates are `maker_fee` and `taker_fee` of
+    /// `MarketCatalog.market(exchange, symbol)`. An open position is not valued. Each market
+    /// uses its own quote currency. Convert before adding.
+    ///
+    /// Callbacks, all optional. `sessions` is a dict from market name to `Session`:
+    ///
+    /// - `on_init(sessions)`: set the same `clock_interval_sec` on every session
+    /// - `on_clock(sessions, clock)`: one clock for all markets, in us
+    /// - `on_tick(sessions, name, side, price, size)`
+    /// - `on_update(sessions, name, order)`
+    /// - `on_account_update(sessions, name, account)`
+    /// - `on_backtest_trade(name, trade)`: every trade with its original ID, including the warm-up
+    ///
+    /// Orders and cancels reach the exchange after `order_latency_ms`, so a limit order can
+    /// still fill before its cancel arrives. `market_order` returns a `New` order. Fills arrive
+    /// in `on_update`. A market order fills at later trades of the same side, up to their size
+    /// if `cap_to_trade_volume`. `max_price_age_sec` rejects new orders with `ValueError` on a
+    /// market whose last trade is older (0: off). See also `session.price_age_sec`.
     /// Set `order_latency_ms=0, cap_to_trade_volume=False` for the fills of `back_test`.
+    ///
+    /// Not reproduced: order book depth, queue position, market impact, rejected balances,
+    /// transfers between exchanges, funding, borrowing and currency conversion.
     #[pyo3(signature = (*, markets, agent, start_time, end_time, execute_time=0, verbose=false, log_memory=true, order_latency_ms=100, cap_to_trade_volume=true, max_price_age_sec=0.0, catalog_version=None))]
     #[allow(clippy::too_many_arguments)]
     pub fn back_test_multi(
@@ -205,6 +260,12 @@ impl Runner {
         self.run_multi(markets, agent, start_time, end_time, execute_time, verbose, log_memory, simulation)
     }
 
+    /// Run one agent on one live market with simulated orders. Needs a network connection.
+    ///
+    /// Takes the same agent as `back_test`. Downloads recent trades first unless `no_download`.
+    /// `execute_time` stops after that many seconds (0: no limit). `client` reads the market
+    /// data from a process running `start_proxy` instead of the exchange. `log_file` saves the
+    /// session log. Returns the `Session`.
     #[pyo3(signature = (*, exchange, market, agent, log_memory=false, execute_time=0, verbose=false, log_file=None, client=false, no_download=false))]
     pub fn dry_run(
         &mut self,
@@ -263,6 +324,11 @@ impl Runner {
         }
     }
 
+    /// Run one agent on one live market with REAL orders. Needs API keys.
+    ///
+    /// Orders are refused until `exchange.enable_order_with_my_own_risk` is set to True.
+    /// Orders use real money, so check the agent with `back_test` and `dry_run` first.
+    /// Arguments are the same as for `dry_run`. Returns the `Session`.
     #[pyo3(signature = (*,exchange,  market, agent, log_memory=false, execute_time=0, verbose=false, log_file=None, client=false, no_download=false))]
     pub fn real_run(
         &mut self,
@@ -321,6 +387,8 @@ impl Runner {
         }
     }
 
+    /// Relay live market data to other processes on this machine that run with `client=True`.
+    /// Never returns.
     pub fn start_proxy(&mut self) -> anyhow::Result<()> {
         self.execute_mode = ExecuteMode::Real;
 

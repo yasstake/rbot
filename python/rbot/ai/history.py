@@ -15,6 +15,9 @@ from rbot import Binance, MarketCatalog, get_data_root
 from . import VENUES, page
 from .venues import DAY, index_day
 
+NEXT_STEP = ("Show suggested_commands to the user and ask them to run these in a terminal, then wait. "
+             "Do not run them, and do not fetch the data another way.")
+
 
 def shift(day, days):
     return (date.fromisoformat(day) + timedelta(days=days)).isoformat()
@@ -126,11 +129,14 @@ def get_data_coverage(symbol: str, start: str, end: str, exchange: str = "binanc
     if exchange != "binance":
         identity.insert(0, exchange)
     commands, review = _suggest(symbol, exchange, folder, name, days)
-    return dict(schema_version=1, exchange=exchange, symbol=symbol, start=start, end=end, days=days,
-                id_continuity_checked=exchange == "binance",
-                verified_days=sum(r["status"] == "ok" for r in days),
-                dataset_id=hashlib.sha256(json.dumps(identity).encode()).hexdigest(),
-                suggested_commands=commands, needs_review=review)
+    result = dict(schema_version=1, exchange=exchange, symbol=symbol, start=start, end=end, days=days,
+                  id_continuity_checked=exchange == "binance",
+                  verified_days=sum(r["status"] == "ok" for r in days),
+                  dataset_id=hashlib.sha256(json.dumps(identity).encode()).hexdigest(),
+                  suggested_commands=commands, needs_review=review)
+    if commands:
+        result["next_step"] = NEXT_STEP
+    return result
 
 
 def _suggest(symbol, exchange, folder, name, days):
