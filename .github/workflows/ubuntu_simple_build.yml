@@ -16,7 +16,7 @@ jobs:
     - uses: actions/setup-python@v6
       with:
         python-version: ${{ env.PYTHON_VERSION }}
-    - uses: actions/checkout@v4
+    - uses: actions/checkout@v7
     - uses: PyO3/maturin-action@v1
       with:
         manylinux: "2_28"
