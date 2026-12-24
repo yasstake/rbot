@@ -11,6 +11,8 @@ use serde_json::Value;
 
 use crate::common::{string_to_decimal, BoardTransfer, LogStatus, OrderSide, Trade};
 
+// Only checks the shape of the response until the conversion below is written.
+#[allow(dead_code)]
 #[derive(Debug, Deserialize)]
 pub struct CcxtOrderBook {
     symbol: String,
@@ -76,7 +78,8 @@ pub struct CcxtTrade {
     #[serde(rename="type")]
     order_type: String, //'type':         'limit',                   // order type, 'market', 'limit' or undefined/None/null
     side: String,   //'side':         'buy',                     // direction of the trade, 'buy' or 'sell'
-    takerOrMaker: String, //'takerOrMaker': 'taker',                   // string, 'taker' or 'maker'
+    #[serde(rename="takerOrMaker")]
+    taker_or_maker: String, //'takerOrMaker': 'taker',                   // string, 'taker' or 'maker'
     #[serde(deserialize_with="string_to_decimal")]
     price: Decimal,     //'price':         0.06917684,               // float price in quote currency
     #[serde(deserialize_with="string_to_decimal")]

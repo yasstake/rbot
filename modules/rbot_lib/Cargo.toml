@@ -17,7 +17,6 @@ once_cell = {workspace = true}
 serde = {workspace = true}
 serde_derive = {workspace = true}
 serde_json = {workspace=true}
-serde_with = {workspace=true}
 env_logger = {workspace = true}
 
 env-file-reader = {workspace = true}
@@ -39,7 +38,6 @@ hmac = {workspace=true}
 sha2 = {workspace=true}
 hex = {workspace=true}
 
-numpy = {workspace=true}
 rusqlite = {workspace=true}
 
 tokio = {workspace=true}

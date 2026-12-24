@@ -18,7 +18,6 @@ chrono = {workspace = true}
 log = {workspace = true}
 tracing = {workspace = true}
 
-features = {workspace = true}
 
 rust_decimal = {workspace = true}
 rust_decimal_macros = {workspace = true}
