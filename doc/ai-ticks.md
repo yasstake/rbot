@@ -20,7 +20,7 @@ list_markets の ai_history_supported と ai_strategy_supported（spot_breakout_
 [uv](https://docs.astral.sh/uv/getting-started/installation/) で導入する例。仮想環境の作成と Rust は不要。MCP のライブラリも入る。pip での導入、対応環境、ソースからの導入は [インストール手順](../README.md#インストール) を参照。
 
 ```sh
-uv tool install --python 3.12 --find-links https://github.com/yasstake/rbot/releases/expanded_assets/v0.5.0a1 rbot==0.5.0a1
+uv tool install --python 3.12 "rbot>=0.5.1"
 rbot-ai list_markets '{"exchange":"binance","symbol":"BTC/USDT"}'
 rbot-ai index_history '{"symbol":"BTC/USDT","start":"2025-01-03","end":"2025-01-04"}'
 ```
@@ -29,7 +29,7 @@ rbot-ai index_history '{"symbol":"BTC/USDT","start":"2025-01-03","end":"2025-01-
 
 日付（YYYY-MM-DD）で指定する期間は、どのコマンドとツールでも start の UTC 0時から end の翌日 UTC 0時まで。end の日も丸ごと含む。1日分なら start と end を同じ日にする。end に指定できるのは UTC の前日まで。from_us と to_us のようなマイクロ秒の整数は時刻の指定で、to_us ちょうどは含まない。0.4.0a1 では end の日を含まなかったため、以前のコマンドや計画の end は1日前に直す。
 
-不足分を取得する場合に限り、CLI で次を実行する。Binance の sync は既存の [repair_data](archive-repair.md) で欠損・異常日を取得する。旧形式の unverified は自動交換しない。max_bytes は銘柄別の取得開始前の停止目安で、最終日の取得やバックアップにより超過し得る。自動スケジュールは設定しない。
+不足分を取得する場合に限り、CLI で次を実行する。Binance の sync は既存の [repair_data](archive-repair.md) で欠損・異常日を取得する。旧形式の unverified は自動交換しない。終了時に、検証できた日数と保存先のフォルダーを標準エラー出力に表示し、標準出力の JSON には saved_to として入れる。max_bytes は銘柄別の取得開始前の停止目安で、最終日の取得やバックアップにより超過し得る。自動スケジュールは設定しない。
 
 ```sh
 rbot-ai sync '{"symbol":"BTC/USDT","start":"2025-01-03","end":"2025-01-04","max_bytes":10000000000}'
@@ -79,11 +79,12 @@ rbot-ai get_capabilities '{"topic":"multi_market_backtest"}'
 | topic | 内容 |
 |---|---|
 | single_market_backtest | Runner.back_test の引数、コールバック、再現しないもの、動く例 |
-| multi_market_backtest | Runner.back_test_multi の引数、コールバック、約定モデル、再現しないもの、動く例 |
+| multi_market_backtest | Runner.back_test_multi の引数、コールバック、約定モデル、再現しないもの、動く例。同じ Agent をライブで試す Runner.dry_run_multi の引数と説明（live） |
 | prepare_data | 足りない約定データを用意する手順 |
 
 - 自作の戦略は MCP のツールではなく、利用者の Python で Runner を使って検証する。validate_strategy_plan と evaluate_strategy_plan は組み込み戦略専用。
 - available は MCP サーバーの環境についての判定。`uv tool` で入れた rbot は専用の環境にあるので、普段の Python からは使えないことがある。python_check で確かめ、なければ python_setup のコマンドを使う。
+- フォワードテスト（dry_run、dry_run_multi）は利用者が自分の Python で実行する。MCP サーバーは起動しない。
 - 説明は Runner の docstring、例は `python/rbot/ai/example_single.py` と `example_multi.py` から返す。内容を直すときはそちらを変更する。
 
 AI が rbot を使わずに自作を始める場合は、作業するプロジェクトの CLAUDE.md や AGENTS.md に次の文を貼る。rbot はこれらのファイルを書き換えない。
@@ -98,6 +99,7 @@ rbot で足りない場合は、別の方法を使う前に、足りない点を
 ### 調査手順
 
 1. get_data_coverage に index_history と同じ引数を渡す。日ごとの件数・先頭と末尾の ID・検査状態を確認し、dataset_id を取得する。未取得や未索引の日があれば、suggested_commands に利用者がターミナルで実行する sync または index_history のコマンドを連続する日ごとにまとめて返す。MCP サーバーは取得を行わず、AI にもコマンドを実行させない。コマンドがあるときは、利用者に見せて待つよう AI に伝える next_step も付く。実行後に get_data_coverage を呼び直す。これらのコマンドで直らない日（Binance の unverified や cross_day_id_gap、Bybit・Bitbank の既存の異常ファイルなど）は needs_review に返す。Binance のみ日をまたぐ ID の連続性も検査する（id_continuity_checked）。Bitbank の ID には飛び番があり、Bybit 無期限は文字列 ID を使う。Bybit 現物は日次 CSV の行 ID を YYYYMMDD:ID として扱う。ローカルの検査で配信元の完全性までは保証できない。
+   確認を省いて分析ツールを呼んだ場合や、期間内に未検証の日がある場合は、get_data_coverage を呼ぶよう伝える STALE_DATASET か INCOMPLETE_DATA のエラーになる。
 2. 同じ exchange、symbol、start、end、dataset_id に from_us と to_us を加える。たとえば 2025-01-03 00:00 UTC の最初の1分は 1735862400000000 以上、1735862460000000 未満。ティック照会は一度に最大24時間。
 3. 次のツールで範囲を絞る。全件をモデルに渡さずに集計できる。生の約定、ティック足、出来高足は next_after_id を次の after_id に指定し、ほかの条件を固定して続きから読む。
 
@@ -108,9 +110,48 @@ rbot で足りない場合は、別の方法を使う前に、足りない点を
 | get_tick_bars | ticks_per_bar 件ずつ OHLC、数量、売買数量差、所要マイクロ秒に集計。末尾の未完成足は complete=false |
 | get_ohlc | 任意の時間幅の四本値。interval_us に正の整数マイクロ秒を指定。from_us を起点に集計し、次ページでは next_from_us を from_us に渡す。to_us は固定 |
 | get_ohlcv | 出来高付き時間足。seconds は任意の正の整数秒。開始日の UTC 0時が起点。次ページでは next_offset を offset に渡す |
+| get_ohlcvv | 買い（buy）と売り（sell）を分けた時間足。それぞれに四本値、出来高、件数を返す。売買の区別は成行側（taker）。from_us、to_us、interval_us、next_from_us の使い方は get_ohlc と同じで、24時間の上限はない。片側の約定がない足は、その側の四本値が null、出来高と件数が0。出来高は丸め誤差なしで合計する |
 | get_volume_bars | volume に基軸通貨の数量を十進文字列で指定。累積数量が指定値以上になった約定で足を閉じる。超過分はその足に含め、約定は分割しない。末尾で未到達なら complete=false。最大24時間 |
 | get_trade_context | trade_id と前後の件数 before、after を指定。対象も含め最大200件。日をまたいでも指定期間内の約定を記録順に返す。selected_index は対象の0始まりの位置。from_us と to_us は不要 |
 | analyze_market | from_us と to_us は不要。UTC または Asia/Tokyo の時間帯別分析。price_step が正の整数なら価格帯別出来高。partial=true の場合のみ検査できない日を明示して除外 |
+
+### 条件を指定して集計する
+
+query_trades は、期間全体の約定を絞り込み、グループに分けて集計する。結果の行だけを返すので、長い期間でも1回で済む。24時間の上限はない。CLI でも使える。例は、0.5 BTC 以上の約定を日本時間の時間帯と売買方向で分け、出来高の多い順に返す。
+
+```json
+{
+  "symbol": "BTC/USDT", "start": "2025-06-01", "end": "2025-06-07",
+  "dataset_id": "REPLACE_WITH_DATASET_ID",
+  "group_by": ["hour", "side"], "metrics": ["count", "volume", "vwap", "size_p95"],
+  "min_size": "0.5", "timezone_name": "Asia/Tokyo", "sort_by": "volume", "descending": true
+}
+```
+
+| 引数 | 内容 |
+|---|---|
+| group_by | time（interval_us が必要。from_us が起点）、date、hour、weekday（0が月曜）、weekend、side、price_bin（price_step が必要）、size_bin（size_edges が必要）。組み合わせ可。省略すると全体で1行 |
+| metrics | count、volume、buy_volume、sell_volume、delta（買い − 売り）、buy_ratio（0〜1）、notional、vwap、open、high、low、close、first_us、last_us、mean_size、std_size、max_size、mean_price、std_price、size_p1〜size_p99、price_p1〜price_p99 |
+| 絞り込み | side、min_size、max_size、min_price、max_price、hours、weekdays。min はその値を含み、max は含まない |
+| 並びとページ | sort_by に group_by か metrics の名前を1つ、descending で降順。続きは next_offset を offset に渡す。最大200行 |
+
+- 数量の合計は丸め誤差なし。notional、平均、標準偏差、比率は浮動小数点で計算する。標準偏差は母標準偏差で、std_price は価格そのもののばらつき。収益率のボラティリティではない。
+- 分位点は実在する値を返す（最近順位法）。p50 が中央値。
+- 約定のないグループは省く。グループが100万を超えると TOO_MANY_GROUPS、分位点に使う異なる値が2,000万を超えると TOO_MANY_DISTINCT_VALUES になる。区切りを粗くするか期間を短くする。
+- 受け付けるのは上の項目だけで、Polars の式、SQL、Python のコードは渡せない。
+
+決まった項目で足りない分析は、自分の Python で scan_trades を使う。検証済みの約定を Polars の LazyFrame で返す。
+
+```python
+import polars as pl
+from rbot.ai import scan_trades
+
+trades = scan_trades("BTC/USDT", "2025-06-01", "2025-06-07")
+large = trades.filter(pl.col("size") >= 1).group_by("order_side").agg(pl.len(), pl.col("size").sum())
+print(large.collect())
+```
+
+列は timestamp（UTC マイクロ秒）、order_side、price、size、id。呼び出し時に全ファイルのハッシュを索引と照合し、未取得や未検証の日があれば INCOMPLETE_DATA、変わっていれば STALE_DATASET になる。dataset_id を渡すと、前の分析と同じデータであることも確認する。実際の読み込みは collect のときなので、その間にファイルを変更しない。
 
 ### 保存場所と容量を調べる
 

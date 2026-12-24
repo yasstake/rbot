@@ -1,13 +1,13 @@
 # rbot
 
-Rust と Python で動作する暗号資産の取引フレームワークです。個々の約定を再生するバックテスト、仮想取引（Dry）、実取引（Real）に対応しています。
+Rust と Python で動作する暗号資産の取引フレームワークです。個々の約定を再生するバックテスト、仮想取引（Dry）、実取引（Real）に対応しています。バックテストと仮想取引では、複数の市場や取引所を一つの Agent で同時に扱えます。
 
 ## インストール
 
 [uv](https://docs.astral.sh/uv/getting-started/installation/) があれば、次の1行で `rbot-ai` コマンドと MCP サーバーが入ります。仮想環境の作成も Rust も不要で、Python 3.12 がなければ uv が用意します。
 
 ```sh
-uv tool install --python 3.12 --find-links https://github.com/yasstake/rbot/releases/expanded_assets/v0.5.0a1 rbot==0.5.0a1
+uv tool install --python 3.12 "rbot>=0.5.1"
 ```
 
 続けて `rbot-ai mcp_config` を実行すると、AI アプリへの登録手順が表示されます。Claude Code なら `rbot-ai mcp_config claude-code | sh` で登録まで終わります（macOS・Linux）。`rbot-ai` が見つからないときは `uv tool update-shell` を実行し、ターミナルを開き直します。
@@ -17,12 +17,14 @@ Python のプログラムや Jupyter から `import rbot` で使う場合は、�
 ```sh
 python -m venv .venv
 . .venv/bin/activate        # Windows の PowerShell では .venv\Scripts\Activate.ps1
-python -m pip install --find-links https://github.com/yasstake/rbot/releases/expanded_assets/v0.5.0a1 rbot==0.5.0a1
+python -m pip install "rbot>=0.5.1"
 ```
 
-0.5.0a1 はアルファ版で、PyPI ではなく [GitHub Release](https://github.com/yasstake/rbot/releases) から配布します。`--find-links` とバージョンを省略すると、PyPI の安定版（0.3 系）が入ります。
+同じファイルを [GitHub Release](https://github.com/yasstake/rbot/releases) でも配布しています。0.3 系から更新する場合は、保存した約定ログの取り直しと Agent の修正が必要です。下の 0.5 系と 0.4 系の変更点を確認してください。
 
-ビルド済みの対応環境は macOS（Apple Silicon・Intel）、Linux x86_64、Windows x64 です。それ以外ではソース配布物が使われ、Rust のビルド環境が必要になります。MCP サーバーには Python 3.10 以上が必要です。ほかのバージョンを使うときは、URL とバージョンの両方を変更します。
+**実取引（`real_run`）は、実際の取引所での注文成立、取消、口座通知をまだ検証していません。** 自動テストで確認した範囲は[実行モードと取引所の対応状況](#実行モードと取引所の対応状況)にあります。
+
+ビルド済みの対応環境は macOS（Apple Silicon）、Linux x86_64、Windows x64 です。それ以外（Intel Mac など）ではソース配布物が使われ、Rust のビルド環境が必要になります。Python 3.9 以上と Polars 1.30 以上が必要で、古い Polars は導入時に自動で更新されます。MCP サーバーには Python 3.10 以上が必要です。
 
 開発中のソースから入れる場合は Python 3.12 と Rust を用意し、リポジトリのルートで `python -m pip install .` を実行します。
 
@@ -30,9 +32,22 @@ python -m pip install --find-links https://github.com/yasstake/rbot/releases/exp
 
 [全ティックを使うローカル MCP の導入・分析・戦略検証](doc/ai-ticks.md)
 
+[複数市場のバックテスト](doc/multi-market-backtest.md)と[フォワードテスト](doc/multi-market-dry-run.md)
+
 [銘柄情報の確認と埋め込み JSON の更新手順](doc/market-catalog.md)
 
 [Binance 現物の約定履歴の検査と再ダウンロード](doc/archive-repair.md)
+
+## 0.5 系の変更点
+
+- 複数市場のバックテスト `back_test_multi` と、同じ Agent を使うフォワードテスト `dry_run_multi` を追加
+- MCP に get_capabilities、analyze_spread、get_ohlcvv、query_trades を追加
+- 分の途中で取った足に未来の約定が含まれる問題を修正。[過去のバックテスト結果への影響](doc/multi-market-backtest.md#過去の-back_test-の結果への影響)を確認してください
+- 約定が一度に大量に届くと、ライブの実行が止まる問題を修正
+- `rbot-ai` の日付指定は end の日を含む（0.4.0a1 では含まなかった）
+- Python 3.8 の対応を終了し、Polars 1.30 以上を必須に変更。古い Polars で `session.ohlcv` がエラーになる問題を防ぐため
+- `back_test` で約定のない日があると警告し、取得コマンドを表示
+- Intel Mac 用のビルド済みパッケージを終了
 
 ## 0.4 系の変更点
 
@@ -104,8 +119,8 @@ In the backtest mode, you can run with Jupyter notebook. So, you can make such a
 The only you have to make is `Agent`. The other class will support you Agent will work.
 
 * `Session` will provide abstruction layer to the Market. Agent only interact with `Session` for ordering, fetching market information and current order status.
-* `Market` is the API and DB wrapper for each trading pair in the exchange. At this version `Bybit` and `Biannce` exchange are supportd.
-* `Runner` makes session to run `back_test`, `dry_run` or `real_run`.
+* `Market` is the API and DB wrapper for each trading pair in the exchange. `Binance`, `Bybit` and `Bitbank` are supported. `Hyperliquid` has market data only.
+* `Runner` makes session to run `back_test`, `dry_run` or `real_run`, and `back_test_multi` or `dry_run_multi` for several markets.
 * `Logger` stores the result of execution. That provide the result in polars `DataFrame`.
 
 ![architecture](https://github.com/yasstake/rbot/blob/87fff10f16b364816f4c6281a07e0bc7d338e486/img/rbot_outline.png?raw=true)
@@ -115,16 +130,17 @@ The only you have to make is `Agent`. The other class will support you Agent wil
 
 ### create market object
 ```python
-from rbot import Bybit, BybitConfig
-exchange = Bybit(production=True)
+from rbot import Bybit
 
-config = BybitConfig.BTCUSDT          # use BTC/USDT pair
-market = exchange.open_market(config) 
+exchange = Bybit(production=True)
+market = exchange.open_market("BTC/USDT:USDT")   # unified symbol, here the linear perpetual
 ```
 
-you can find the locatin of data base.
+You can find the location of the database.
 ```python
-market.file_name
+from rbot import get_data_root
+
+print(get_data_root())
 ```
 
 In case you want to alter the location of db, you can specify the path by environment variable `RBOT_DB_ROOT`.
@@ -137,15 +153,17 @@ exchange.enable_order_with_my_own_risk = True
 ```
 
 
-### download archive data
+### download trades
 
 ```python
-market.download_archive(
-    ndays=1,        # specify from past days
-    force=False,    # if false, the cache data will be used.
-    verbose=True    # verbose to print download progress.
+market.download(
+    ndays=1,        # days back from today
+    force=False,    # if False, days already stored are not downloaded again
+    verbose=True    # print progress
 )
 ```
+
+It prints the folder of the stored data when it finishes. `rbot-ai sync` does the same, and adds it to its JSON output as `saved_to`.
 
 ### get OHLCV data
 
@@ -173,7 +191,7 @@ pandas_df = ohlcv.to_pandas(use_pyarrow_extension_array=True)
 
 ## Creating skelton bot 
 
-You can make Bot class with any kind of names. Only rules is you must implement `on_init`, `on_tick`, `on_clock`, and `on_update`, if you want to recieve such event(It is not necessary to implement all of them).
+You can make Bot class with any kind of names. Implement `on_init`, `on_tick`, `on_clock`, and `on_update`, if you want to recieve such event(It is not necessary to implement all of them).
 
 Each method receives `session` object. You can use it to get market information, place order, cancel order, etc.
 
@@ -194,7 +212,7 @@ class SkeltonAgent:      # you can use any names for trading bot agent / クラ�
         If you implement this method, you can receive all tick data from exchange.
         Args:
             session: Session object (that can be used to order and get market information)
-            side: "Sell" or "Order"
+            side: "Sell" or "Buy"
             price: executed price of tick
             size: executed size of the tick
         """
@@ -252,25 +270,29 @@ bid, ask = session.board
 * size: size of the order
 * sum: cumulative size of the order
 
+The order book needs live data. It is not available in a back test.
+
 
 ### place order
 #### market order
 ```python
-size = 0.001
-market_order = session.market_order("BUY", size)
+from decimal import Decimal
+
+size = Decimal("0.001")
+market_order = session.market_order("Buy", size)
 ```
 
 ### limit order
 
 ```python
-price = 50000.0
-size = 0.001
-sell_limit_order = session.limit_order("SELL", price, size)
+price = Decimal("50000")
+size = Decimal("0.001")
+sell_limit_order = session.limit_order("Sell", price, size)
 ```
 
 ### cancel order
 ```python
-cancelled_order =session.cancel_order(config, id_to_cancel)
+cancelled_order = session.cancel_order(order_id)
 ```
 
 
@@ -298,7 +320,7 @@ position = session.position
 
 ## Running bot
 
-You can run Agent without modification in three modes; `backtest`, `dry_run`, and `production`.
+You can run Agent without modification in three modes; `back_test`, `dry_run`, and `real_run`. An agent for several markets runs in `back_test_multi` and `dry_run_multi`.
 
 
 ### backtest
@@ -318,6 +340,8 @@ session = runner.back_test(
                 verbose=True     # verbose to print progress.
             )
 ```
+
+Days that are not stored are skipped with a `UserWarning`, and a market without any stored trades is an error. For Binance spot, Bitbank spot, and Bybit spot and linear, both show the `rbot-ai sync` command that downloads the missing days.
 
 ### backtest on several markets
 
@@ -339,7 +363,22 @@ session = runner.dry_run(
             )
 ```
 
+### dry run on several markets
+
+`runner.dry_run_multi` runs a `back_test_multi` agent unchanged on live data with simulated orders. It needs no API keys and never sends real orders. See [複数市場のフォワードテスト](doc/multi-market-dry-run.md).
+
+```python
+sessions = runner.dry_run_multi(
+                markets={"bitbank": (bitbank, bitbank_market),
+                         "binance": (binance, binance_market)},
+                agent=agent,         # callbacks take a dict of sessions
+                execute_time=600     # seconds. 0 runs until Ctrl-C
+            )
+```
+
 ### real run(production)
+
+Real orders use real money. They are refused until `exchange.enable_order_with_my_own_risk = True`.
 
 ```python
 from rbot import Runner
@@ -360,7 +399,7 @@ session = runner.real_run(
 ---
 ## analize bot performance
 
-you can get orders dataframe list by `session.orders`.
+You can get the orders as a dataframe by `session.log.orders`. `dry_run` and `real_run` keep them in memory only with `log_memory=True`.
 
 * log_id	
 * symbol	
@@ -411,7 +450,7 @@ log.restore("skelton_bot.log")
 ---
 # Changes from release-0.2
 * Exchange and market is separated. So you must make Exchange(such as `Bybit`) first, then `open_market` to build market object.
-* `Market#download` is separated into three `Market#download_archive`, `Market#download_latest` and `Market#donwload_gap`
+* `Market#download` is separated into three `Market#download_archive`, `Market#download_latest` and `Market#download_gap` (since 0.4, `Market#download` runs them in one call)
 * `Runner#real_run` and `Runner#dry_run` now have `no_download` optional flag.
 * Support `Bybit` exchange.
 
@@ -426,7 +465,7 @@ log.restore("skelton_bot.log")
 [API manuals](https://github.com/yasstake/rusty-bot/blob/main/manual/manual.ipynb)
 
 ---
-copyright(c) 2024 yasstake. 
+copyright(c) 2022-2026 yasstake.
 All rights reserved.
 Distributed under LGPL license.
-NOTE: For some echange, it may have a such kind of an affliate link.
+NOTE: For some exchanges, an affiliate link may be included.

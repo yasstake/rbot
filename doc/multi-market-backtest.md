@@ -1,10 +1,10 @@
 # 複数市場のバックテスト
 
-`Runner.back_test_multi` は、複数の市場の約定を時刻順に合流させて一つの Agent に渡す。取引所をまたぐ価格差の検証に使う。実注文と `dry_run` には対応していない。
+`Runner.back_test_multi` は、複数の市場の約定を時刻順に合流させて一つの Agent に渡す。取引所をまたぐ価格差の検証に使う。同じ Agent は [dry_run_multi](multi-market-dry-run.md) で、ライブの相場と模擬注文でも動く。複数市場の実注文には対応していない。
 
-既存の Agent と `back_test`、`dry_run`、`real_run` は変わらない。起動方法によって Agent の書き方が決まる。
+`back_test`、`dry_run`、`real_run` 用の Agent は変わらない。起動方法によって Agent の書き方が決まる。
 
-| コールバック | `back_test` など | `back_test_multi` |
+| コールバック | `back_test` など | `back_test_multi`、`dry_run_multi` |
 |---|---|---|
 | `on_init` | `(session)` | `(sessions)` |
 | `on_clock` | `(session, clock)` | `(sessions, clock)` |
@@ -45,7 +45,7 @@ print(sessions["bitbank"].total_profit, sessions["bybit"].total_profit)
 
 ## 時刻とデータ
 
-- 期間は `start_time` 以上 `end_time` 未満。両方必須。期間内の UTC の各日のアーカイブが全市場にそろっていなければ、足りない日を示して開始前に止まる。`back_test` は日単位で再生するが、こちらは指定時刻で切る。
+- 期間は `start_time` 以上 `end_time` 未満。両方必須。期間内の UTC の各日のアーカイブが全市場にそろっていなければ、足りない日と取得コマンドを示して開始前に止まる。`back_test` は日単位で再生するが、こちらは指定時刻で切る。
 - 同時刻の約定は `markets` に書いた順に渡す。同じ入力なら結果も同じになる。
 - すべての `Session` の `timestamp` は合流後の時刻に進む。`last_trade_time` と `price_age_sec` で、その市場の最終約定からの経過を確認できる。
 - `on_clock` は全市場で共通。間隔は `on_init` で `clock_interval_sec` に設定し、市場ごとに違う値は指定できない。呼ばれた時点で、その時刻より前の約定はすべて反映済み。

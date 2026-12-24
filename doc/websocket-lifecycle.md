@@ -43,6 +43,7 @@ Bybit と Bitbank は ID の飛びだけで欠落を判定できません。古�
 - 公開配信は、購読ごとに上限のない待ち行列で渡します。約定が急に増えたり Agent の処理が遅れたりしても、プロセス内で約定を失いません。
 - `dry_run` と `real_run` は、約定の有無にかかわらず約1秒ごとに配信の状態と Ctrl-C を確認します。再接続中（`market_stream_ready` が false、`market_stream_alive` が true）は復旧を待ちます。配信の処理そのものが終わり、再接続しない場合（`market_stream_alive` が false）は `stream ended and will not reconnect` で停止します。Real では口座配信（`user_stream_alive`）も確認します。
 - 約定が届かなくても、`execute_time` を過ぎれば終了します。
+- `dry_run_multi` は約0.2秒ごとに確認し、切断中の市場への新規注文を拒否します。[複数市場のフォワードテスト](multi-market-dry-run.md)を参照してください。
 - `client=True` の Dry は、配信元が別プロセスなので、その終了を検知できません。
 - 再接続中に欠落した注文通知の自動復元は行いません。未確認注文の扱いは[注文状態管理](order-lifecycle.md)を参照してください。
 

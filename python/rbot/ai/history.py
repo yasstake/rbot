@@ -16,6 +16,7 @@ from . import VENUES, page
 from .venues import DAY, index_day
 
 NEXT_STEP = ("Show suggested_commands to the user and ask them to run these in a terminal, then wait. "
+             "Each command prints the folder it saved to. "
              "Do not run them, and do not fetch the data another way.")
 
 
@@ -98,7 +99,8 @@ def _index(symbol, start, end, max_bytes, exchange):
         tmp = path.with_suffix(".index.%d" % os.getpid())
         tmp.write_text(json.dumps(record))
         tmp.replace(path.with_suffix(".index.json"))
-    return get_data_coverage(symbol, start, end, exchange)
+    # CLI only. get_data_coverage itself is a tool, and shows no local path.
+    return dict(get_data_coverage(symbol, start, end, exchange), saved_to=str(folder))
 
 
 def get_data_coverage(symbol: str, start: str, end: str, exchange: str = "binance") -> Dict[str, Any]:
@@ -170,12 +172,59 @@ def _suggest(symbol, exchange, folder, name, days):
     return commands, review
 
 
-def _read_day(folder, name, row):
-    import pyarrow.parquet as pq
+def _day_file(folder, name, row):
     data = (folder / (name + "-" + row["date"] + ".parquet")).read_bytes()
     if hashlib.sha256(data).hexdigest() != row["sha256"]:
         raise ValueError("STALE_DATASET")
-    return pq.ParquetFile(io.BytesIO(data))
+    return io.BytesIO(data)
+
+
+def _read_day(folder, name, row):
+    import pyarrow.parquet as pq
+    return pq.ParquetFile(_day_file(folder, name, row))
+
+
+def _dataset(symbol, start, end, dataset_id, exchange, partial=False):
+    info = get_data_coverage(symbol, start, end, exchange)
+    if dataset_id != info["dataset_id"]:
+        raise ValueError("STALE_DATASET")
+    if not partial and len(info["days"]) != info["verified_days"]:
+        raise ValueError("INCOMPLETE_DATA")
+    return info
+
+
+def _span(start, end, from_us, to_us):
+    """The first microsecond of the dataset and the requested window, by default all of it."""
+    first, stop = interval(start, end)
+    begin = first if from_us is None else from_us
+    until = stop if to_us is None else to_us
+    if not first <= begin < until <= stop:
+        raise ValueError("INVALID_WINDOW")
+    return first, begin, until
+
+
+def _frames(info, symbol, exchange, first, begin, until):
+    """The verified trades of each day in [begin, until), without IDs, as Polars LazyFrames."""
+    import polars as pl
+    folder, name = archive(symbol, exchange)
+    time = pl.col("timestamp")
+    for index, row in enumerate(info["days"]):
+        if first+(index+1)*DAY <= begin:
+            continue
+        if first+index*DAY >= until:
+            break
+        day = pl.read_parquet(_day_file(folder, name, row), columns=["timestamp", "order_side", "price", "size"])
+        yield day.lazy().filter((time >= begin) & (time < until)).with_columns(pl.col("order_side").cast(pl.String))
+
+
+def exact(size):
+    """Sizes as decimals that add up without rounding errors. Casting floats directly cuts 2.51
+    to 2.5099999999 in older Polars, and is inexact for large sizes in every version. Keeps 10 decimals; the supported exchanges use
+    at most 8 (size_unit of the market catalog)."""
+    import polars as pl
+    kind = pl.Decimal(38, 10)
+    # Text gives the written number. Older versions cannot parse 1e-08, which the cast handles.
+    return pl.coalesce(size.cast(pl.String).cast(kind, strict=False), (size + 0.25e-10).cast(kind))
 
 
 def _position(info, folder, name, trade_id):
@@ -202,12 +251,7 @@ def _position(info, folder, name, trade_id):
 
 def ticks(symbol, start, end, dataset_id, partial=False, full=False, window=None,
           context=None, exchange="binance"):
-    from bisect import bisect_left
-    info = get_data_coverage(symbol, start, end, exchange)
-    if dataset_id != info["dataset_id"]:
-        raise ValueError("STALE_DATASET")
-    if not partial and len(info["days"]) != info["verified_days"]:
-        raise ValueError("INCOMPLETE_DATA")
+    info = _dataset(symbol, start, end, dataset_id, exchange, partial)
     folder, name = archive(symbol, exchange)
     columns = ["timestamp", "price", "size"]
     if full:
@@ -248,8 +292,7 @@ def ticks(symbol, start, end, dataset_id, partial=False, full=False, window=None
                     continue
                 # Verified timestamps are sorted. Slicing also supports Polars
                 # string_view columns, for which Arrow filter lacks a take kernel.
-                lo = bisect_left(times, window[0], key=lambda v: v.as_py())
-                hi = bisect_left(times, window[1], lo=lo, key=lambda v: v.as_py())
+                lo, hi = map(int, times.to_numpy(zero_copy_only=False).searchsorted(window))
                 batch = batch.slice(lo, hi-lo)
             yield from zip(*(col.to_pylist() for col in batch.columns))
 
@@ -299,11 +342,7 @@ def get_ohlc(symbol: str, start: str, end: str, dataset_id: str, interval_us: in
     """Build OHLC directly from trades. Any positive microsecond interval (90s=90000000).
     Anchor at from_us, defaulting to UTC start. to_us exclusive, defaulting to the end of the end day. Skip empty bars.
     Resume with next_from_us and the same to_us. A clipped final bar has complete=false."""
-    first, stop = interval(start, end)
-    begin = first if from_us is None else from_us
-    until = stop if to_us is None else to_us
-    if not first <= begin < until <= stop:
-        raise ValueError("INVALID_WINDOW")
+    first, begin, until = _span(start, end, from_us, to_us)
     if not 1 <= limit <= 200:
         raise ValueError("INVALID_PAGE")
     stream = ticks(symbol, start, end, dataset_id, window=(begin, until), exchange=exchange)
@@ -320,6 +359,56 @@ def get_ohlc(symbol: str, start: str, end: str, dataset_id: str, interval_us: in
                          low=str(bar["low"]), close=str(bar["close"])))
     return dict(schema_version=1, exchange=exchange, dataset_id=dataset_id, symbol=symbol,
                 interval_us=interval_us, items=rows, next_from_us=cursor)
+
+
+def get_ohlcvv(symbol: str, start: str, end: str, dataset_id: str, interval_us: int,
+               from_us: Optional[int] = None, to_us: Optional[int] = None,
+               limit: int = 50, exchange: str = "binance") -> Dict[str, Any]:
+    """OHLC, volume and trade count of Buy (taker buys) and Sell trades separately, per time bar.
+    Any positive microsecond interval (90s=90000000) over the whole dataset. Volume is in base currency.
+    Anchor at from_us, defaulting to UTC start. to_us exclusive, defaulting to the end of the end day.
+    Bars without trades are skipped. A side without trades has null prices and count 0.
+    Resume with next_from_us and the same to_us. A clipped final bar has complete=false."""
+    first, begin, until = _span(start, end, from_us, to_us)
+    if not 1 <= limit <= 200:
+        raise ValueError("INVALID_PAGE")
+    if type(interval_us) is not int or interval_us <= 0:
+        raise ValueError("INVALID_INTERVAL")
+    import polars as pl
+    info = _dataset(symbol, start, end, dataset_id, exchange)
+    # A bar wider than the window is one group. This also keeps the width within 64 bits.
+    width = min(interval_us, until-begin)
+    keys = ["bar", "order_side"]
+    parts = [pl.col("open").first(), pl.col("high").max(), pl.col("low").min(), pl.col("close").last(),
+             pl.col("volume").sum(), pl.col("count").sum()]
+    price = pl.col("price")
+    table = None
+    for frame in _frames(info, symbol, exchange, first, begin, until):
+        day = (frame.group_by(((pl.col("timestamp")-begin) // width).alias("bar"), "order_side")
+               .agg(price.first().alias("open"), price.max().alias("high"), price.min().alias("low"),
+                    price.last().alias("close"), exact(pl.col("size")).sum().alias("volume"),
+                    pl.len().cast(pl.Int64).alias("count")).collect())
+        # A bar can span days. Days are in order, so the first open and the last close stay correct.
+        table = day if table is None else pl.concat([table, day]).group_by(keys).agg(parts)
+        bars_seen = table["bar"].unique().sort()
+        if len(bars_seen) > limit:
+            # The extra bar only marks where the next page starts.
+            table = table.filter(pl.col("bar") <= bars_seen[limit])
+            break
+    sides = defaultdict(dict)
+    for r in table.sort("bar").iter_rows(named=True):
+        sides[r["bar"]][r["order_side"]] = dict(
+            open=str(r["open"]), high=str(r["high"]), low=str(r["low"]), close=str(r["close"]),
+            volume=format(r["volume"].normalize(), "f"), count=r["count"])
+    empty = dict(open=None, high=None, low=None, close=None, volume="0", count=0)
+    rows = []
+    for bar in list(sides)[:limit]:
+        t = begin + bar*width
+        rows.append(dict(from_us=t, to_us=min(t+interval_us, until), complete=t+interval_us <= until,
+                         buy=sides[bar].get("Buy", empty), sell=sides[bar].get("Sell", empty)))
+    return dict(schema_version=1, exchange=exchange, dataset_id=dataset_id, symbol=symbol,
+                interval_us=interval_us, volume_unit=symbol.split("/")[0], items=rows,
+                next_from_us=begin + list(sides)[limit]*width if len(sides) > limit else None)
 
 
 def analyze_market(symbol: str, start: str, end: str, dataset_id: str,

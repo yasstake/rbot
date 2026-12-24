@@ -266,7 +266,14 @@ macro_rules! python_market {
                         verbose,
                     )
                     .await
-                })
+                })?;
+                // The user should always know where the files are.
+                let db = MarketImpl::get_db(self);
+                let file = db.lock().map_err(|_| anyhow::anyhow!("trade data lock failed"))?
+                    .get_archive().file_path(0);
+                // <market>/PRODUCTION holds the recent trades, and ARCHIVE in it the daily files.
+                println!("Data folder: {}", file.ancestors().nth(2).unwrap_or(&file).display());
+                Ok(())
             }
 
             fn verify_data(&self, start: MicroSec, end: MicroSec) -> anyhow::Result<Vec<rbot_lib::db::DayReport>> {

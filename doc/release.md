@@ -1,6 +1,6 @@
 # rbot の Python パッケージ公開手順
 
-MCP SDK は標準の依存関係で、Python 3.10 以上なら `pip install rbot` だけで入る。Python 3.8 と 3.9 では入らず、`rbot-ai serve` は対応バージョンを示して終了する。以前の指定方法 `rbot[ai]` も使えるが、入るものは同じ。
+MCP SDK は標準の依存関係で、Python 3.10 以上なら `pip install rbot` だけで入る。Python 3.9 では入らず、`rbot-ai serve` は対応バージョンを示して終了する。以前の指定方法 `rbot[ai]` も使えるが、入るものは同じ。
 
 ## まず公開せずに確認する
 
@@ -12,11 +12,11 @@ GitHub Actions の **Build and publish Python distributions** で **Run workflow
 | 同上 | 手動 | なし（ビルドと検査だけ） |
 | [publish_pypi.yml](../.github/workflows/publish_pypi.yml) | 手動だけ | PyPI |
 
-[release_build.yml](../.github/workflows/release_build.yml) は Linux x86_64、Windows x64、macOS Intel、macOS Apple Silicon の wheel をソース配布物から作る。CPython 3.8 以降の通常の GIL 付き ABI を対象にし、インストール試験は CPython 3.12 で実施する。ソース配布物は Linux ビルド分を使う。
+[release_build.yml](../.github/workflows/release_build.yml) は Linux x86_64、Windows x64、macOS Apple Silicon の wheel をソース配布物から作る。CPython 3.9 以降の通常の GIL 付き ABI を対象にし、インストール試験は CPython 3.12 で実施する。ソース配布物は Linux ビルド分を使う。
 
 1. 各 OS でビルドし、部品表のローカルパスと連絡先を除去して wheel の RECORD を再作成する。
 2. 作成済み wheel を別々の空の仮想環境に`rbot` と `rbot[ai]` でインストールし、依存関係、バージョン、MCP SDK の有無、CLI のヘルプを確認する。オフラインテストと MCP の接続試験は `rbot` の環境だけで行う。
-3. 4種類の wheel とソース配布物のファイル構成・バージョン・プラットフォームを照合し、Twine と Gitleaks を実行する。検査後の成果物は `verified-distributions`。
+3. 3種類の wheel とソース配布物のファイル構成・バージョン・プラットフォームを照合し、Twine と Gitleaks を実行する。検査後の成果物は `verified-distributions`。
 4. タグ push の場合だけ、検査済み成果物を再ビルドせず公開する。`github-release` ジョブは同名の GitHub Release を作成して wheel とソース配布物を添付する（a・b・rc は prerelease 扱い）。TestPyPI の設定や成否には依存しない。README、`doc/ai-ticks.md`、`doc/pypi.md` の導入手順にはバージョンを書いているため、新しい版では更新する。
 
 ## 公開前の一度だけの設定
@@ -42,10 +42,10 @@ PyPI 系の公開ジョブだけが `id-token: write` を持つ。GitHub Release
 
 | Cargo | Git タグ | publish_pypi.yml での PyPI 公開 |
 |---|---|---|
-| 0.5.0-alpha.1 | v0.5.0a1 | 不可 |
+| 0.5.0-alpha.2 | v0.5.0a2 | 不可 |
 | 0.5.0-beta.1 | v0.5.0b1 | 可 |
 | 0.5.0-rc.1 | v0.5.0rc1 | 可 |
-| 0.5.0 | v0.5.0 | 可 |
+| 0.5.1 | v0.5.1 | 可 |
 
 どのタグも GitHub Release と TestPyPI に公開する。タグだけでは PyPI に公開されない。
 
@@ -54,15 +54,15 @@ PyPI 系の公開ジョブだけが `id-token: write` を持つ。GitHub Release
 ```sh
 git switch main
 git pull --ff-only origin main
-python scripts/check-release.py --tag v0.5.0a1
-git tag -a v0.5.0a1 -m "rbot 0.5.0a1"
-git push origin refs/tags/v0.5.0a1
+python scripts/check-release.py --tag v0.5.1
+git tag -a v0.5.1 -m "rbot 0.5.1"
+git push origin refs/tags/v0.5.1
 ```
 
 TestPyPI には依存パッケージを探しに行かない。空の環境で対象 wheel だけを TestPyPI から取得し、通常の PyPI から依存を解決する。
 
 ```sh
-python -m pip download --index-url https://test.pypi.org/simple/ --no-deps --only-binary=:all: --dest preview rbot==0.5.0a1
+python -m pip download --index-url https://test.pypi.org/simple/ --no-deps --only-binary=:all: --dest preview rbot==0.5.1
 python scripts/test-release.py preview
 ```
 
@@ -70,7 +70,7 @@ python scripts/test-release.py preview
 
 ## PyPI に公開する
 
-ベータ版以降を TestPyPI で確認した後、GitHub Actions の **Publish to PyPI** を main から実行し、version に v を付けない版（例: 0.5.0b1）を入力する。
+ベータ版以降を TestPyPI で確認した後、GitHub Actions の **Publish to PyPI** を main から実行し、version に v を付けない版（例: 0.5.1）を入力する。
 
 1. main 以外からの実行、アルファ版、タグがない版、main に含まれないタグを拒否する。
 2. TestPyPI のファイルをダウンロードし、GitHub Release と名前と SHA-256 が全て一致することを `scripts/fetch-release.py` で確かめる。再ビルドはしない。TestPyPI への公開が失敗した版は公開できない。

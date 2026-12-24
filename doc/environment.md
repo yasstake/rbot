@@ -1,24 +1,23 @@
-## 取引所アクセスキーの設定方法
+# 取引所アクセスキーの設定方法
 
-### 設定ファイル名
-ホームディレクトリの`.env/rusty-bot/`ディレクトリに`{取引所名}.env`という名前のファイルを作成し、アクセスキーを設定します。テストネットを使う場合には`{取引所名}_TEST.env`というファイル名前にします。
+キーが必要なのは、口座情報の取得と実注文だけ。データの取得、バックテスト、`dry_run`、`dry_run_multi` には不要。
 
-例
-```
-.env/rusty-bot/
-└── BITBANK.env
-    BINANCE.env
-    BINANCE_TEST.env
-```
+## 設定ファイル
 
-### 設定ファイル中身
+ホームディレクトリの `.rusty-bot/.env` に、全取引所のキーをまとめて書く。
 
-APIキーとAPIシークレットを以下のように設定してください
-
-
-```{取引所名.env}
-API_KEY=取引所から提供されるAPIキー
-API_SECRET=取引所から提供されるAPIシークレット
+```sh
+BITBANK_API_KEY=取引所から提供されるAPIキー
+BITBANK_API_SECRET=取引所から提供されるAPIシークレット
+BINANCE_API_KEY=...
+BINANCE_API_SECRET=...
+# テストネット（production=False）は末尾に _TEST を付ける
+BINANCE_API_KEY_TEST=...
+BINANCE_API_SECRET_TEST=...
 ```
 
+名前は `{取引所名}_API_KEY` と `{取引所名}_API_SECRET`。取引所名は大文字にする。ファイルは自分だけが読めるようにし（`chmod 600 ~/.rusty-bot/.env`）、リポジトリに入れない。
 
+ファイルがなければ、同じ名前の環境変数を読む。環境変数では `_TEST` を付けず、本番とテストネットの両方で同じ名前を使う。
+
+環境変数 `RBOT_PUBLIC_ONLY=1` を設定すると、キーを一切読まない。公開データだけを使うときに指定する。

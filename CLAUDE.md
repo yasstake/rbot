@@ -36,7 +36,7 @@ Successfully tested Bitbank BTC/JPY market data download functionality:
 
 ### Environment Setup Notes
 - Virtual environment activation: `source .venv/bin/activate`
-- Current rbot version: 0.5.0-alpha.1 (`Cargo.toml`)
+- Current rbot version: 0.5.1 (`Cargo.toml`)
 - Database uses hybrid storage: Parquet for historical data, SQLite for recent data
 
 ## Build and Development Commands
@@ -90,8 +90,9 @@ pytest -v test/
 ### Key Components
 - **Session**: Provides abstraction layer for market interaction, ordering, and data access
 - **Market**: API and database wrapper for specific trading pairs per exchange
-- **Runner**: Orchestrates session execution across different modes (backtest/dry_run/production)
+- **Runner**: Orchestrates session execution across different modes (back test / dry run / real run)
 - **Multi-market back test**: `Runner.back_test_multi` (`modules/rbot_session/src/runner/multi.rs`, fill model in `session/simulation.rs`, see `doc/multi-market-backtest.md`). Agents get a dict of sessions. A `Session` without a `Simulation` must keep the `back_test` behaviour
+- **Multi-market dry run**: `Runner.dry_run_multi` (`runner/multi/live.rs`, see `doc/multi-market-dry-run.md`) feeds live trades from `MARKET_HUB.subscribe_markets` to the same callbacks and fill model as `back_test_multi` (`multi_trade` / `multi_clock` in `multi.rs`). Change shared behaviour there, not in one of the two sources. No real orders
 - **UDP relay**: `Runner.start_proxy` multicasts live data to `client=True` processes on the loopback interface only (`modules/rbot_lib/src/net/udp.rs`)
 - **Logger**: Stores execution results in Polars DataFrames for analysis
 
@@ -110,6 +111,7 @@ pytest -v test/
 - `YYYY-MM-DD` periods in `rbot-ai` include the `end` day (`history.interval`); microsecond integers (`to_us`, `end_time`) stay exclusive. A plan's `split` is the first evaluation day (`history.periods`). The `runs` table's `end` column holds the day after the last one
 - `get_storage_info` (`storage.py`) reports the data root, bytes per market and free disk space from file sizes only
 - Strategies are fixed code: `spot_breakout_v1` (`replay.py`) and `two_venue_spread_v1` (`arbitrage.py`, two markets on `back_test_multi`)
+- `get_ohlcvv` and `query_trades` (`query.py`) aggregate verified daily Parquet files with Polars, one day at a time, and merge the daily rows; `query_trades` takes fixed groups and metrics only, never expressions or SQL. `rbot.ai.scan_trades` returns the same data as a LazyFrame for user Python; the older bar tools loop in Python. Both read through `history.py::_day_file`, which checks the file hash. Native modules a tool needs must be imported in `serve` before stdin is read (Windows can hang otherwise)
 - `rbot-ai mcp_config [client]` prints client registration with this install's absolute path (`python/rbot/ai/setup.py`); it never edits client settings
 
 ### Data Storage
@@ -129,6 +131,7 @@ Each market directory contains the files below;
 - Test files are organized in `test/` directory
 - Exchange-specific tests in subdirectories (`binance_test/`, `bybit_test/`, etc.)
 - Integration tests in `test/00_suite/`
+- Tests of live runs publish to `MARKET_HUB` without a network and take `one_at_a_time()` (`runner.rs`), because they depend on time
 - Offline Python checks run by CI in `test/offline/` (wheel, recovery, multi-market back test, AI/MCP, new-exchange template)
 - CI (`.github/workflows/offline-tests.yml`) runs `cargo test --workspace` and `cargo clippy --workspace --all-targets` (clippy errors fail, warnings pass)
 - Manual testing notebooks in `test/manual/`

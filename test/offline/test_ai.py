@@ -232,6 +232,249 @@ class Local(unittest.TestCase):
         self.assertFalse(seven["items"][-1]["complete"])
         self.assertEqual(get_ohlcv(**self.query, seconds=37)["items"][0]["timestamp"], first)
 
+    def test_buy_and_sell_bars(self):
+        from decimal import Decimal
+        from rbot.ai.history import get_ohlcvv, ticks
+        first, stop = interval(DATES["start"], DATES["end"])
+        hour = 3600_000000
+        folder, name = archive(DATES["symbol"])
+        # Hours 3 to 5 have no sells and hour 7 has no trades. Sizes do not add up exactly as floats.
+        for day in range(2):
+            rows = [(first+day*DAY+h*hour+n, side, 100+(h*7+n*3) % 11+day/4, round((n+1)/10+h/100000, 5))
+                    for h in range(24) if h != 7 for n in range(6)
+                    for side in ["Buy" if n % 2 or h in (3, 4, 5) else "Sell"]]
+            times, sides, prices, sizes = zip(*rows)
+            path = folder / f"{name}-2025010{3+day}.parquet"
+            ids = list(map(str, range(day*len(rows), (day+1)*len(rows))))
+            pq.write_table(pa.table(dict(timestamp=times, order_side=sides, price=prices, size=sizes, id=ids)), path)
+            path.with_suffix(".parquet.binance-spot-v2.sha256").write_text(
+                hashlib.sha256(path.read_bytes()).hexdigest())
+        query = dict(**DATES, dataset_id=index_history(**DATES)["dataset_id"])
+
+        def expected(begin, until, width):
+            bars = {}
+            for t, price, size, side, _ in ticks(**query, full=True, window=(begin, until)):
+                bar = bars.setdefault((t-begin)//width, dict(Buy=[], Sell=[]))
+                bar[side].append((price, Decimal(str(size))))
+            for key, bar in bars.items():
+                out = dict(from_us=begin+key*width, to_us=min(begin+(key+1)*width, until),
+                           complete=begin+(key+1)*width <= until)
+                for side, trades in bar.items():
+                    p = [x[0] for x in trades]
+                    out[side.lower()] = dict(open=str(p[0]), high=str(max(p)), low=str(min(p)), close=str(p[-1]),
+                                             volume=sum(x[1] for x in trades), count=len(p)) if p else dict(
+                        open=None, high=None, low=None, close=None, volume=Decimal(0), count=0)
+                yield out
+
+        def exact(rows):
+            return [dict(r, **{s: dict(r[s], volume=Decimal(r[s]["volume"])) for s in ("buy", "sell")}) for r in rows]
+
+        for begin, until, width in [(first, stop, hour), (first, stop, 5*hour), (first+22*hour+3, stop-hour+2, 5*hour),
+                                    (first+DAY, first+DAY+3*hour, 1), (first, stop, 2*DAY), (first, stop, 10**30)]:
+            want = list(expected(begin, until, width))
+            args = dict(**query, interval_us=width, from_us=begin, to_us=until)
+            got = get_ohlcvv(**args, limit=200)
+            self.assertEqual(exact(got["items"]), want)
+            self.assertIsNone(got["next_from_us"])
+            pages = []
+            while args["from_us"] is not None:
+                part = get_ohlcvv(**args, limit=2)
+                pages += part["items"]
+                args["from_us"] = part["next_from_us"]
+            self.assertEqual(pages, got["items"])
+        bars = get_ohlcvv(**query, interval_us=hour)["items"]
+        self.assertEqual(bars[3]["sell"], dict(open=None, high=None, low=None, close=None, volume="0", count=0))
+        self.assertEqual(bars[0]["buy"]["volume"], "1.2")
+        self.assertEqual(bars[7]["from_us"], first+8*hour)
+        for bad, error in [(dict(interval_us=0), "INVALID_INTERVAL"), (dict(interval_us=1.5), "INVALID_INTERVAL"),
+                           (dict(interval_us=1, limit=201), "INVALID_PAGE"),
+                           (dict(interval_us=1, to_us=stop+1), "INVALID_WINDOW")]:
+            with self.assertRaisesRegex(ValueError, error):
+                get_ohlcvv(**query, **bad)
+        with self.assertRaisesRegex(ValueError, "STALE_DATASET"):
+            get_ohlcvv(**dict(query, dataset_id="0"), interval_us=hour)
+        path.write_bytes(b"bad")
+        with self.assertRaisesRegex(ValueError, "STALE_DATASET"):
+            get_ohlcvv(**query, interval_us=hour)
+
+    def test_volumes_are_exact(self):
+        import polars as pl
+        from decimal import Decimal
+        from rbot.ai.history import exact
+        for sizes in (["2.51"], ["0.1"], ["2.51"]*7, ["0.1"]*3 + ["2.51", "0.032017", "0.00000001"],
+                      ["0.00000123", "0.0000321", "12345678.9012", "987654321.12", "50000000000"]):
+            frame = pl.DataFrame(dict(size=[float(s) for s in sizes]))
+            self.assertEqual(frame.select(exact(pl.col("size")).sum()).item(), sum(map(Decimal, sizes)), sizes)
+
+    def test_query_trades(self):
+        import math
+        import random
+        from collections import defaultdict
+        from decimal import Decimal
+        from rbot.ai import scan_trades
+        from rbot.ai.history import ticks
+        from rbot.ai.query import query_trades
+        first, stop = interval(DATES["start"], DATES["end"])
+        folder, name = archive(DATES["symbol"])
+        rnd = random.Random(1)
+        for day in range(2):
+            times = sorted(first+day*DAY+rnd.randrange(DAY) for _ in range(500))
+            path = folder / f"{name}-2025010{3+day}.parquet"
+            pq.write_table(pa.table(dict(
+                timestamp=times, order_side=[rnd.choice(("Buy", "Sell")) for _ in times],
+                price=[rnd.randrange(1, 60)/10 for _ in times], size=[rnd.randrange(1, 400)/100 for _ in times],
+                id=list(map(str, range(day*500, day*500+500))))), path)
+            path.with_suffix(".parquet.binance-spot-v2.sha256").write_text(
+                hashlib.sha256(path.read_bytes()).hexdigest())
+        query = dict(**DATES, dataset_id=index_history(**DATES)["dataset_id"])
+        trades = [(t, Decimal(str(p)), Decimal(str(s)), side)
+                  for t, p, s, side, _ in ticks(**query, full=True)]
+        jst = timezone(timedelta(hours=9))
+
+        def moment(t, zone):
+            return datetime.fromtimestamp(t//1000000, zone)
+
+        def total(rows):
+            size = [r[2] for r in rows]
+            price = [r[1] for r in rows]
+            buy = sum((r[2] for r in rows if r[3] == "Buy"), Decimal(0))
+            volume = sum(size)
+            value = sum(p*s for p, s in zip(price, size))
+
+            def mean(v):
+                return sum(v)/len(v)
+
+            def std(v):
+                return math.sqrt(sum((x-mean(v))**2 for x in v)/len(v))
+
+            def rank(v, p):
+                return sorted(v)[math.ceil(len(v)*p/100)-1]
+
+            return dict(count=len(rows), volume=volume, buy_volume=buy, sell_volume=volume-buy, delta=2*buy-volume,
+                        buy_ratio=buy/volume, notional=value, vwap=value/volume, open=price[0], close=price[-1],
+                        high=max(price), low=min(price), first_us=rows[0][0], last_us=rows[-1][0],
+                        max_size=max(size), mean_size=mean(size), std_size=std(size), mean_price=mean(price),
+                        std_price=std(price), size_p50=rank(size, 50), size_p95=rank(size, 95),
+                        price_p1=rank(price, 1), price_p99=rank(price, 99))
+
+        names = list(total(trades))
+        exact = {"volume", "buy_volume", "sell_volume", "delta"}
+
+        def check(args, key, keep=lambda r: True, labels=()):
+            groups = defaultdict(list)
+            for r in trades:
+                if keep(r):
+                    groups[key(r)].append(r)
+            got = query_trades(**query, metrics=names, limit=200, **args)
+            self.assertEqual(got["total_groups"], len(groups))
+            self.assertEqual(len(got["items"]), min(200, len(groups)))
+            for item, (label, rows) in zip(got["items"], sorted(groups.items())):
+                self.assertEqual(tuple(item[x] for x in labels), label if labels else ())
+                for metric, value in total(rows).items():
+                    if metric in exact:
+                        self.assertEqual(Decimal(item[metric]), value, metric)
+                    else:
+                        self.assertAlmostEqual(float(item[metric]), float(value), 9, metric)
+            return got["items"]
+
+        check({}, lambda r: ())
+        check(dict(group_by=["hour", "side"], timezone_name="Asia/Tokyo"),
+              lambda r: (moment(r[0], jst).hour, r[3]), labels=("hour", "side"))
+        check(dict(group_by=["date", "weekday", "weekend"], timezone_name="Asia/Tokyo"),
+              lambda r: (moment(r[0], jst).date().isoformat(), moment(r[0], jst).weekday(),
+                         moment(r[0], jst).weekday() >= 5), labels=("date", "weekday", "weekend"))
+        begin, width = first+5, 7*3600_000000+1
+        rows = check(dict(group_by=["time"], interval_us=width, from_us=begin, to_us=stop-3),
+                     lambda r: (begin+(r[0]-begin)//width*width,), lambda r: begin <= r[0] < stop-3, ("from_us",))
+        self.assertEqual((rows[-1]["to_us"], rows[-1]["complete"], rows[0]["complete"]), (stop-3, False, True))
+        # Prices exactly on an edge, such as 0.3 with a step of 0.1.
+        for step in ("0.1", "0.7", "2"):
+            rows = check(dict(group_by=["price_bin"], price_step=step), lambda r: (r[1]//Decimal(step),))
+            self.assertEqual(Decimal(rows[-1]["price_to"])-Decimal(rows[-1]["price_from"]), Decimal(step))
+            for row in rows:
+                self.assertTrue(Decimal(row["price_from"]) <= Decimal(row["low"]))
+                self.assertTrue(Decimal(row["high"]) < Decimal(row["price_to"]))
+        rows = check(dict(group_by=["size_bin"], size_edges=["0.5", "3"]),
+                     lambda r: ((r[2] >= Decimal("0.5"))+(r[2] >= 3),))
+        self.assertEqual([(r["size_from"], r["size_to"]) for r in rows], [("0", "0.5"), ("0.5", "3"), ("3", None)])
+        check(dict(side="Buy", min_size="0.5", max_size="3", min_price="1", max_price="5.5", hours=[0, 23],
+                   weekdays=[5], timezone_name="Asia/Tokyo"), lambda r: (),
+              lambda r: r[3] == "Buy" and Decimal("0.5") <= r[2] < 3 and 1 <= r[1] < Decimal("5.5")
+              and moment(r[0], jst).hour in (0, 23) and moment(r[0], jst).weekday() == 5)
+
+        order = dict(group_by=["hour"], metrics=["volume"], sort_by="volume", descending=True)
+        whole = query_trades(**query, **order)
+        volumes = [Decimal(r["volume"]) for r in whole["items"]]
+        self.assertEqual(volumes, sorted(volumes, reverse=True))
+        self.assertIsNone(whole["next_offset"])
+        part = query_trades(**query, **order, limit=20)
+        rest = query_trades(**query, **order, offset=part["next_offset"])
+        self.assertEqual(part["items"]+rest["items"], whole["items"])
+        none = query_trades(**query, group_by=["hour"], min_size="1000")
+        self.assertEqual((none["items"], none["total_groups"], none["next_offset"]), ([], 0, None))
+        self.assertEqual(query_trades(**query, min_size="1000", metrics=["volume", "vwap", "size_p50"])["items"], [])
+
+        for bad, error in [
+                (dict(group_by=["x"]), "INVALID_GROUP"), (dict(group_by=["side", "side"]), "INVALID_GROUP"),
+                (dict(metrics=["x"]), "INVALID_METRIC"), (dict(metrics=[]), "INVALID_METRIC"),
+                (dict(metrics=["size_p0"]), "INVALID_METRIC"), (dict(metrics=["size_p100"]), "INVALID_METRIC"),
+                (dict(sort_by="vwap", metrics=["count"]), "INVALID_SORT"),
+                (dict(group_by=["time"]), "GROUP_AND_OPTION_MUST_MATCH"),
+                (dict(price_step="1"), "GROUP_AND_OPTION_MUST_MATCH"),
+                (dict(group_by=["price_bin"], price_step="0"), "INVALID_NUMBER"),
+                (dict(group_by=["price_bin"], price_step="NaN"), "INVALID_NUMBER"),
+                (dict(group_by=["size_bin"], size_edges=["2", "1"]), "INVALID_SIZE_EDGES"),
+                (dict(group_by=["time"], interval_us=0), "INVALID_INTERVAL"),
+                (dict(side="buy"), "INVALID_FILTER"), (dict(hours=[24]), "INVALID_FILTER"),
+                (dict(hours=[]), "INVALID_FILTER"), (dict(min_size="abc"), "INVALID_NUMBER"),
+                (dict(timezone_name="Europe/London"), "INVALID_TIMEZONE"), (dict(to_us=stop+1), "INVALID_WINDOW"),
+                (dict(limit=201), "INVALID_PAGE")]:
+            with self.assertRaisesRegex(ValueError, error, msg=bad):
+                query_trades(**query, **bad)
+        from unittest import mock
+        from rbot.ai import query as module
+        # A group or value of several days counts once.
+        inexact = {"notional", "vwap", "buy_ratio", "mean_size", "std_size", "mean_price", "std_price"}
+        for groups in (dict(group_by=["hour"]), dict(group_by=["side", "price_bin"], price_step="1")):
+            args = dict(query, **groups, metrics=[*module.METRICS, "size_p50"], limit=200)
+            whole = query_trades(**args)
+            with mock.patch.object(module, "MAX_GROUPS", whole["total_groups"]):
+                merged = query_trades(**args)
+            self.assertEqual(len(merged["items"]), whole["total_groups"])
+            for a, b in zip(merged["items"], whole["items"]):
+                self.assertEqual({k: v for k, v in a.items() if k not in inexact},
+                                 {k: v for k, v in b.items() if k not in inexact})
+                for key in inexact:
+                    self.assertAlmostEqual(float(a[key]), float(b[key]), places=8)
+            with mock.patch.object(module, "MAX_GROUPS", whole["total_groups"]-1), \
+                    self.assertRaisesRegex(ValueError, "TOO_MANY_GROUPS"):
+                query_trades(**args)
+        with mock.patch.object(module, "MAX_VALUES", len({r[2] for r in trades})):
+            self.assertEqual(query_trades(**query, metrics=["size_p50"])["items"],
+                             [dict(size_p50=str(sorted(r[2] for r in trades)[499]))])
+        with mock.patch.object(module, "MAX_VALUES", len({r[2] for r in trades})-1), \
+                self.assertRaisesRegex(ValueError, "TOO_MANY_DISTINCT"):
+            query_trades(**query, metrics=["size_p50"])
+        with mock.patch.object(module, "MAX_GROUPS", 10), self.assertRaisesRegex(ValueError, "TOO_MANY_GROUPS"):
+            query_trades(**query, group_by=["hour"])
+        with mock.patch.object(module, "MAX_VALUES", 10), self.assertRaisesRegex(ValueError, "TOO_MANY_DISTINCT"):
+            query_trades(**query, metrics=["size_p50"])
+
+        frame = scan_trades(**DATES).collect()
+        self.assertEqual(frame.columns, ["timestamp", "order_side", "price", "size", "id"])
+        self.assertEqual(frame.rows(), [(t, side, p, s, i) for t, p, s, side, i in ticks(**query, full=True)])
+        self.assertEqual(len(scan_trades(**query).collect()), 1000)
+        with self.assertRaisesRegex(ValueError, "STALE_DATASET"):
+            scan_trades(**dict(query, dataset_id="0"))
+        with self.assertRaisesRegex(ValueError, "INCOMPLETE_DATA"):
+            scan_trades(DATES["symbol"], "2025-01-02", DATES["end"])
+        stat = path.stat()
+        path.write_bytes(b"bad")
+        os.utime(path, ns=(stat.st_atime_ns, stat.st_mtime_ns))
+        for call in (scan_trades, query_trades):
+            with self.assertRaisesRegex(ValueError, "STALE_DATASET"):
+                call(**query)
+
     def test_volume_and_context(self):
         from rbot.ai.flow import get_trade_context, get_volume_bars
         ctx = get_trade_context(**self.query, trade_id="48", before=2, after=1)
@@ -397,17 +640,26 @@ class Local(unittest.TestCase):
         self.assertEqual([r["exchange"] for r in info["items"]], ["bybit", "binance"])
         self.assertEqual((info["items"][0]["production"], info["items"][0]["first_day"]), (False, None))
         self.assertEqual(info["items"][1]["archive_days"], 2)
+        self.assertNotIn("next_step", info)
         first = get_storage_info(limit=1)
         self.assertEqual((first["items"], first["next_offset"]), (info["items"][:1], 1))
         with temporary_directory() as empty:
             rbot.set_data_root(os.path.join(empty, "unused"))
             info = get_storage_info()
             self.assertEqual((info["exists"], info["total_bytes"], info["items"]), (False, 0, []))
+            self.assertIn("get_data_coverage", info["next_step"])
             self.assertFalse(os.path.exists(rbot.get_data_root()))
 
     def test_history(self):
         self.assertEqual(self.info["verified_days"], 2)
-        self.assertEqual(sync(**DATES)["dataset_id"], self.query["dataset_id"])
+        saved = sync(**DATES)
+        self.assertEqual(saved["dataset_id"], self.query["dataset_id"])
+        self.assertEqual(saved["saved_to"], str(self.path.parent))
+        self.assertNotIn("saved_to", get_data_coverage(**DATES))  # an MCP tool
+        done = subprocess.run([sys.executable, "-I", "-m", "rbot.ai", "index_history", json.dumps(DATES)],
+                              capture_output=True, text=True, env=dict(os.environ, RBOT_DB_ROOT=self.tmp.name))
+        self.assertEqual(json.loads(done.stdout.splitlines()[-1])["verified_days"], 2)
+        self.assertIn("2 of 2 days are ready. Data folder: " + str(self.path.parent), done.stderr)
         self.assertEqual(get_ohlcv(**self.query,limit=1)["items"][0]["volume"],"3.0")
         result = analyze_market(**self.query, timezone_name="Asia/Tokyo")
         self.assertEqual(sum(r["count"] for r in result["items"] if r["weekend"]),33)
@@ -566,13 +818,17 @@ class Local(unittest.TestCase):
         from rbot.ai.example_multi import SIZE, SpreadAgent
         # The example must reverse its position, not only close it.
         sent = []
-        book = {name: SimpleNamespace(price_age_sec=0, market_order=lambda side, size, name=name:
+        book = {name: SimpleNamespace(price_age_sec=0, stream_ready=True, market_order=lambda side, size, name=name:
                                       sent.append((name, side, size))) for name in ("bitbank", "binance")}
         agent = SpreadAgent()
         for name, price in (("binance", 100.), ("bitbank", 101.), ("bitbank", 99.)):
             agent.on_tick(book, name, "Buy", price, 1.)
         self.assertEqual(sent, [("bitbank", "Sell", SIZE), ("binance", "Buy", SIZE),
                                 ("bitbank", "Buy", 2*SIZE), ("binance", "Sell", 2*SIZE)])
+        # A disconnected market refuses orders, so neither side may be sent.
+        book["bitbank"].stream_ready = False
+        agent.on_tick(book, "bitbank", "Buy", 101., 1.)
+        self.assertEqual((len(sent), agent.side), (4, 1))
         self.assertIsInstance(SIZE, Decimal)
         self.assertEqual(set(EXAMPLES), {"single_market_backtest", "multi_market_backtest"})
         for topic in EXAMPLES:
@@ -621,6 +877,7 @@ class Local(unittest.TestCase):
         self.assertEqual(text.count("\n# ") + text.startswith("# "), len(setup.CLIENTS))
         self.assertNotEqual(subprocess.run(cmd + ["unknown"], capture_output=True).returncode, 0)
 
+    @unittest.skipIf(sys.version_info < (3, 10), "MCP needs Python 3.10")
     def test_stdio(self):
         from mcp import ClientSession, StdioServerParameters
         from mcp.client.stdio import stdio_client
@@ -648,12 +905,16 @@ class Local(unittest.TestCase):
                     body = body.get("result", body)
                     self.assertEqual(body["rbot_version"], rbot.__version__)
                 self.assertIn("back_test_multi(", body["signature"])
+                self.assertIn("clock_delay_ms=500", body["live"]["signature"])
+                self.assertIn("Stops `execute_time` seconds after", body["live"]["reference"])
                 self.assertNotIn("sync",names)
                 self.assertNotIn("index_history",names)
                 self.assertTrue({"get_ticks","get_tick_bars","analyze_tick_flow","analyze_spread"} <= names)
                 first,_ = interval(DATES["start"],DATES["end"])
                 for name, args in [
                     ("get_ohlc", dict(interval_us=90_000000)),
+                    ("get_ohlcvv", dict(interval_us=90_000000)),
+                    ("query_trades", dict(group_by=["hour", "side"], metrics=["volume", "size_p95"])),
                     ("get_volume_bars", dict(from_us=first, to_us=first+2, volume="2")),
                     ("get_trade_context", dict(trade_id="48")),
                 ]:
@@ -664,6 +925,11 @@ class Local(unittest.TestCase):
                 tape = await client.call_tool("get_ticks",dict(**self.query,from_us=first,to_us=first+2))
                 body = tape.structuredContent
                 self.assertEqual([t["trade_id"] for t in body.get("result",body)["items"]],["0","1"])
+                # An AI that skipped get_data_coverage is told to call it.
+                for args in (dict(self.query, dataset_id="0"), dict(self.query, end="2025-01-06")):
+                    stale = await client.call_tool("get_ohlcv", args)
+                    self.assertTrue(stale.isError)
+                    self.assertRegex(stale.content[0].text, "STALE_DATASET: call get_data_coverage .*suggested_commands")
                 self.assertEqual("evaluate_strategy_plan" in names, enabled)
                 storage = await client.call_tool("get_storage_info", {})
                 body = storage.structuredContent

@@ -66,6 +66,10 @@ def get_storage_info(offset: int = 0, limit: int = 50) -> Dict[str, Any]:
     items.sort(key=lambda r: (-r["total_bytes"], r["path"]))
     # The folder may not exist before the first download.
     disk = next(p for p in (root, *root.absolute().parents) if p.exists())
-    return dict(page(items, offset, limit), data_root=str(root), exists=root.is_dir(),
-                total_bytes=sum(total.values()), bytes=total,
-                disk_free_bytes=shutil.disk_usage(disk).free)
+    result = dict(page(items, offset, limit), data_root=str(root), exists=root.is_dir(),
+                  total_bytes=sum(total.values()), bytes=total,
+                  disk_free_bytes=shutil.disk_usage(disk).free)
+    if not any(r["archive_days"] for r in items):
+        result["next_step"] = ("No history is stored yet. Ask the user which market and dates to use, call "
+                               "get_data_coverage for them, and show its suggested_commands to the user to run.")
+    return result
