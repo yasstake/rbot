@@ -215,6 +215,15 @@ def _frames(info, symbol, exchange, first, begin, until):
         yield day.lazy().filter((time >= begin) & (time < until)).with_columns(pl.col("order_side").cast(pl.String))
 
 
+def exact(size):
+    """Sizes as decimals that add up without rounding errors. Casting floats directly cuts 2.51
+    to 2.5099999999 in older Polars, and is inexact for large sizes in every version."""
+    import polars as pl
+    kind = pl.Decimal(38, 10)
+    # Text gives the written number. Older versions cannot parse 1e-08, which the cast handles.
+    return pl.coalesce(size.cast(pl.String).cast(kind, strict=False), (size + 0.25e-10).cast(kind))
+
+
 def _position(info, folder, name, trade_id):
     """Locate an opaque trade ID by row, retaining the fast Binance path."""
     import pyarrow as pa
@@ -375,9 +384,8 @@ def get_ohlcvv(symbol: str, start: str, end: str, dataset_id: str, interval_us: 
     table = None
     for frame in _frames(info, symbol, exchange, first, begin, until):
         day = (frame.group_by(((pl.col("timestamp")-begin) // width).alias("bar"), "order_side")
-               # Decimal volumes add up without rounding errors. Exchanges use at most 8 decimals.
                .agg(price.first().alias("open"), price.max().alias("high"), price.min().alias("low"),
-                    price.last().alias("close"), pl.col("size").cast(pl.Decimal(38, 10)).sum().alias("volume"),
+                    price.last().alias("close"), exact(pl.col("size")).sum().alias("volume"),
                     pl.len().cast(pl.Int64).alias("count")).collect())
         # A bar can span days. Days are in order, so the first open and the last close stay correct.
         table = day if table is None else pl.concat([table, day]).group_by(keys).agg(parts)

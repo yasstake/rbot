@@ -28,6 +28,8 @@ class SpreadAgent:
         self.last[name] = price
         if len(self.last) < 2 or max(s.price_age_sec for s in sessions.values()) > 5:
             return  # one of the prices is missing or stale
+        if not all(s.stream_ready for s in sessions.values()):
+            return  # live only: a disconnected market refuses orders
         gap_bps = (self.last["bitbank"] / self.last["binance"] - 1) * 10_000
         side = -1 if gap_bps > ENTRY_BPS else 1 if gap_bps < -ENTRY_BPS else self.side
         if side != self.side:

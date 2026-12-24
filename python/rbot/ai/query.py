@@ -5,7 +5,7 @@ import hashlib
 import re
 
 from . import page
-from .history import DAY, _dataset, _frames, _span, archive
+from .history import DAY, _dataset, _frames, _span, archive, exact
 
 GROUPS = ("time", "date", "hour", "weekday", "weekend", "side", "price_bin", "size_bin")
 # Offsets instead of a time zone database, which Windows lacks.
@@ -149,9 +149,9 @@ def query_trades(symbol: str, start: str, end: str, dataset_id: str,
 
     # Each day becomes one row per group. merge joins those rows without loss, so only one day
     # of trades is in memory at a time.
-    exact = col("size").cast(pl.Decimal(38, 10))
+    amount = exact(col("size"))
     price, size = col("price"), col("size")
-    part = dict(n=pl.len().cast(pl.Int64), volume=exact.sum(), buy=exact.filter(col("order_side") == "Buy").sum(),
+    part = dict(n=pl.len().cast(pl.Int64), volume=amount.sum(), buy=amount.filter(col("order_side") == "Buy").sum(),
                 notional=(price*size).sum(), open=price.first(), high=price.max(), low=price.min(), close=price.last(),
                 first_us=col("timestamp").first(), last_us=col("timestamp").last(), max_size=size.max(),
                 size_mean=size.mean(), size_var=size.var(ddof=0), price_mean=price.mean(), price_var=price.var(ddof=0))
@@ -175,16 +175,23 @@ def query_trades(symbol: str, start: str, end: str, dataset_id: str,
         frame = frame.filter(conditions) if conditions else frame
         frame = frame.with_columns(chosen)
         day = frame.group_by(names).agg([part[p].alias(p) for p in needed]).collect()
+        parts.append(day)
         rows += len(day)
         if rows > MAX_GROUPS:
-            raise ValueError("TOO_MANY_GROUPS")
-        parts.append(day)
+            # The same group can be in many days. Only different groups count.
+            parts = [pl.concat(parts).group_by(names).agg([merge[p].alias(p) for p in needed])]
+            rows = len(parts[0])
+            if rows > MAX_GROUPS:
+                raise ValueError("TOO_MANY_GROUPS")
         for field in fields:
             # Exact percentiles from the number of trades at each distinct value.
             counts[field].append(frame.group_by([*names, field]).agg(pl.len().cast(pl.Int64).alias("n")).collect())
             held[field] += len(counts[field][-1])
             if held[field] > MAX_VALUES:
-                raise ValueError("TOO_MANY_DISTINCT_VALUES")
+                counts[field] = [pl.concat(counts[field]).group_by([*names, field]).agg(n.sum())]
+                held[field] = len(counts[field][0])
+                if held[field] > MAX_VALUES:
+                    raise ValueError("TOO_MANY_DISTINCT_VALUES")
     table = pl.concat(parts).group_by(names).agg([merge[p].alias(p) for p in needed])
 
     volume, buy = col("volume"), col("buy")

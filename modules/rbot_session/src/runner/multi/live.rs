@@ -145,12 +145,18 @@ impl Runner {
             self.prepare_data(exchange, market, no_download)?;
         }
         let (sessions, venues) = self.open_venues(py, &entries, log_memory, &simulation)?;
-        for venue in &venues {
+        let mut stats = vec![FeedStats::default(); venues.len()];
+        for ((venue, (name, _, market)), stat) in venues.iter().zip(&entries).zip(&mut stats) {
+            // One market can disconnect while the others are prepared, and on_init can order.
+            let ready = stream_state(market, "market_stream_ready")?;
+            if !ready {
+                log::warn!("market data of '{name}' disconnected");
+            }
+            stat.set_ready(ready);
             let mut session = venue.session.borrow_mut(py);
             session.advance_time(NOW());
-            session.set_stream_ready(true);
+            session.set_stream_ready(ready);
         }
-        let mut stats = vec![FeedStats::default(); venues.len()];
         let mut engine = self.start_engine(agent, &sessions, venues)?;
         let queue = MARKET_HUB.subscribe_markets(keys);
 
@@ -190,6 +196,11 @@ impl Runner {
             for (venue, stat) in engine.venues.iter().zip(&stats) {
                 println!("{}", stat.line(&venue.name));
             }
+        }
+        // The run can end long after the last trade, or before the agent started.
+        self.last_timestamp = self.last_timestamp.max(NOW());
+        if self.start_timestamp == 0 {
+            self.start_timestamp = self.last_timestamp;
         }
         self.print_run_result(started);
         Ok(sessions.unbind())
@@ -333,7 +344,7 @@ impl Runner {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use pyo3::types::PyModule;
+    use pyo3::types::{IntoPyDict, PyModule};
     use rbot_lib::common::LogStatus;
     use rbot_lib::net::BroadcastMessage;
     use rust_decimal_macros::dec;
@@ -563,6 +574,103 @@ agent = Agent()")).unwrap();
                     None => assert_eq!(result.unwrap().bind(py).len(), 2),
                     Some(text) => assert!(result.unwrap_err().to_string().contains(text)),
                 }
+            }
+        });
+    }
+
+    #[test]
+    fn ctrl_c_keeps_position_and_account_together() {
+        let _alone = one_at_a_time();
+        Python::initialize();
+        Python::attach(|py| {
+            let mut accounts = Vec::new();
+            for (tick, update) in [("pass", "pass"), ("raise KeyboardInterrupt", "pass"),
+                ("pass", "raise KeyboardInterrupt")]
+            {
+                let (markets, agent) = setup(py, "ACCOUNT", &format!("
+    def on_tick(self, sessions, name, side, price, size):
+        if size == 2:
+            for _ in range(2): sessions[name].market_order('Buy', 1)
+        if size == 6: {tick}
+    def on_update(self, sessions, name, order): {update}
+    def on_account_update(self, sessions, name, account): pass
+"));
+                let sender = feed(|| {
+                    for (name, size) in [("a", dec!(1)), ("b", dec!(1)), ("a", dec!(2))] {
+                        send("ACCOUNT", name, NOW(), Sell, size);
+                    }
+                    sleep(Duration::from_millis(200)); // the orders arrive first
+                    send("ACCOUNT", "a", NOW(), Buy, dec!(6));
+                });
+                let (_, result) = run(&markets, &agent, 1, 0, 0);
+                sender.join().unwrap();
+                let a = result.unwrap().bind(py).get_item("a").unwrap().unwrap();
+                accounts.push((a.getattr("position").unwrap().extract::<f64>().unwrap(),
+                    a.getattr("psudo_account").unwrap().repr().unwrap().to_string()));
+            }
+            assert_eq!(accounts[0].0, 2.0);
+            assert_eq!(accounts[1], accounts[0]);
+            assert_eq!(accounts[2], accounts[0]);
+        });
+    }
+
+    #[test]
+    fn on_init_sees_a_market_that_disconnected_during_the_preparation() {
+        let _alone = one_at_a_time();
+        Python::initialize();
+        Python::attach(|py| {
+            let (markets, agent) = setup(py, "INIT", "
+    def on_init(self, sessions):
+        for name, s in sessions.items():
+            try: s.limit_order('Buy', 100, 1); result = 'sent'
+            except ValueError: result = 'refused'
+            self.log.append(f'{name} {s.stream_ready} {result}')
+    def on_tick(self, *args): pass
+");
+            markets.get_item("b").unwrap().unwrap().get_item(1).unwrap()
+                .setattr("market_stream_ready", false).unwrap();
+            let sender = feed(|| {
+                send("INIT", "a", NOW(), Sell, dec!(1));
+                send("INIT", "b", NOW(), Sell, dec!(1));
+            });
+            let (runner, result) = run(&markets, &agent, 1, 0, 0);
+            sender.join().unwrap();
+            result.unwrap();
+            assert_eq!(log(&agent), ["a True sent", "b False refused"]);
+            assert_eq!((stat(py, &runner, "a", "outages"), stat(py, &runner, "b", "outages")), (0.0, 1.0));
+        });
+    }
+
+    #[test]
+    fn the_reported_period_does_not_need_trades() {
+        let _alone = one_at_a_time();
+        Python::initialize();
+        Python::attach(|py| {
+            for stopped in [false, true] {
+                let (markets, agent) = setup(py, "EMPTY", "
+    def on_tick(self, *args): pass
+");
+                for name in ["a", "b"] {
+                    let market = markets.get_item(name).unwrap().unwrap().get_item(1).unwrap();
+                    if stopped {
+                        // Ctrl-C while the run waits for the first trades.
+                        py.run(c"
+def stop(name):
+    if name == 'market_stream_alive': raise KeyboardInterrupt
+    raise AttributeError(name)
+del market.market_stream_alive
+market.__getattr__ = stop", Some(&[("market", &market)].into_py_dict(py).unwrap()), None).unwrap();
+                    } else {
+                        market.setattr("board_ready", true).unwrap();
+                        market.setattr("edge_price", (dec!(98), dec!(102))).unwrap();
+                    }
+                }
+                let before = NOW();
+                let (runner, result) = run(&markets, &agent, 1, 0, 0);
+                result.unwrap();
+                assert_eq!(runner.loop_count, 0);
+                assert!(before <= runner.start_timestamp && runner.last_timestamp <= NOW());
+                assert_eq!((runner.last_timestamp - runner.start_timestamp) / SEC(1), i64::from(!stopped));
             }
         });
     }

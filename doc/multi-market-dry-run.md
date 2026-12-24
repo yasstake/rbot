@@ -28,7 +28,7 @@ print(sessions["bitbank"].total_profit, runner.feed_stats)
 |---|---|---|
 | `execute_time` | 0 | 全市場の気配がそろってから動かす秒数。0 は止めるまで。0 以外では、この秒数と10分の長いほうまで待っても気配がそろわなければエラーになる |
 | `clock_delay_ms` | 500 | `on_clock` の前に、遅れて届く約定を待つ最大の時間 |
-| `no_download` | False | True なら、開始時の過去データの取得を省く。足は配信で受け取った分だけになる |
+| `no_download` | False | True なら、開始時の過去データの取得を省く。保存済みの約定は足に使うが、不足分は取得しない |
 | `verbose` | True | 60秒ごとの配信の状態と、終了時の集計を表示する |
 | `log_memory` | True | 注文と残高の記録をメモリに残す |
 

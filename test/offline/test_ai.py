@@ -297,6 +297,15 @@ class Local(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "STALE_DATASET"):
             get_ohlcvv(**query, interval_us=hour)
 
+    def test_volumes_are_exact(self):
+        import polars as pl
+        from decimal import Decimal
+        from rbot.ai.history import exact
+        for sizes in (["2.51"], ["0.1"], ["2.51"]*7, ["0.1"]*3 + ["2.51", "0.032017", "0.00000001"],
+                      ["0.00000123", "0.0000321", "12345678.9012", "987654321.12", "50000000000"]):
+            frame = pl.DataFrame(dict(size=[float(s) for s in sizes]))
+            self.assertEqual(frame.select(exact(pl.col("size")).sum()).item(), sum(map(Decimal, sizes)), sizes)
+
     def test_query_trades(self):
         import math
         import random
@@ -424,6 +433,28 @@ class Local(unittest.TestCase):
                 query_trades(**query, **bad)
         from unittest import mock
         from rbot.ai import query as module
+        # A group or value of several days counts once.
+        inexact = {"notional", "vwap", "buy_ratio", "mean_size", "std_size", "mean_price", "std_price"}
+        for groups in (dict(group_by=["hour"]), dict(group_by=["side", "price_bin"], price_step="1")):
+            args = dict(query, **groups, metrics=[*module.METRICS, "size_p50"], limit=200)
+            whole = query_trades(**args)
+            with mock.patch.object(module, "MAX_GROUPS", whole["total_groups"]):
+                merged = query_trades(**args)
+            self.assertEqual(len(merged["items"]), whole["total_groups"])
+            for a, b in zip(merged["items"], whole["items"]):
+                self.assertEqual({k: v for k, v in a.items() if k not in inexact},
+                                 {k: v for k, v in b.items() if k not in inexact})
+                for key in inexact:
+                    self.assertAlmostEqual(float(a[key]), float(b[key]), places=8)
+            with mock.patch.object(module, "MAX_GROUPS", whole["total_groups"]-1), \
+                    self.assertRaisesRegex(ValueError, "TOO_MANY_GROUPS"):
+                query_trades(**args)
+        with mock.patch.object(module, "MAX_VALUES", len({r[2] for r in trades})):
+            self.assertEqual(query_trades(**query, metrics=["size_p50"])["items"],
+                             [dict(size_p50=str(sorted(r[2] for r in trades)[499]))])
+        with mock.patch.object(module, "MAX_VALUES", len({r[2] for r in trades})-1), \
+                self.assertRaisesRegex(ValueError, "TOO_MANY_DISTINCT"):
+            query_trades(**query, metrics=["size_p50"])
         with mock.patch.object(module, "MAX_GROUPS", 10), self.assertRaisesRegex(ValueError, "TOO_MANY_GROUPS"):
             query_trades(**query, group_by=["hour"])
         with mock.patch.object(module, "MAX_VALUES", 10), self.assertRaisesRegex(ValueError, "TOO_MANY_DISTINCT"):
@@ -778,13 +809,17 @@ class Local(unittest.TestCase):
         from rbot.ai.example_multi import SIZE, SpreadAgent
         # The example must reverse its position, not only close it.
         sent = []
-        book = {name: SimpleNamespace(price_age_sec=0, market_order=lambda side, size, name=name:
+        book = {name: SimpleNamespace(price_age_sec=0, stream_ready=True, market_order=lambda side, size, name=name:
                                       sent.append((name, side, size))) for name in ("bitbank", "binance")}
         agent = SpreadAgent()
         for name, price in (("binance", 100.), ("bitbank", 101.), ("bitbank", 99.)):
             agent.on_tick(book, name, "Buy", price, 1.)
         self.assertEqual(sent, [("bitbank", "Sell", SIZE), ("binance", "Buy", SIZE),
                                 ("bitbank", "Buy", 2*SIZE), ("binance", "Sell", 2*SIZE)])
+        # A disconnected market refuses orders, so neither side may be sent.
+        book["bitbank"].stream_ready = False
+        agent.on_tick(book, "bitbank", "Buy", 101., 1.)
+        self.assertEqual((len(sent), agent.side), (4, 1))
         self.assertIsInstance(SIZE, Decimal)
         self.assertEqual(set(EXAMPLES), {"single_market_backtest", "multi_market_backtest"})
         for topic in EXAMPLES:

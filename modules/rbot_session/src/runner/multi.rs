@@ -348,31 +348,65 @@ impl Runner {
             return self.multi_warm_up(py, engine, index, trade, events);
         }
 
+        let mut settled = 0;
+        let mut account_changed = false;
+        let called = self.multi_callbacks(py, engine, index, trade, &events, &mut settled, &mut account_changed);
+        if called.is_err() {
+            // The positions already include every fill. Ctrl-C returns the sessions, so their
+            // accounts must include them too.
+            let venue = &engine.venues[index];
+            let mut session = venue.session.borrow_mut(py);
+            for order in &events[settled..] {
+                account_changed |= session.update_psudo_account_by_order(order);
+            }
+            if account_changed && self.has_account_update {
+                let account = session.get_account();
+                session.log_account(&account.extract_pair(&venue.config))?;
+            }
+        }
+        called?;
+        self.loop_count += 1;
+        Ok(())
+    }
+
+    /// Tell the agent about a trade and its fills. `settled` counts the events that are in the
+    /// account, and `account_changed` stays true until the change is in the log.
+    #[allow(clippy::too_many_arguments)]
+    fn multi_callbacks(
+        &mut self,
+        py: Python,
+        engine: &Engine,
+        index: usize,
+        trade: &Trade,
+        events: &[Order],
+        settled: &mut usize,
+        account_changed: &mut bool,
+    ) -> anyhow::Result<()> {
         let (agent, shared, venue) = (engine.agent, &engine.shared, &engine.venues[index]);
         if self.has_on_tick {
             let (price, size) = (trade.price.to_f64(), trade.size.to_f64());
             agent.call_method1("on_tick", (shared, &venue.name, trade.order_side, price, size))?;
             self.on_tick_count += 1;
         }
-        let mut account_changed = false;
-        for order in &events {
-            account_changed |= venue.session.borrow_mut(py).update_psudo_account_by_order(order);
+        for order in events {
+            *account_changed |= venue.session.borrow_mut(py).update_psudo_account_by_order(order);
+            *settled += 1;
             if self.has_on_update {
                 agent.call_method1("on_update", (shared, &venue.name, order.clone()))?;
                 self.on_update_count += 1;
             }
         }
-        if account_changed && self.has_account_update {
+        if *account_changed && self.has_account_update {
             let account = {
                 let mut session = venue.session.borrow_mut(py);
                 let account = session.get_account();
                 session.log_account(&account.extract_pair(&venue.config))?;
                 account
             };
+            *account_changed = false;
             agent.call_method1("on_account_update", (shared, &venue.name, account))?;
             self.on_account_update_count += 1;
         }
-        self.loop_count += 1;
         Ok(())
     }
 
