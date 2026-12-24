@@ -106,6 +106,11 @@ impl ManagedStream {
         !self.task.is_finished() && self.ready.load(Ordering::Acquire)
     }
 
+    /// False once the feed has ended for good. Stays true while it reconnects.
+    pub fn alive(&self) -> bool {
+        !self.task.is_finished()
+    }
+
     pub fn running(slot: &Option<Self>) -> anyhow::Result<bool> {
         match slot {
             Some(feed) if feed.ready() => Ok(true),
@@ -186,4 +191,25 @@ macro_rules! managed_user_stream {
         }
         Ok(())
     }};
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn a_reconnecting_stream_is_alive_and_a_crashed_one_is_not() {
+    async fn wait(done: impl Fn() -> bool) {
+        for _ in 0..500 {
+            if done() {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        panic!("timed out");
+    }
+    let connect = || async { anyhow::Ok(()) };
+    let offline = ManagedStream::start(connect, |_| async {}).await.unwrap();
+    wait(|| !offline.ready()).await;
+    assert!(offline.alive());
+    let crashed = ManagedStream::start(connect, |_| async { panic!("expected by this test") }).await.unwrap();
+    wait(|| !crashed.alive()).await;
+    assert!(!crashed.ready());
 }

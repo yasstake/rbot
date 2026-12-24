@@ -106,6 +106,12 @@ macro_rules! python_exchange {
                 self.user_handler.as_ref().is_some_and($crate::ManagedStream::ready)
             }
 
+            /// False once the stream has ended for good. Stays true while it reconnects.
+            #[getter]
+            pub fn user_stream_alive(&self) -> bool {
+                self.user_handler.as_ref().is_some_and($crate::ManagedStream::alive)
+            }
+
             pub fn open_user_stream(&mut self) -> anyhow::Result<()> {
                 BLOCK_ON(async { OrderInterfaceImpl::async_start_user_stream(self).await })
             }
@@ -318,6 +324,12 @@ macro_rules! python_market {
             fn market_stream_ready(&self) -> bool {
                 self.public_handler.as_ref().is_some_and($crate::ManagedStream::ready)
                     && self.board.read().unwrap().depth_ready()
+            }
+
+            /// False once the stream has ended for good. Stays true while it reconnects.
+            #[getter]
+            fn market_stream_alive(&self) -> bool {
+                self.public_handler.as_ref().is_some_and($crate::ManagedStream::alive)
             }
 
             #[getter]

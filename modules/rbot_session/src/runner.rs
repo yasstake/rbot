@@ -1,6 +1,7 @@
 // Copyright(c) 2022-2024. yasstake. All rights reserved.
 
-use crossbeam_channel::Receiver;
+use crossbeam_channel::{Receiver, RecvTimeoutError};
+use std::time::{Duration, Instant};
 use pyo3::{
     pyclass, pymethods,
     types::{IntoPyDict, PyAnyMethods},
@@ -409,6 +410,9 @@ impl Runner {
 
 const MAX_WARMUP_STEPS: i64 = 500;
 
+/// How often a live run checks its streams and Ctrl-C, also while no trades arrive.
+const STREAM_CHECK: Duration = Duration::from_secs(1);
+
 impl Runner {
     pub fn agent_id(&self) -> String {
         "".to_string()
@@ -768,26 +772,63 @@ impl Runner {
         } else {
             None
         };
-        let next_event = || {
-            let Some(feed) = &private else { return receiver.recv(); };
+        // A back test ends with its data. A live run that can receive no more is a failure:
+        // returning normally would hide that open orders and positions are left unattended.
+        // The hub keeps its queues open, so ask the streams themselves. While one reconnects
+        // it is alive and the run waits. With client_mode the trades come from another process.
+        let backtest = self.execute_mode == ExecuteMode::BackTest;
+        let real = self.execute_mode == ExecuteMode::Real;
+        let mut streams = Vec::new();
+        if !backtest && (real || !client_mode) {
+            streams.push((market, "market_stream_alive"));
+        }
+        if real {
+            streams.push((exchange, "user_stream_alive"));
+        }
+        let execute_time = self.execute_time;
+        let started = std::cell::Cell::new(None::<Instant>);
+        let checked = std::cell::Cell::new(Instant::now());
+        let receive = || -> anyhow::Result<Option<MarketMessage>> {
+            if backtest {
+                return Ok(receiver.recv().ok());
+            }
+            let mut idle = false;
             loop {
-                crossbeam_channel::select! {
-                    recv(feed.receiver) -> event => return event,
-                    recv(receiver) -> event => match event? {
-                        // Only this exchange instance may supply private events.
-                        MarketMessage::Order(_) | MarketMessage::Fee(_) | MarketMessage::Account(_) => continue,
-                        public => return Ok(public),
+                if STREAM_CHECK <= checked.get().elapsed() {
+                    checked.set(Instant::now());
+                    exchange.py().check_signals()?;
+                    for (object, property) in &streams {
+                        if object.hasattr(property)? && !object.getattr(property)?.extract::<bool>()? {
+                            anyhow::bail!("stream ended and will not reconnect: {property} is not true");
+                        }
                     }
                 }
+                // Without trades only the local clock can tell that execute_time is over.
+                if idle && 0 < execute_time && started.get().is_some_and(|start: Instant|
+                    Duration::from_secs(execute_time as u64) < start.elapsed())
+                {
+                    return Ok(None);
+                }
+                let event = match &private {
+                    None => receiver.recv_timeout(STREAM_CHECK),
+                    Some(feed) => crossbeam_channel::select! {
+                        recv(feed.receiver) -> event => event.map_err(|_| RecvTimeoutError::Disconnected),
+                        recv(receiver) -> event => match event {
+                            // Only this exchange instance may supply private events.
+                            Ok(MarketMessage::Order(_) | MarketMessage::Fee(_) | MarketMessage::Account(_)) => continue,
+                            public => public.map_err(|_| RecvTimeoutError::Disconnected),
+                        },
+                        default(STREAM_CHECK) => Err(RecvTimeoutError::Timeout),
+                    },
+                };
+                match event {
+                    Ok(message) => return Ok(Some(message)),
+                    Err(RecvTimeoutError::Disconnected) => {
+                        anyhow::bail!("market data stream closed unexpectedly")
+                    }
+                    Err(RecvTimeoutError::Timeout) => idle = true,
+                }
             }
-        };
-        // A back test ends with its data. A live run that stops receiving is a failure:
-        // returning normally would hide that open orders and positions are left unattended.
-        let backtest = self.execute_mode == ExecuteMode::BackTest;
-        let receive = || match next_event() {
-            Ok(message) => Ok(Some(message)),
-            Err(_) if backtest => Ok(None),
-            Err(_) => Err(anyhow::anyhow!("market data stream closed unexpectedly")),
         };
 
         let py_session = self.create_session(exchange, market, client_mode, log_memory, log_file)?;
@@ -830,6 +871,7 @@ impl Runner {
         // main loop
         let mut remain_time: i64 = 0;
         let loop_start_time = NOW();
+        started.set(Some(Instant::now()));
 
         while let Some(message) = receive()? {
             //------- MAIN LOOP ---------
