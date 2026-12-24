@@ -106,6 +106,8 @@ def get_capabilities(topic: Optional[str] = None) -> Dict[str, Any]:
     result = dict(**head, topic=topic, feature=feature)
     if topic == "prepare_data":
         return dict(**result, steps=PREPARE_DATA)
+    result.update(results="In the returned sessions. list_runs, trace_order and compare_runs cannot read them; "
+                          "those tools cover only built-in strategies.")
     result.update(**_python(), signature=None, reference=None, example=None)
     if feature["available"]:
         name = feature["entry"].rsplit(".", 1)[1]

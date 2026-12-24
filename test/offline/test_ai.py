@@ -488,6 +488,8 @@ class Local(unittest.TestCase):
             self.assertIn("agent", body["signature"])
             self.assertIn("on_tick", body["reference"])
             self.assertIn("Not reproduced", body["reference"])
+            self.assertIn("after fees", body["reference"])
+            self.assertIn("list_runs", body["results"])
             compile(body["example"], topic, "exec")
             self.assertNotIn(os.path.expanduser("~"), json.dumps(body))
         self.assertIn("suggested_commands", " ".join(pages["prepare_data"]["steps"]))
@@ -526,6 +528,19 @@ class Local(unittest.TestCase):
                 if venue == "binance":
                     path.with_suffix(".parquet.binance-spot-v2.sha256").write_text(
                         hashlib.sha256(path.read_bytes()).hexdigest())
+        from decimal import Decimal
+        from types import SimpleNamespace
+        from rbot.ai.example_multi import SIZE, SpreadAgent
+        # The example must reverse its position, not only close it.
+        sent = []
+        book = {name: SimpleNamespace(price_age_sec=0, market_order=lambda side, size, name=name:
+                                      sent.append((name, side, size))) for name in ("bitbank", "binance")}
+        agent = SpreadAgent()
+        for name, price in (("binance", 100.), ("bitbank", 101.), ("bitbank", 99.)):
+            agent.on_tick(book, name, "Buy", price, 1.)
+        self.assertEqual(sent, [("bitbank", "Sell", SIZE), ("binance", "Buy", SIZE),
+                                ("bitbank", "Buy", 2*SIZE), ("binance", "Sell", 2*SIZE)])
+        self.assertIsInstance(SIZE, Decimal)
         self.assertEqual(set(EXAMPLES), {"single_market_backtest", "multi_market_backtest"})
         for topic in EXAMPLES:
             with self.subTest(topic=topic):

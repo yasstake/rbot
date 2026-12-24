@@ -46,6 +46,7 @@ def main(start, end):
     session = Runner().back_test(
         exchange=binance, market=binance.open_market("BTC/JPY"), agent=agent,
         start_time=us(start), end_time=us(end, 1) - 1)  # whole UTC days are replayed
+    # total_profit: realized, after fees
     print("position", session.position, "total_profit", session.total_profit, "fills", len(agent.fills))
     return agent, session
 

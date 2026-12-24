@@ -26,8 +26,9 @@ INSTRUCTIONS = (
     "get_data_coverage again. These commands cannot fix days in needs_review; report them. "
     "get_storage_info gives the data location and disk usage.\n\n"
     "Strategies: your own logic runs through Runner in the user's Python, not through these tools. "
-    "validate_strategy_plan covers only the built-in spot_breakout_v1 and two_venue_spread_v1. For two "
-    "markets, get a dataset_id for each over the same dates and compare prices with analyze_spread first.\n\n"
+    "validate_strategy_plan covers only the built-in spot_breakout_v1 and two_venue_spread_v1, and "
+    "list_runs, trace_order and compare_runs only their saved runs. For two markets, get a "
+    "dataset_id for each over the same dates and compare prices with analyze_spread first.\n\n"
     "Reporting: cite actual trade IDs and periods. Never infer trade sequence from candles. Distinguish "
     "simulated fills from observed trades. Report untested ideas as such."
 )

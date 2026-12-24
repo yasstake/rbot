@@ -131,8 +131,11 @@ impl Runner {
     /// `market` comes from `exchange.open_market(symbol)`. `start_time` and `end_time` are UTC
     /// microseconds. The replay covers whole UTC days: every stored day the period touches, so
     /// an `end_time` at midnight adds that day. Days that are not stored are skipped without an
-    /// error, so check the data first. 0 means from the first or to the last stored day. Returns the `Session`, with
-    /// `position`, `profit` and `total_profit` in the quote currency.
+    /// error, so check the data first. 0 means from the first or to the last stored day. Returns the `Session`.
+    ///
+    /// `session.total_profit` is realized profit after fees, in the quote currency, so do not
+    /// subtract fees again. `session.profit` is before fees. The rates are `maker_fee` and
+    /// `taker_fee` of `MarketCatalog.market(exchange, symbol)`. An open position is not valued.
     ///
     /// Callbacks, all optional:
     ///
@@ -204,7 +207,11 @@ impl Runner {
     ///
     /// `markets` maps a name to `(exchange, market)`. The period is `[start_time, end_time)`
     /// in UTC us, and every market must hold every UTC day in it. Returns the sessions by name.
-    /// Profit is per market in its own quote currency. Convert before adding.
+    ///
+    /// `session.total_profit` is realized profit after fees, so do not subtract fees again.
+    /// `session.profit` is before fees. The rates are `maker_fee` and `taker_fee` of
+    /// `MarketCatalog.market(exchange, symbol)`. An open position is not valued. Each market
+    /// uses its own quote currency. Convert before adding.
     ///
     /// Callbacks, all optional. `sessions` is a dict from market name to `Session`:
     ///

@@ -30,9 +30,10 @@ class SpreadAgent:
         gap_bps = (self.last["bitbank"] / self.last["binance"] - 1) * 10_000
         side = -1 if gap_bps > ENTRY_BPS else 1 if gap_bps < -ENTRY_BPS else self.side
         if side != self.side:
+            size = SIZE * abs(side - self.side)  # twice the size to reverse an open position
             self.side = side
-            sessions["bitbank"].market_order("Buy" if side > 0 else "Sell", SIZE)
-            sessions["binance"].market_order("Sell" if side > 0 else "Buy", SIZE)
+            sessions["bitbank"].market_order("Buy" if side > 0 else "Sell", size)
+            sessions["binance"].market_order("Sell" if side > 0 else "Buy", size)
 
     def on_update(self, sessions, name, order):
         # Orders arrive after order_latency_ms, so fills come here, not from market_order.
@@ -52,7 +53,7 @@ def main(start, end):
                  "binance": (binance, binance.open_market("BTC/JPY"))},
         agent=agent, start_time=us(start), end_time=us(end, 1),  # end_time is exclusive
         order_latency_ms=300)
-    for name, session in sessions.items():
+    for name, session in sessions.items():  # total_profit: realized, after fees
         print(name, "position", session.position, "total_profit", session.total_profit)
     print("fills", len(agent.fills))
     return agent, sessions
