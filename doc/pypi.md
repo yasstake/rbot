@@ -5,22 +5,23 @@ The package includes adapters for Binance, Bybit and Bitbank.
 
 ## Install
 
-Use a virtual environment. Install the core package or add the optional MCP server
-(Python 3.10 or later). Python 3.12 is recommended.
+For the `rbot-ai` command and the MCP server, use [uv](https://docs.astral.sh/uv/getting-started/installation/).
+It creates the environment and provides Python 3.12 when needed:
 
 ```sh
-python -m pip install --pre rbot
-# With the optional MCP server
-python -m pip install --pre "rbot[ai]"
+uv tool install --python 3.12 rbot==0.4.0b1
+rbot-ai mcp_config   # print setup for Claude, ChatGPT and Codex
 ```
 
-Prebuilt wheels are also attached to each [GitHub release](https://github.com/yasstake/rbot/releases):
+To import rbot from Python, install it in a virtual environment. Python 3.12 is recommended:
 
 ```sh
-python -m pip install --find-links https://github.com/yasstake/rbot/releases/expanded_assets/v0.4.0a1 "rbot[ai]==0.4.0a1"
+python -m pip install rbot==0.4.0b1
 ```
 
-The 0.4 series starts with prereleases. For stable releases omit `--pre`.
+The 0.4 series is in beta, so name the version. Without it pip selects the stable 0.3 series.
+The MCP server needs Python 3.10 or later, and its libraries are installed with the package.
+Prebuilt wheels are also attached to each [GitHub release](https://github.com/yasstake/rbot/releases).
 When a compatible wheel is unavailable, a source build requires a Rust toolchain
 and platform build tools.
 
@@ -38,7 +39,6 @@ print(rbot.MarketCatalog.symbols("bitbank", "spot")[:5])
 
 ```sh
 rbot-ai list_markets '{"exchange":"binance","symbol":"BTC/USDT"}'
-rbot-ai mcp_config   # print setup for Claude, ChatGPT and Codex
 rbot-ai serve
 ```
 

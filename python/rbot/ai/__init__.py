@@ -31,7 +31,9 @@ def list_markets(exchange: str, category: str = "spot", symbol: Optional[str] = 
     adapter = VENUES[exchange]()
     result.update(exchange=exchange, category=category, catalog=MarketCatalog.status(exchange),
                   ai_history_supported=category == "spot" or exchange == "bybit",
-                  ai_strategy_supported=category == "spot")
+                  ai_strategy_supported=category == "spot",
+                  ai_strategies=(["spot_breakout_v1"] if category == "spot" else [])
+                  + (["two_venue_spread_v1"] if category == "spot" or exchange == "bybit" else []))
     result["items"] = [
         dict(symbol=name, active=MarketCatalog.market(exchange, name).active,
              capabilities=adapter.capabilities(name), coverage=None,
@@ -61,10 +63,12 @@ def main():
     from .flow import get_ticks, get_tick_bars, get_volume_bars, get_trade_context, analyze_tick_flow
     from .research import (validate_strategy_plan, evaluate_strategy_plan,
                            list_runs, trace_order, compare_runs)
+    from .arbitrage import analyze_spread
+    from .storage import get_storage_info
     os.environ["RBOT_PUBLIC_ONLY"] = "1"
-    tools = (list_markets, get_data_coverage, get_ticks, get_trade_context, get_tick_bars,
+    tools = (list_markets, get_storage_info, get_data_coverage, get_ticks, get_trade_context, get_tick_bars,
              get_volume_bars, analyze_tick_flow, get_ohlc, get_ohlcv, analyze_market,
-             validate_strategy_plan, list_runs, trace_order, compare_runs)
+             analyze_spread, validate_strategy_plan, list_runs, trace_order, compare_runs)
     if os.getenv("RBOT_AI_EVALUATE") == "1":
         tools += (evaluate_strategy_plan,)
     commands = {fn.__name__: fn for fn in (*tools, sync, index_history)}
@@ -87,7 +91,7 @@ def main():
         except ModuleNotFoundError as exc:
             if exc.name != "mcp":
                 raise
-            parser.error('Install MCP support with python -m pip install "rbot[ai]"')
+            parser.error('The MCP library is missing. Run: python -m pip install "mcp>=1.10,<2"')
         # Load native modules before the server starts waiting on stdin. Loading
         # them inside a tool call can hang on Windows while that read is pending.
         # pyarrow imports pandas by itself when it converts values.
@@ -97,12 +101,15 @@ def main():
         import pyarrow.dataset  # noqa: F401
         import pyarrow.parquet  # noqa: F401
         server = FastMCP("rbot", instructions=(
-            "Use get_data_coverage first for binance, bitbank or bybit, UTC dates [start,end). "
+            "Use get_data_coverage first for binance, bitbank or bybit, UTC dates from start through end, end day included. "
             "Pass the same exchange, unified symbol and dataset_id for tick queries, get_trade_context, get_ohlc and get_volume_bars. "
+            "For two markets, get a dataset_id for each over the same dates, compare prices with analyze_spread, "
+            "then check a two_venue_spread_v1 plan with validate_strategy_plan. "
             "Cite actual trade IDs and periods. Never infer trade sequence from candles. "
             "Distinguish simulated fills from observed trades. Report untested ideas as such. "
             "When get_data_coverage returns suggested_commands, show them to the user to run in a terminal "
             "with the same RBOT_DB_ROOT, then call get_data_coverage again. Never run them yourself. "
+            "Use get_storage_info for the data location and disk usage. "
             "Days in needs_review cannot be fixed by these commands; report them."
         ))
         for fn in tools:

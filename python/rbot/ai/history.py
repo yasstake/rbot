@@ -16,14 +16,28 @@ from . import VENUES, page
 from .venues import DAY, index_day
 
 
+def shift(day, days):
+    return (date.fromisoformat(day) + timedelta(days=days)).isoformat()
+
+
 def interval(start, end):
+    """UTC dates, end day included, as [first, stop) in microseconds."""
     epoch = date(1970, 1, 1)
-    first, stop = (date.fromisoformat(s) for s in (start, end))
-    if (start, end) != (first.isoformat(), stop.isoformat()):
+    first, last = (date.fromisoformat(s) for s in (start, end))
+    if (start, end) != (first.isoformat(), last.isoformat()):
         raise ValueError("EXPECTED_YYYY_MM_DD")
-    if not epoch < first < stop <= datetime.now(timezone.utc).date() or (stop-first).days > 366:
+    if not epoch < first <= last < datetime.now(timezone.utc).date() or (last-first).days >= 366:
         raise ValueError("EXPECTED_1_TO_366_COMPLETED_UTC_DAYS")
-    return (first-epoch).days * DAY, (stop-epoch).days * DAY
+    return (first-epoch).days * DAY, ((last-epoch).days+1) * DAY
+
+
+def periods(plan):
+    """Plan boundaries in microseconds. The split day opens the evaluation period."""
+    first, stop = interval(plan["start"], plan["end"])
+    split, _ = interval(plan["split"], plan["end"])
+    if split <= first:
+        raise ValueError("EXPECTED_START_BEFORE_SPLIT")
+    return first, split, stop
 
 
 def archive(symbol, exchange="binance"):
@@ -39,7 +53,8 @@ def archive(symbol, exchange="binance"):
 
 def sync(symbol: str, start: str, end: str, max_bytes: int = 10_000_000_000,
          exchange: str = "binance"):
-    """CLI only. Download missing public archives and index existing files."""
+    """CLI only. Download missing public archives and index existing files.
+    Covers start 00:00 UTC through the whole end day (00:00 UTC of the next day)."""
     return _index(symbol, start, end, max_bytes, exchange)
 
 
@@ -84,7 +99,7 @@ def _index(symbol, start, end, max_bytes, exchange):
 
 
 def get_data_coverage(symbol: str, start: str, end: str, exchange: str = "binance") -> Dict[str, Any]:
-    """Inspect indexed UTC days [start,end) without downloading. Use exchange binance,
+    """Inspect indexed UTC days, start through end inclusive, without downloading. Use exchange binance,
     bitbank or bybit with a unified symbol (BTC/USDT:USDT for Bybit linear).
     suggested_commands lists CLI commands for the user to run by hand when days are
     missing or unindexed; needs_review lists days those commands cannot fix."""
@@ -136,14 +151,13 @@ def _suggest(symbol, exchange, folder, name, days):
         actions.append((row["date"], action))
     commands = []
     for date_key, action in actions:
-        day = date(int(date_key[:4]), int(date_key[4:6]), int(date_key[6:]))
-        nxt = (day + timedelta(days=1)).isoformat()
+        day = "-".join((date_key[:4], date_key[4:6], date_key[6:]))
         if action is None:
             continue
-        if commands and commands[-1]["action"] == action and commands[-1]["end"] == day.isoformat():
-            commands[-1]["end"] = nxt
+        if commands and commands[-1]["action"] == action and commands[-1]["end"] == shift(day, -1):
+            commands[-1]["end"] = day
         else:
-            commands.append(dict(action=action, start=day.isoformat(), end=nxt))
+            commands.append(dict(action=action, start=day, end=day))
     for item in commands:
         args = dict(exchange=exchange, symbol=symbol, start=item["start"], end=item["end"])
         item["command"] = "rbot-ai %s %s" % (item["action"], shlex.quote(json.dumps(args)))
@@ -277,7 +291,7 @@ def get_ohlc(symbol: str, start: str, end: str, dataset_id: str, interval_us: in
              from_us: Optional[int] = None, to_us: Optional[int] = None,
              limit: int = 50, exchange: str = "binance") -> Dict[str, Any]:
     """Build OHLC directly from trades. Any positive microsecond interval (90s=90000000).
-    Anchor at from_us, defaulting to UTC start. End exclusive. Skip empty bars.
+    Anchor at from_us, defaulting to UTC start. to_us exclusive, defaulting to the end of the end day. Skip empty bars.
     Resume with next_from_us and the same to_us. A clipped final bar has complete=false."""
     first, stop = interval(start, end)
     begin = first if from_us is None else from_us

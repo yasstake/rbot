@@ -4,19 +4,27 @@ Rust と Python で動作する暗号資産の取引フレームワークです�
 
 ## インストール
 
-GitHub Release に添付したビルド済みの wheel から導入します。Rust は不要です。pip が OS に合うファイルを自動で選び、依存パッケージは PyPI から取得します。
+[uv](https://docs.astral.sh/uv/getting-started/installation/) があれば、次の1行で `rbot-ai` コマンドと MCP サーバーが入ります。仮想環境の作成も Rust も不要で、Python 3.12 がなければ uv が用意します。
+
+```sh
+uv tool install --python 3.12 rbot==0.4.0b1
+```
+
+続けて `rbot-ai mcp_config` を実行すると、AI アプリへの登録手順が表示されます。Claude Code なら `rbot-ai mcp_config claude-code | sh` で登録まで終わります（macOS・Linux）。`rbot-ai` が見つからないときは `uv tool update-shell` を実行し、ターミナルを開き直します。
+
+Python のプログラムや Jupyter から `import rbot` で使う場合は、仮想環境に pip で入れます。
 
 ```sh
 python -m venv .venv
 . .venv/bin/activate        # Windows の PowerShell では .venv\Scripts\Activate.ps1
-python -m pip install --find-links https://github.com/yasstake/rbot/releases/expanded_assets/v0.4.0a1 "rbot[ai]==0.4.0a1"
+python -m pip install rbot==0.4.0b1
 ```
 
-対応環境は macOS（Apple Silicon・Intel）、Linux x86_64、Windows x64 です。それ以外では同じ Release のソース配布物が使われ、Rust のビルド環境が必要になります。MCP サーバーには Python 3.10 以上が必要です。MCP が不要なら `rbot[ai]` を `rbot` に変えてください。ほかのバージョンは [Releases](https://github.com/yasstake/rbot/releases) で確認し、URL とバージョンの両方を変更します。
+0.4 系はベータ版のため、バージョンを指定してください。指定しないと安定版の 0.3 系が入ります。
 
-MCP サーバーは `rbot-ai serve` で起動し、AI アプリへの登録手順は `rbot-ai mcp_config` で表示します。
+ビルド済みの対応環境は macOS（Apple Silicon・Intel）、Linux x86_64、Windows x64 です。それ以外ではソース配布物が使われ、Rust のビルド環境が必要になります。MCP サーバーには Python 3.10 以上が必要です。同じファイルは [Releases](https://github.com/yasstake/rbot/releases) にも添付しています。
 
-PyPI の安定版（0.3 系）は `python -m pip install rbot` で導入できます。開発中のソースから入れる場合は Python 3.12 と Rust を用意し、リポジトリのルートで `python -m pip install ".[ai]"` を実行します。
+開発中のソースから入れる場合は Python 3.12 と Rust を用意し、リポジトリのルートで `python -m pip install .` を実行します。
 
 [開発者向けのビルド・検査・公開手順](doc/release.md)
 
@@ -310,6 +318,10 @@ session = runner.back_test(
                 verbose=True     # verbose to print progress.
             )
 ```
+
+### backtest on several markets
+
+`runner.back_test_multi` replays trades of several markets in time order for one agent, for example to compare two exchanges. Its callbacks take a dict of sessions, so agents written for `back_test` must be ported. See [複数市場のバックテスト](doc/multi-market-backtest.md).
 
 ### dry run
 ```python

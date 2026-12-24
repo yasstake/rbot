@@ -527,7 +527,8 @@ impl TradeDataFrame {
         self.update_cache_df(start_time, end_time, false)?;
 
         if time_window_sec % OHLCV_WINDOW_SEC == 0 {
-            ohlcvv_from_ohlcvv_df(&self.cache_ohlcvv, start_time, end_time, time_window_sec)
+            let bars = self.bars_until(start_time, end_time)?;
+            ohlcvv_from_ohlcvv_df(&bars, start_time, end_time, time_window_sec)
         } else {
             ohlcvv_df(&self.cache_df, start_time, end_time, time_window_sec)
         }
@@ -557,7 +558,8 @@ impl TradeDataFrame {
         self.update_cache_df(start_time, end_time, false)?;
 
         if time_window_sec % OHLCV_WINDOW_SEC == 0 {
-            ohlcv_from_ohlcvv_df(&self.cache_ohlcvv, start_time, end_time, time_window_sec)
+            let bars = self.bars_until(start_time, end_time)?;
+            ohlcv_from_ohlcvv_df(&bars, start_time, end_time, time_window_sec)
         } else {
             ohlcv_df(&self.cache_df, start_time, end_time, time_window_sec)
         }
@@ -574,6 +576,19 @@ impl TradeDataFrame {
         let df = PyDataFrame(df);
 
         Ok(df)
+    }
+
+    /// Cached one-minute bars, with the bar that contains `end_time` rebuilt from the
+    /// trades before it. The cached bar also holds the rest of its minute.
+    fn bars_until(&self, start_time: MicroSec, end_time: MicroSec) -> anyhow::Result<DataFrame> {
+        let cut = ohlcv_start(end_time);
+        // 0 means up to the latest trade.
+        if end_time == 0 || cut == end_time {
+            return Ok(self.cache_ohlcvv.clone());
+        }
+        let head = select_df_lazy(&self.cache_ohlcvv, start_time, cut).collect()?;
+        let tail = ohlcvv_df(&self.cache_df, cut, end_time, OHLCV_WINDOW_SEC)?;
+        merge_df(&head, &tail)
     }
 
     pub fn py_vap(

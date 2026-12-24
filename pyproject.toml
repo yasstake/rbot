@@ -26,6 +26,8 @@ dependencies = [
     "pandas",
     "json2html",
     "tqdm",
+    "mcp>=1.10,<2; python_version >= '3.10'",
+    "tzdata; sys_platform == 'win32' and python_version >= '3.10'",
 ]
 
 [project.urls]
@@ -38,10 +40,8 @@ strip = true
 locked = true
 
 [project.optional-dependencies]
-ai = [
-    "mcp>=1.10,<2; python_version >= '3.10'",
-    "tzdata; sys_platform == 'win32' and python_version >= '3.10'",
-]
+# The MCP libraries are regular dependencies now. Kept so "rbot[ai]" still installs.
+ai = []
 
 [project.scripts]
 rbot-ai = "rbot.ai:main"

@@ -161,10 +161,21 @@ jobs:
           version="${GITHUB_REF_NAME#v}"
           url="https://github.com/$GITHUB_REPOSITORY/releases/expanded_assets/$GITHUB_REF_NAME"
           {
-            echo 'pip picks the wheel for your platform from the assets below:'
+            case "$version" in
+              *a*) ;;
+              *)
+                echo 'Install from PyPI:'
+                echo
+                echo '```sh'
+                echo "uv tool install --python 3.12 rbot==$version   # rbot-ai command and MCP server"
+                echo "python -m pip install rbot==$version           # Python library"
+                echo '```'
+                echo ;;
+            esac
+            echo 'pip can pick the wheel for your platform from the assets below:'
             echo
             echo '```sh'
-            echo "python -m pip install --find-links $url \"rbot[ai]==$version\""
+            echo "python -m pip install --find-links $url \"rbot==$version\""
             echo '```'
           } > notes.md
           case "$version" in
