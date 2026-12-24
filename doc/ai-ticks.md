@@ -108,9 +108,48 @@ rbot で足りない場合は、別の方法を使う前に、足りない点を
 | get_tick_bars | ticks_per_bar 件ずつ OHLC、数量、売買数量差、所要マイクロ秒に集計。末尾の未完成足は complete=false |
 | get_ohlc | 任意の時間幅の四本値。interval_us に正の整数マイクロ秒を指定。from_us を起点に集計し、次ページでは next_from_us を from_us に渡す。to_us は固定 |
 | get_ohlcv | 出来高付き時間足。seconds は任意の正の整数秒。開始日の UTC 0時が起点。次ページでは next_offset を offset に渡す |
+| get_ohlcvv | 買い（buy）と売り（sell）を分けた時間足。それぞれに四本値、出来高、件数を返す。売買の区別は成行側（taker）。from_us、to_us、interval_us、next_from_us の使い方は get_ohlc と同じで、24時間の上限はない。片側の約定がない足は、その側の四本値が null、出来高と件数が0。出来高は丸め誤差なしで合計する |
 | get_volume_bars | volume に基軸通貨の数量を十進文字列で指定。累積数量が指定値以上になった約定で足を閉じる。超過分はその足に含め、約定は分割しない。末尾で未到達なら complete=false。最大24時間 |
 | get_trade_context | trade_id と前後の件数 before、after を指定。対象も含め最大200件。日をまたいでも指定期間内の約定を記録順に返す。selected_index は対象の0始まりの位置。from_us と to_us は不要 |
 | analyze_market | from_us と to_us は不要。UTC または Asia/Tokyo の時間帯別分析。price_step が正の整数なら価格帯別出来高。partial=true の場合のみ検査できない日を明示して除外 |
+
+### 条件を指定して集計する
+
+query_trades は、期間全体の約定を絞り込み、グループに分けて集計する。結果の行だけを返すので、長い期間でも1回で済む。24時間の上限はない。CLI でも使える。例は、0.5 BTC 以上の約定を日本時間の時間帯と売買方向で分け、出来高の多い順に返す。
+
+```json
+{
+  "symbol": "BTC/USDT", "start": "2025-06-01", "end": "2025-06-07",
+  "dataset_id": "REPLACE_WITH_DATASET_ID",
+  "group_by": ["hour", "side"], "metrics": ["count", "volume", "vwap", "size_p95"],
+  "min_size": "0.5", "timezone_name": "Asia/Tokyo", "sort_by": "volume", "descending": true
+}
+```
+
+| 引数 | 内容 |
+|---|---|
+| group_by | time（interval_us が必要。from_us が起点）、date、hour、weekday（0が月曜）、weekend、side、price_bin（price_step が必要）、size_bin（size_edges が必要）。組み合わせ可。省略すると全体で1行 |
+| metrics | count、volume、buy_volume、sell_volume、delta（買い − 売り）、buy_ratio（0〜1）、notional、vwap、open、high、low、close、first_us、last_us、mean_size、std_size、max_size、mean_price、std_price、size_p1〜size_p99、price_p1〜price_p99 |
+| 絞り込み | side、min_size、max_size、min_price、max_price、hours、weekdays。min はその値を含み、max は含まない |
+| 並びとページ | sort_by に group_by か metrics の名前を1つ、descending で降順。続きは next_offset を offset に渡す。最大200行 |
+
+- 数量の合計は丸め誤差なし。notional、平均、標準偏差、比率は浮動小数点で計算する。標準偏差は母標準偏差で、std_price は価格そのもののばらつき。収益率のボラティリティではない。
+- 分位点は実在する値を返す（最近順位法）。p50 が中央値。
+- 約定のないグループは省く。グループが100万を超えると TOO_MANY_GROUPS、分位点に使う異なる値が2,000万を超えると TOO_MANY_DISTINCT_VALUES になる。区切りを粗くするか期間を短くする。
+- 受け付けるのは上の項目だけで、Polars の式、SQL、Python のコードは渡せない。
+
+決まった項目で足りない分析は、自分の Python で scan_trades を使う。検証済みの約定を Polars の LazyFrame で返す。
+
+```python
+import polars as pl
+from rbot.ai import scan_trades
+
+trades = scan_trades("BTC/USDT", "2025-06-01", "2025-06-07")
+large = trades.filter(pl.col("size") >= 1).group_by("order_side").agg(pl.len(), pl.col("size").sum())
+print(large.collect())
+```
+
+列は timestamp（UTC マイクロ秒）、order_side、price、size、id。呼び出し時に全ファイルのハッシュを索引と照合し、未取得や未検証の日があれば INCOMPLETE_DATA、変わっていれば STALE_DATASET になる。dataset_id を渡すと、前の分析と同じデータであることも確認する。実際の読み込みは collect のときなので、その間にファイルを変更しない。
 
 ### 保存場所と容量を調べる
 

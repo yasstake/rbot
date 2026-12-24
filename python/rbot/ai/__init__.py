@@ -24,6 +24,7 @@ INSTRUCTIONS = (
     "through end, end day included. Pass the same exchange, unified symbol and dataset_id to the other "
     "data tools. The user runs suggested_commands in a terminal with the same RBOT_DB_ROOT; then call "
     "get_data_coverage again. These commands cannot fix days in needs_review; report them. "
+    "query_trades aggregates the whole period; use it before paging trades. "
     "get_storage_info gives the data location and disk usage.\n\n"
     "Strategies: your own logic runs through Runner in the user's Python, not through these tools. "
     "validate_strategy_plan covers only the built-in spot_breakout_v1 and two_venue_spread_v1, and "
@@ -87,16 +88,17 @@ def _public_tool(fn):
 
 def main():
     from .capabilities import get_capabilities
-    from .history import get_data_coverage, get_ohlc, get_ohlcv, analyze_market, sync, index_history
+    from .history import get_data_coverage, get_ohlc, get_ohlcv, get_ohlcvv, analyze_market, sync, index_history
     from .flow import get_ticks, get_tick_bars, get_volume_bars, get_trade_context, analyze_tick_flow
     from .research import (validate_strategy_plan, evaluate_strategy_plan,
                            list_runs, trace_order, compare_runs)
     from .arbitrage import analyze_spread
+    from .query import query_trades
     from .storage import get_storage_info
     os.environ["RBOT_PUBLIC_ONLY"] = "1"
     tools = (get_capabilities, list_markets, get_storage_info, get_data_coverage, get_ticks, get_trade_context,
-             get_tick_bars, get_volume_bars, analyze_tick_flow, get_ohlc, get_ohlcv, analyze_market,
-             analyze_spread, validate_strategy_plan, list_runs, trace_order, compare_runs)
+             get_tick_bars, get_volume_bars, analyze_tick_flow, get_ohlc, get_ohlcv, get_ohlcvv,
+             query_trades, analyze_market, analyze_spread, validate_strategy_plan, list_runs, trace_order, compare_runs)
     if os.getenv("RBOT_AI_EVALUATE") == "1":
         tools += (evaluate_strategy_plan,)
     commands = {fn.__name__: fn for fn in (*tools, sync, index_history)}
@@ -124,6 +126,7 @@ def main():
         # them inside a tool call can hang on Windows while that read is pending.
         # pyarrow imports pandas by itself when it converts values.
         import pandas  # noqa: F401
+        import polars  # noqa: F401
         import pyarrow.compute  # noqa: F401
         import pyarrow.csv  # noqa: F401
         import pyarrow.dataset  # noqa: F401
@@ -145,3 +148,7 @@ def main():
         print(json.dumps({"error": str(exc)}), file=sys.stderr)
         raise SystemExit(2)
     print(json.dumps(result, allow_nan=False))
+
+
+# At the end, because it uses the names above. For the user's Python: from rbot.ai import scan_trades
+from .query import scan_trades  # noqa: E402,F401

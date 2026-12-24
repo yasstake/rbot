@@ -110,6 +110,7 @@ pytest -v test/
 - `YYYY-MM-DD` periods in `rbot-ai` include the `end` day (`history.interval`); microsecond integers (`to_us`, `end_time`) stay exclusive. A plan's `split` is the first evaluation day (`history.periods`). The `runs` table's `end` column holds the day after the last one
 - `get_storage_info` (`storage.py`) reports the data root, bytes per market and free disk space from file sizes only
 - Strategies are fixed code: `spot_breakout_v1` (`replay.py`) and `two_venue_spread_v1` (`arbitrage.py`, two markets on `back_test_multi`)
+- `get_ohlcvv` and `query_trades` (`query.py`) aggregate verified daily Parquet files with Polars, one day at a time, and merge the daily rows; `query_trades` takes fixed groups and metrics only, never expressions or SQL. `rbot.ai.scan_trades` returns the same data as a LazyFrame for user Python; the older bar tools loop in Python. Both read through `history.py::_day_file`, which checks the file hash. Native modules a tool needs must be imported in `serve` before stdin is read (Windows can hang otherwise)
 - `rbot-ai mcp_config [client]` prints client registration with this install's absolute path (`python/rbot/ai/setup.py`); it never edits client settings
 
 ### Data Storage

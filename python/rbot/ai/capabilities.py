@@ -75,8 +75,13 @@ def _features():
              "Only spot_breakout_v1 and two_venue_spread_v1. For any other logic use a Runner back test."),
         evaluate,
         tool("query_trades", "get_data_coverage", "Inspect stored trades, bars and order flow",
-             "binance, bitbank and bybit, completed UTC days. Then use get_ticks, get_ohlc, analyze_tick_flow "
-             "and the other data tools."),
+             "binance, bitbank and bybit, completed UTC days. Then use get_ticks, get_ohlc, get_ohlcvv, "
+             "analyze_tick_flow and the other data tools."),
+        tool("aggregate_trades", "query_trades", "Filter, group and aggregate the trades of a whole period in one call",
+             "Fixed groups and metrics. For any other calculation use load_trades."),
+        dict(name="load_trades", available=True, use_for="Analyze verified trades with Polars in your own Python",
+             entry="rbot.ai.scan_trades", runs_in="user_python",
+             limits="Read only. Needs get_data_coverage to report every day as ok. Never downloads."),
         dict(name="prepare_data", available=True, use_for="Get missing trade data",
              entry="get_data_coverage", runs_in="user_terminal",
              limits="The user runs the suggested_commands. This server never downloads.", topic="prepare_data"),
