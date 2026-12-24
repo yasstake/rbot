@@ -9,7 +9,7 @@ from rbot import Runner
 
 # Runner methods that are not a way to run a strategy.
 INTERNAL = {"reset_count"}
-UPGRADE = ("Ask the user to upgrade rbot to 0.5.0a1 or later (see https://github.com/yasstake/rbot) "
+UPGRADE = ("Ask the user to upgrade rbot to 0.5.1 or later (see https://github.com/yasstake/rbot) "
            "and restart this server.")
 PYTHON_CHECK = ("python -c \"import rbot; print(rbot.__version__, "
                 "hasattr(rbot.Runner, 'back_test_multi'))\"")
@@ -68,7 +68,7 @@ def _features():
         runner("multi_market_backtest", "back_test_multi",
                "Back test your own strategy on several markets or exchanges at once, such as arbitrage",
                "Models latency, late cancels and traded volume. No order book, queue, transfers or "
-               "funding. Back test only.", topic=True),
+               "funding.", topic=True),
         tool("compare_two_markets", "analyze_spread", "Measure the price gap between two markets",
              "Last trade prices, not executable quotes. Up to 24 hours per call."),
         tool("check_builtin_strategy", "validate_strategy_plan", "Check a plan for a built-in strategy",
@@ -87,6 +87,10 @@ def _features():
              limits="The user runs the suggested_commands. This server never downloads.", topic="prepare_data"),
         runner("dry_run", "dry_run", "Run a one-market strategy on live data with simulated orders",
                "One market. Needs a network connection."),
+        runner("multi_market_dry_run", "dry_run_multi",
+               "Run a multi_market_backtest agent unchanged on live data with simulated orders",
+               "Needs a network connection. No API keys and no real orders. The user runs it; see topic "
+               "multi_market_backtest."),
         runner("real_run", "real_run", "Run a one-market strategy with real orders",
                "One market. Uses the user's API keys and money. Never start it for the user."),
         runner("share_live_data", "start_proxy", "Relay live market data to several running strategies",
@@ -124,4 +128,8 @@ def get_capabilities(topic: Optional[str] = None) -> Dict[str, Any]:
         method = getattr(Runner, name)
         result.update(signature=name + str(signature(method)).replace("self, /, ", ""), reference=method.__doc__,
                       example=Path(__file__).with_name(EXAMPLES[topic]).read_text(encoding="utf-8"))
+        if topic == "multi_market_backtest" and hasattr(Runner, "dry_run_multi"):
+            live = Runner.dry_run_multi
+            result["live"] = dict(signature="dry_run_multi" + str(signature(live)).replace("self, /, ", ""),
+                                  reference=live.__doc__)
     return result

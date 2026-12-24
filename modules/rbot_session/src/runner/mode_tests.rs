@@ -112,6 +112,7 @@ def on_tick(session, *args):
 /// A live run must not look finished when its market data ends.
 #[test]
 fn a_live_run_reports_the_end_of_its_market_data() {
+    let _alone = one_at_a_time();
     Python::initialize();
     Python::attach(|py| {
         let mock = PyModule::from_code(
@@ -166,6 +167,7 @@ def on_tick(session, *args):
 /// The hub never closes its queues, so the end of the stream itself must be noticed.
 #[test]
 fn a_live_run_notices_that_its_stream_ended() {
+    let _alone = one_at_a_time();
     Python::initialize();
     Python::attach(|py| {
         let mock = PyModule::from_code(

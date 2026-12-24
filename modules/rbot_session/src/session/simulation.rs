@@ -1,7 +1,7 @@
 // Copyright(c) 2026. yasstake. All rights reserved.
 // ABSOLUTELY NO WARRANTY.
 
-//! Optional fill model used by `Runner.back_test_multi`.
+//! Optional fill model used by `Runner.back_test_multi` and `Runner.dry_run_multi`.
 //!
 //! A `Session` without a `Simulation` keeps the original behaviour: a market order
 //! fills in full at the last seen price, and every order is confirmed on the next trade.
@@ -57,7 +57,33 @@ impl Session {
         self.simulation.as_ref().is_some_and(Simulation::delays_fills)
     }
 
-    pub(super) fn check_price_age(&self) -> PyResult<()> {
+    /// Time the agent may look back from: the clock during a live `on_clock`, else now.
+    pub(super) fn view_time(&self) -> MicroSec {
+        self.clock_view.unwrap_or_else(|| self.calc_log_timestamp())
+    }
+
+    pub(crate) fn set_clock_view(&mut self, clock: Option<MicroSec>) {
+        self.clock_view = clock;
+    }
+
+    /// Start from the order book when trades have not shown both prices yet.
+    pub(crate) fn set_first_edges(&mut self, bid: Decimal, ask: Decimal) {
+        if !self.is_initialized() && Decimal::ZERO < bid && bid < ask {
+            (self.bid_edge, self.ask_edge) = (bid, ask);
+        }
+    }
+
+    pub(crate) fn set_stream_ready(&mut self, ready: bool) {
+        self.stream_ready = Some(ready);
+    }
+
+    /// Refuse new orders without live data, or on a price that is too old.
+    pub(super) fn check_feed(&self) -> PyResult<()> {
+        if self.stream_ready == Some(false) {
+            return Err(rbot_lib::common::OrderValidationError::new_err(format!(
+                "market data of {} is disconnected", self.market_config.unified_symbol,
+            )));
+        }
         let limit = self.simulation.as_ref().map_or(0, |s| s.max_price_age);
         let age = self.calc_log_timestamp() - self.last_trade_time;
         if 0 < limit && limit < age {
@@ -331,6 +357,39 @@ mod tests {
             assert_eq!(s.market_order("Buy".into(), dec!(1)).is_err(), refused);
             assert_eq!(s.limit_order("Buy".into(), dec!(98), dec!(1)).is_err(), refused);
         }
+    }
+
+    #[test]
+    fn a_live_clock_shows_its_own_time_but_orders_leave_now() {
+        let mut s = session(Some(Simulation::new(100_000, true, 0)));
+        s.execute_mode = ExecuteMode::Dry;
+        s.advance_time(SEC(130)); // received 30 s late
+        tick(&mut s, 0, Sell, dec!(99), dec!(5));
+        tick(&mut s, 0, Buy, dec!(100), dec!(5));
+        assert_eq!((s.get_timestamp(), s.get_last_trade_time(), s.get_price_age_sec()), (SEC(130), SEC(100), 30.0));
+        s.set_clock_view(Some(SEC(120)));
+        assert_eq!(s.get_timestamp(), SEC(120));
+        assert_eq!(s.bar_range(60, 2).unwrap(), (SEC(0), SEC(120)));
+        s.market_order("Buy".into(), dec!(1)).unwrap();
+        s.set_clock_view(None);
+        assert!(tick(&mut s, 30_099, Buy, dec!(100), dec!(5)).is_empty());
+        let fill = tick(&mut s, 30_100, Buy, dec!(100), dec!(5));
+        assert_eq!((fill.len(), fill[0].update_time), (1, SEC(130)));
+    }
+
+    #[test]
+    fn no_new_orders_while_disconnected() {
+        let mut s = session(Some(Simulation::new(0, true, 0)));
+        tick(&mut s, 0, Sell, dec!(99), dec!(5));
+        tick(&mut s, 0, Buy, dec!(100), dec!(5));
+        assert_eq!(s.get_stream_ready(), Some(true));
+        let id = s.limit_order("Buy".into(), dec!(98), dec!(1)).unwrap()[0].order_id.clone();
+        s.set_stream_ready(false);
+        assert!(s.market_order("Buy".into(), dec!(1)).is_err());
+        assert!(s.limit_order("Buy".into(), dec!(98), dec!(1)).is_err());
+        Python::attach(|py| assert!(!s.cancel_order(&id).unwrap().is_none(py)));
+        s.set_stream_ready(true);
+        assert!(s.market_order("Buy".into(), dec!(1)).is_ok());
     }
 
     #[test]

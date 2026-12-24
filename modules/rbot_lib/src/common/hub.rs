@@ -1,7 +1,7 @@
 use once_cell::sync::Lazy;
 use std::sync::Mutex;
 
-use super::MarketMessage;
+use super::{MarketMessage, MicroSec, NOW};
 use crate::net::BroadcastMessage;
 
 type Deliver = Box<dyn Fn(&BroadcastMessage) -> bool + Send>;
@@ -42,6 +42,23 @@ impl MarketHub {
         Ok(rx)
     }
 
+    /// Messages of several markets in one queue, in the order they arrived. Each comes with
+    /// the index of its market and the local time it was received.
+    /// `markets` holds (exchange, category, symbol).
+    pub fn subscribe_markets(
+        &self,
+        markets: Vec<(String, String, String)>,
+    ) -> crossbeam_channel::Receiver<(usize, MicroSec, MarketMessage)> {
+        let (tx, rx) = crossbeam_channel::unbounded();
+        self.add(Box::new(move |message| {
+            let index = markets.iter().position(|(exchange, category, symbol)| {
+                message.filter(exchange, category, symbol)
+            });
+            index.is_none_or(|index| tx.send((index, NOW(), message.msg.clone())).is_ok())
+        }));
+        rx
+    }
+
     pub fn subscribe_all(&self) -> anyhow::Result<crossbeam_channel::Receiver<BroadcastMessage>> {
         let (tx, rx) = crossbeam_channel::unbounded();
         self.add(Box::new(move |message| tx.send(message.clone()).is_ok()));
@@ -76,6 +93,23 @@ mod test_market_hub {
             MarketMessage::Message(text) => text,
             other => panic!("unexpected message type: {other:?}"),
         }
+    }
+
+    #[test]
+    fn several_markets_share_one_queue_in_arrival_order() {
+        let hub = MarketHub::new();
+        let key = |symbol: &str| ("a".to_string(), "b".to_string(), symbol.to_string());
+        let rx = hub.subscribe_markets(vec![key("c"), key("d")]);
+        for (i, symbol) in ["d", "c", "x", "d"].iter().enumerate() {
+            hub.publish(message(symbol, i)).unwrap();
+        }
+        let got: Vec<_> = rx.try_iter().collect();
+        assert!(got.windows(2).all(|pair| pair[0].1 <= pair[1].1));
+        let got: Vec<_> = got.into_iter().map(|(index, _, msg)| (index, text(msg))).collect();
+        assert_eq!(got, [(1, "0".to_string()), (0, "1".to_string()), (1, "3".to_string())]);
+        drop(rx);
+        hub.publish(message("c", 0)).unwrap();
+        assert!(hub.subscribers.lock().unwrap().is_empty());
     }
 
     /// A burst used to overflow a shared buffer, which ended the subscription for good.

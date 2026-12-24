@@ -20,7 +20,7 @@ list_markets の ai_history_supported と ai_strategy_supported（spot_breakout_
 [uv](https://docs.astral.sh/uv/getting-started/installation/) で導入する例。仮想環境の作成と Rust は不要。MCP のライブラリも入る。pip での導入、対応環境、ソースからの導入は [インストール手順](../README.md#インストール) を参照。
 
 ```sh
-uv tool install --python 3.12 --find-links https://github.com/yasstake/rbot/releases/expanded_assets/v0.5.0a2 rbot==0.5.0a2
+uv tool install --python 3.12 "rbot>=0.5.1"
 rbot-ai list_markets '{"exchange":"binance","symbol":"BTC/USDT"}'
 rbot-ai index_history '{"symbol":"BTC/USDT","start":"2025-01-03","end":"2025-01-04"}'
 ```
@@ -79,11 +79,12 @@ rbot-ai get_capabilities '{"topic":"multi_market_backtest"}'
 | topic | 内容 |
 |---|---|
 | single_market_backtest | Runner.back_test の引数、コールバック、再現しないもの、動く例 |
-| multi_market_backtest | Runner.back_test_multi の引数、コールバック、約定モデル、再現しないもの、動く例 |
+| multi_market_backtest | Runner.back_test_multi の引数、コールバック、約定モデル、再現しないもの、動く例。同じ Agent をライブで試す Runner.dry_run_multi の引数と説明（live） |
 | prepare_data | 足りない約定データを用意する手順 |
 
 - 自作の戦略は MCP のツールではなく、利用者の Python で Runner を使って検証する。validate_strategy_plan と evaluate_strategy_plan は組み込み戦略専用。
 - available は MCP サーバーの環境についての判定。`uv tool` で入れた rbot は専用の環境にあるので、普段の Python からは使えないことがある。python_check で確かめ、なければ python_setup のコマンドを使う。
+- フォワードテスト（dry_run、dry_run_multi）は利用者が自分の Python で実行する。MCP サーバーは起動しない。
 - 説明は Runner の docstring、例は `python/rbot/ai/example_single.py` と `example_multi.py` から返す。内容を直すときはそちらを変更する。
 
 AI が rbot を使わずに自作を始める場合は、作業するプロジェクトの CLAUDE.md や AGENTS.md に次の文を貼る。rbot はこれらのファイルを書き換えない。

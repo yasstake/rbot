@@ -1,10 +1,10 @@
 # 複数市場のバックテスト
 
-`Runner.back_test_multi` は、複数の市場の約定を時刻順に合流させて一つの Agent に渡す。取引所をまたぐ価格差の検証に使う。実注文と `dry_run` には対応していない。
+`Runner.back_test_multi` は、複数の市場の約定を時刻順に合流させて一つの Agent に渡す。取引所をまたぐ価格差の検証に使う。同じ Agent は [dry_run_multi](multi-market-dry-run.md) で、ライブの相場と模擬注文でも動く。複数市場の実注文には対応していない。
 
-既存の Agent と `back_test`、`dry_run`、`real_run` は変わらない。起動方法によって Agent の書き方が決まる。
+`back_test`、`dry_run`、`real_run` 用の Agent は変わらない。起動方法によって Agent の書き方が決まる。
 
-| コールバック | `back_test` など | `back_test_multi` |
+| コールバック | `back_test` など | `back_test_multi`、`dry_run_multi` |
 |---|---|---|
 | `on_init` | `(session)` | `(sessions)` |
 | `on_clock` | `(session, clock)` | `(sessions, clock)` |

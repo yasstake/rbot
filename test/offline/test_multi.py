@@ -388,6 +388,25 @@ class MultiMarketTest(unittest.TestCase):
             with self.subTest(reason=reason), self.assertRaisesRegex(RuntimeError, reason):
                 self.run_multi(New(), **kwargs)
 
+    def test_dry_run_multi_checks_before_connecting(self):
+        class Single:
+            def on_tick(self, session, side, price, size):
+                raise AssertionError
+        markets = {"sol": (self.hyper, self.sol), "eth": (self.hyper, self.eth)}
+        for error, args in (
+                ("dry_run_multi calls on_tick", dict(agent=Single())),
+                ("markets is empty", dict(markets={})),
+                ("'sol' and 'again' are the same market", dict(markets=dict(markets, again=(self.hyper, self.sol)))),
+                ("clock_delay_ms", dict(clock_delay_ms=-1)),
+                ("order_latency_ms", dict(order_latency_ms=-1)),
+                ("execute_time", dict(execute_time=-1))):
+            with self.subTest(error), self.assertRaisesRegex(Exception, error):
+                Runner().dry_run_multi(**dict(dict(markets=markets, agent=Recorder(), no_download=True), **args))
+        self.assertFalse(self.sol.market_stream_ready)
+        self.assertEqual(Runner().feed_stats, {})
+        sessions = self.run_multi(Recorder(), end_time=START + DAY)
+        self.assertEqual([s.stream_ready for s in sessions.values()], [True, True])
+
     def test_clock_interval_must_agree(self):
         class Agent(Recorder):
             def on_init(self, sessions):

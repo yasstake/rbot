@@ -860,6 +860,8 @@ class Local(unittest.TestCase):
                     body = body.get("result", body)
                     self.assertEqual(body["rbot_version"], rbot.__version__)
                 self.assertIn("back_test_multi(", body["signature"])
+                self.assertIn("clock_delay_ms=500", body["live"]["signature"])
+                self.assertIn("Stops `execute_time` seconds after", body["live"]["reference"])
                 self.assertNotIn("sync",names)
                 self.assertNotIn("index_history",names)
                 self.assertTrue({"get_ticks","get_tick_bars","analyze_tick_flow","analyze_spread"} <= names)

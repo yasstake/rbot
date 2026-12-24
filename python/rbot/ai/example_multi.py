@@ -1,6 +1,7 @@
 """Back test an agent on two exchanges. Data must be stored first (get_data_coverage).
 
-Usage: python example_multi.py 2026-12-20 2026-12-22  (UTC days, end day included)"""
+Usage: python example_multi.py 2026-12-20 2026-12-22  (UTC days, end day included)
+       python example_multi.py live 600  (live data and simulated orders for 600 seconds)"""
 import os
 import sys
 from datetime import datetime, timedelta, timezone
@@ -47,12 +48,16 @@ def main(start, end):
         return int(day.timestamp()) * 1_000_000
 
     bitbank, binance = Bitbank(production=True), Binance(production=True)
+    markets = {"bitbank": (bitbank, bitbank.open_market("BTC/JPY")),
+               "binance": (binance, binance.open_market("BTC/JPY"))}
     agent = SpreadAgent()
-    sessions = Runner().back_test_multi(
-        markets={"bitbank": (bitbank, bitbank.open_market("BTC/JPY")),
-                 "binance": (binance, binance.open_market("BTC/JPY"))},
-        agent=agent, start_time=us(start), end_time=us(end, 1),  # end_time is exclusive
-        order_latency_ms=300)
+    if start == "live":
+        sessions = Runner().dry_run_multi(markets=markets, agent=agent, execute_time=int(end),
+                                          order_latency_ms=300)
+    else:
+        sessions = Runner().back_test_multi(
+            markets=markets, agent=agent, start_time=us(start), end_time=us(end, 1),  # end_time is exclusive
+            order_latency_ms=300)
     for name, session in sessions.items():  # total_profit: realized, after fees
         print(name, "position", session.position, "total_profit", session.total_profit)
     print("fills", len(agent.fills))
