@@ -1,6 +1,6 @@
-use crossbeam_channel::Sender;
 use rbot_lib::{
-    common::{MarketConfig, MarketMessage, MultiMarketMessage, Trade, MARKET_HUB},
+    common::{MarketConfig, MarketMessage, MultiMarketMessage, MARKET_HUB},
+    db::TradeSender,
     net::BroadcastMessage,
 };
 use std::sync::Arc;
@@ -8,7 +8,7 @@ use tokio_stream::{Stream, StreamExt};
 
 pub async fn publish_market_stream(
     config: MarketConfig,
-    db: Sender<Vec<Trade>>,
+    db: TradeSender,
     mut depth: crate::LiveDepth,
     stream: impl Stream<Item = Result<MultiMarketMessage, String>>,
 ) {

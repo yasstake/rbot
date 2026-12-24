@@ -3,8 +3,6 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-use crossbeam_channel::Sender;
-
 use once_cell::sync::Lazy;
 //use pyo3::sync::GILOnceCell;
 use polars::frame::DataFrame;
@@ -175,7 +173,7 @@ impl TradeDataFrame {
     }
     */
 
-    pub fn open_channel(&mut self) -> anyhow::Result<Sender<Vec<Trade>>> {
+    pub fn open_channel(&mut self) -> anyhow::Result<super::TradeSender> {
         self.db.open_channel()
     }
 
@@ -215,9 +213,14 @@ impl TradeDataFrame {
 
     pub async fn repair_data<T: RestApi>(&mut self, api: &T, start: i64, end: i64, include_unverified: bool) -> anyhow::Result<Vec<super::DayReport>> {
         let result = self.archive.repair_data(api, start, end, include_unverified).await;
+        self.clear_cache();
+        result
+    }
+
+    /// Read everything again, after the stored trades changed.
+    pub fn clear_cache(&mut self) {
         self.cache_df = TradeBuffer::new().to_dataframe();
         self.cache_ohlcvv = make_empty_ohlcvv();
-        result
     }
 
     pub async fn download_archive<T>(

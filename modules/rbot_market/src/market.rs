@@ -1,7 +1,5 @@
 // Copyright(c) 2024. yasstake. All rights reserved.
 
-use crossbeam_channel::Sender;
-
 use pyo3::Py;
 use pyo3::PyAny;
 use pyo3::PyResult;
@@ -20,6 +18,7 @@ use rbot_lib::common::MICRO_SECOND;
 use rbot_lib::db::convert_timems_to_datetime;
 use rbot_lib::db::TradeDataFrame;
 use rbot_lib::db::TradeDb;
+use rbot_lib::db::TradeSender;
 
 use rbot_lib::net::{Capability, RestPage};
 use rbot_lib::net::WebSocketClient;
@@ -592,11 +591,18 @@ where
         edge_price
     }
 
-    fn open_db_channel(&mut self) -> anyhow::Result<Sender<Vec<Trade>>> {
+    fn open_db_channel(&mut self) -> anyhow::Result<TradeSender> {
         let db = self.get_db();
         let mut lock = db.lock().unwrap();
 
         lock.open_channel()
+    }
+
+    /// Wait until the trades sent so far are stored, so that the caller can read them at once.
+    async fn finish_db_write(&self, tx: &TradeSender) -> anyhow::Result<()> {
+        tx.flush().await?;
+        self.get_db().lock().map_err(|_| anyhow!("db get lock error"))?.clear_cache();
+        Ok(())
     }
 
     async fn async_download_recent_trades(
@@ -735,22 +741,26 @@ where
 
         let count = archive.download(api, ndays, force, verbose).await?;
 
-        let mut lock = db.lock().map_err(|_| anyhow!("db get lock error"))?;
-        lock.set_archive(archive);
+        let tx = {
+            let mut lock = db.lock().map_err(|_| anyhow!("db get lock error"))?;
+            lock.set_archive(archive);
 
-        let archive_end = lock.get_archive_end_time();
+            let archive_end = lock.get_archive_end_time();
 
-        // Only expire the contiguous archive interval. Midnight belongs to the next day.
-        let archive_start = lock.get_archive_start_time();
-        if archive_start > 0 && archive_start < archive_end {
-            let expire =
-                TradeDb::expire_control_message(archive_start, archive_end, true, "download archive");
-
-            log::debug!("expire: {:?}", expire);
-
+            // Only expire the contiguous archive interval. Midnight belongs to the next day.
+            let archive_start = lock.get_archive_start_time();
             let tx = lock.open_channel()?;
-            tx.send(expire)?;
-        }
+            if archive_start > 0 && archive_start < archive_end {
+                let expire =
+                    TradeDb::expire_control_message(archive_start, archive_end, true, "download archive");
+
+                log::debug!("expire: {:?}", expire);
+
+                tx.send(expire)?;
+            }
+            tx
+        };
+        self.finish_db_write(&tx).await?;
 
         Ok(count)
     }
@@ -791,6 +801,7 @@ where
         tx.send(expire_message)?;
 
         tx.send(trades)?;
+        self.finish_db_write(&tx).await?;
 
         Ok((start_time, end_time))
     }
@@ -842,7 +853,12 @@ where
             let t = rec.unwrap().time;
             log::info!("download from {:?}", time_string(t));
 
-            t
+            if caps.backfill()? == Capability::TradesRange {
+                t
+            } else {
+                // Candles replace what is stored from here on. Keep the last stored trade.
+                t + 1
+            }
         };
 
         self.async_download_range(range_from, start_time, verbose)
@@ -900,17 +916,18 @@ where
         let api = self.get_restapi();
         let (time_from, time_to) = self.calc_db_time(time_from, time_to)?;
         let time_to = FLOOR_SEC(time_to, width);
-        let expire_to = time_to + width * MICRO_SECOND;
-
+        if time_to <= time_from {
+            return Ok(0);
+        }
         let expire_message = TradeDb::expire_control_message(
             time_from,
-            expire_to,
+            // Not later: the rest of this minute has real trades and no candle.
+            time_to,
             true,
             "before download_range_virtual",
         );
 
-        tx.send(expire_message)?;
-
+        let mut pages = Vec::new();
         let mut trade_page = RestPage::New;
         let mut rec = 0;
 
@@ -920,11 +937,6 @@ where
                 .await?;
 
             let l = klines.len();
-
-            if l == 0 {
-                break;
-            }
-
             let mut trades: Vec<Trade> = convert_klines_to_trades(klines, width);
 
             trades.retain(|trade| trade.time >= time_from && trade.time < time_to);
@@ -942,13 +954,21 @@ where
             let l = trades.len();
 
             rec += l as i64;
-            tx.send(trades)?;
+            pages.push(trades);
 
             if page == RestPage::Done {
                 break;
             }
+            anyhow::ensure!(page != trade_page, "kline cursor did not advance");
             trade_page = page;
         }
+
+        // Only now, so that a failed request does not leave a hole.
+        tx.send(expire_message)?;
+        for trades in pages {
+            tx.send(trades)?;
+        }
+        self.finish_db_write(&tx).await?;
 
         Ok(rec)
     }
@@ -1061,6 +1081,7 @@ where
                 sleep(Duration::from_millis(150));
             }
         }
+        self.finish_db_write(&tx).await?;
 
         Ok(rec)
     }

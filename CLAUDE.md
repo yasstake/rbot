@@ -118,6 +118,7 @@ pytest -v test/
 - Old Historical data stored in Parquet format (changed from SQLite in v0.4.0)
 - Recent(with in a day) historical data is stored in SQLite
 - Uses Polars for efficient data manipulation and analysis
+- Trades reach SQLite through a writer thread (`TradeSender`, `modules/rbot_lib/src/db/sqlite.rs`). After sending, await `flush()` before returning to the caller, so that the data can be read and write errors are reported
 
 ### Each market structure
 Each market directory contains the files below;

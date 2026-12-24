@@ -12,15 +12,15 @@ use rust_decimal::prelude::ToPrimitive;
 use rust_decimal::Decimal;
 use rust_decimal_macros::dec;
 use std::path::PathBuf;
-use tokio::task::spawn;
-use tokio::task::JoinHandle;
+use std::thread::JoinHandle;
+use tokio::sync::oneshot;
 
 use crate::common::MarketConfig;
 use crate::common::TimeChunk;
 use crate::common::FLOOR_DAY;
 
 use crossbeam_channel::unbounded;
-use crossbeam_channel::Sender;
+use crossbeam_channel::{Receiver, Sender};
 
 use crate::common::LogStatus;
 use crate::common::OrderSide;
@@ -44,6 +44,37 @@ pub fn ohlcv_end(t: MicroSec) -> MicroSec {
     CEIL(t, OHLCV_WINDOW_SEC)
 }
 
+pub enum DbRequest {
+    Trades(Vec<Trade>),
+    /// Answered when everything sent before it was handled.
+    Flush(oneshot::Sender<Result<(), String>>),
+}
+
+/// Sends trades to the thread that writes them to the DB.
+#[derive(Clone)]
+pub struct TradeSender(Sender<DbRequest>);
+
+impl TradeSender {
+    pub fn channel() -> (Self, Receiver<DbRequest>) {
+        let (tx, rx) = unbounded();
+        (Self(tx), rx)
+    }
+
+    pub fn send(&self, trades: Vec<Trade>) -> anyhow::Result<()> {
+        self.0.send(DbRequest::Trades(trades)).map_err(|_| anyhow!("trade DB writer has stopped"))
+    }
+
+    /// Wait until everything sent so far can be read from the DB. Fails if any trades could not
+    /// be written since the last call.
+    pub async fn flush(&self) -> anyhow::Result<()> {
+        let (tx, rx) = oneshot::channel();
+        self.0.send(DbRequest::Flush(tx)).map_err(|_| anyhow!("trade DB writer has stopped"))?;
+        rx.await
+            .map_err(|_| anyhow!("trade DB writer has stopped"))?
+            .map_err(|e| anyhow!("could not save trades: {e}"))
+    }
+}
+
 pub struct TradeDb {
     config: MarketConfig,
     production: bool,
@@ -51,7 +82,7 @@ pub struct TradeDb {
 
     first_ws_message: bool,
 
-    tx: Option<Sender<Vec<Trade>>>,
+    tx: Option<TradeSender>,
     handle: Option<JoinHandle<()>>,
 }
 
@@ -303,27 +334,37 @@ impl TradeDb {
         Ok(db)
     }
 
-    pub fn open_channel(&mut self) -> anyhow::Result<Sender<Vec<Trade>>> {
+    pub fn open_channel(&mut self) -> anyhow::Result<TradeSender> {
         // check if the thread is already started
         // check self.tx is valid and return clone of self.tx
         log::debug!("start_thread");
-        if self.tx.is_some() {
+        if let Some(tx) = &self.tx {
             log::info!("DB Thread is already started, reuse tx");
-            return Ok(self.tx.clone().unwrap().clone());
+            return Ok(tx.clone());
         }
 
-        let (tx, rx) = unbounded();
+        let (tx, rx) = TradeSender::channel();
 
         let config = self.config.clone();
         let production = self.production;
-        self.tx = Some(tx);
+        self.tx = Some(tx.clone());
 
-        let handle = spawn(async move {
-            let mut db = TradeDb::open(&config, production).unwrap();
-            let rx = rx; // Move rx into the closure's environment
+        // Its own thread: it blocks while it waits, which would occupy an async worker.
+        let handle = std::thread::spawn(move || {
+            let mut db = match TradeDb::open(&config, production) {
+                Ok(db) => db,
+                Err(e) => {
+                    log::error!("trade DB writer could not open the DB: {e:?}");
+                    return;
+                }
+            };
+            let mut failed: Option<String> = None;
             loop {
                 match rx.recv() {
-                    Ok(mut trades) => {
+                    Ok(DbRequest::Flush(done)) => {
+                        let _ = done.send(failed.take().map_or(Ok(()), Err));
+                    }
+                    Ok(DbRequest::Trades(mut trades)) => {
                         if db.first_ws_message
                             && !trades.is_empty()
                                 && (trades[0].status == LogStatus::UnFix
@@ -336,8 +377,9 @@ impl TradeDb {
 
                         let result = db.insert_records(&trades);
 
-                        if result.is_err() {
-                            log::error!("insert error {:?}", result);
+                        if let Err(e) = result {
+                            log::error!("insert error {e:?}");
+                            failed.get_or_insert(format!("{e:#}"));
                             continue;
                         }
                         log::debug!("recv trades: {}", trades.len());
@@ -352,7 +394,7 @@ impl TradeDb {
 
         self.handle = Some(handle);
 
-        Ok(self.tx.clone().unwrap())
+        Ok(tx)
     }
 
     /// check if database file is exsit
