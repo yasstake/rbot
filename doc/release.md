@@ -1,6 +1,6 @@
 # rbot の Python パッケージ公開手順
 
-MCP SDK は標準の依存関係で、Python 3.10 以上なら `pip install rbot` だけで入る。Python 3.8 と 3.9 では入らず、`rbot-ai serve` は対応バージョンを示して終了する。以前の指定方法 `rbot[ai]` も使えるが、入るものは同じ。
+MCP SDK は標準の依存関係で、Python 3.10 以上なら `pip install rbot` だけで入る。Python 3.9 では入らず、`rbot-ai serve` は対応バージョンを示して終了する。以前の指定方法 `rbot[ai]` も使えるが、入るものは同じ。
 
 ## まず公開せずに確認する
 
@@ -12,7 +12,7 @@ GitHub Actions の **Build and publish Python distributions** で **Run workflow
 | 同上 | 手動 | なし（ビルドと検査だけ） |
 | [publish_pypi.yml](../.github/workflows/publish_pypi.yml) | 手動だけ | PyPI |
 
-[release_build.yml](../.github/workflows/release_build.yml) は Linux x86_64、Windows x64、macOS Apple Silicon の wheel をソース配布物から作る。CPython 3.8 以降の通常の GIL 付き ABI を対象にし、インストール試験は CPython 3.12 で実施する。ソース配布物は Linux ビルド分を使う。
+[release_build.yml](../.github/workflows/release_build.yml) は Linux x86_64、Windows x64、macOS Apple Silicon の wheel をソース配布物から作る。CPython 3.9 以降の通常の GIL 付き ABI を対象にし、インストール試験は CPython 3.12 で実施する。ソース配布物は Linux ビルド分を使う。
 
 1. 各 OS でビルドし、部品表のローカルパスと連絡先を除去して wheel の RECORD を再作成する。
 2. 作成済み wheel を別々の空の仮想環境に`rbot` と `rbot[ai]` でインストールし、依存関係、バージョン、MCP SDK の有無、CLI のヘルプを確認する。オフラインテストと MCP の接続試験は `rbot` の環境だけで行う。

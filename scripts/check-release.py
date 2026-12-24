@@ -110,7 +110,7 @@ def main():
             name, ver, _, tags = parse_wheel_filename(file.name)
             require(name == "rbot" and str(ver) == version, "Wheel name mismatch")
             for tag in tags:
-                require(tag.interpreter == "cp38" and tag.abi == "abi3", "Unexpected wheel ABI")
+                require(tag.interpreter == "cp39" and tag.abi == "abi3", "Unexpected wheel ABI")
                 platforms.add(tag.platform)
         else:
             require(file.name == f"rbot-{version}.tar.gz", "Unexpected release file")

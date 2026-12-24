@@ -21,7 +21,7 @@ python -m pip install "rbot>=0.5.1"
 
 Upgrading from 0.3 needs a fresh download of stored trades and changes to agents. See the
 [release notes](https://github.com/yasstake/rbot#readme).
-The MCP server needs Python 3.10 or later, and its libraries are installed with the package.
+rbot needs Python 3.9 or later. The MCP server needs Python 3.10 or later, and its libraries are installed with the package.
 Prebuilt wheels cover macOS (Apple Silicon), Linux x86_64 and Windows x64.
 When a compatible wheel is unavailable, a source build requires a Rust toolchain
 and platform build tools.

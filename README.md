@@ -24,7 +24,7 @@ python -m pip install "rbot>=0.5.1"
 
 **実取引（`real_run`）は、実際の取引所での注文成立、取消、口座通知をまだ検証していません。** 自動テストで確認した範囲は[実行モードと取引所の対応状況](#実行モードと取引所の対応状況)にあります。
 
-ビルド済みの対応環境は macOS（Apple Silicon）、Linux x86_64、Windows x64 です。それ以外（Intel Mac など）ではソース配布物が使われ、Rust のビルド環境が必要になります。MCP サーバーには Python 3.10 以上が必要です。
+ビルド済みの対応環境は macOS（Apple Silicon）、Linux x86_64、Windows x64 です。それ以外（Intel Mac など）ではソース配布物が使われ、Rust のビルド環境が必要になります。Python 3.9 以上と Polars 1.30 以上が必要で、古い Polars は導入時に自動で更新されます。MCP サーバーには Python 3.10 以上が必要です。
 
 開発中のソースから入れる場合は Python 3.12 と Rust を用意し、リポジトリのルートで `python -m pip install .` を実行します。
 
@@ -45,6 +45,7 @@ python -m pip install "rbot>=0.5.1"
 - 分の途中で取った足に未来の約定が含まれる問題を修正。[過去のバックテスト結果への影響](doc/multi-market-backtest.md#過去の-back_test-の結果への影響)を確認してください
 - 約定が一度に大量に届くと、ライブの実行が止まる問題を修正
 - `rbot-ai` の日付指定は end の日を含む（0.4.0a1 では含まなかった）
+- Python 3.8 の対応を終了し、Polars 1.30 以上を必須に変更。古い Polars で `session.ohlcv` がエラーになる問題を防ぐため
 - Intel Mac 用のビルド済みパッケージを終了
 
 ## 0.4 系の変更点

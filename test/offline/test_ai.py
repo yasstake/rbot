@@ -868,6 +868,7 @@ class Local(unittest.TestCase):
         self.assertEqual(text.count("\n# ") + text.startswith("# "), len(setup.CLIENTS))
         self.assertNotEqual(subprocess.run(cmd + ["unknown"], capture_output=True).returncode, 0)
 
+    @unittest.skipIf(sys.version_info < (3, 10), "MCP needs Python 3.10")
     def test_stdio(self):
         from mcp import ClientSession, StdioServerParameters
         from mcp.client.stdio import stdio_client

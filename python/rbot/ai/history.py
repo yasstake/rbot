@@ -248,7 +248,6 @@ def _position(info, folder, name, trade_id):
 
 def ticks(symbol, start, end, dataset_id, partial=False, full=False, window=None,
           context=None, exchange="binance"):
-    from bisect import bisect_left
     info = _dataset(symbol, start, end, dataset_id, exchange, partial)
     folder, name = archive(symbol, exchange)
     columns = ["timestamp", "price", "size"]
@@ -290,8 +289,7 @@ def ticks(symbol, start, end, dataset_id, partial=False, full=False, window=None
                     continue
                 # Verified timestamps are sorted. Slicing also supports Polars
                 # string_view columns, for which Arrow filter lacks a take kernel.
-                lo = bisect_left(times, window[0], key=lambda v: v.as_py())
-                hi = bisect_left(times, window[1], lo=lo, key=lambda v: v.as_py())
+                lo, hi = map(int, times.to_numpy(zero_copy_only=False).searchsorted(window))
                 batch = batch.slice(lo, hi-lo)
             yield from zip(*(col.to_pylist() for col in batch.columns))
 
