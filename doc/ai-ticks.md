@@ -67,6 +67,25 @@ rbot-ai mcp_config claude-code | sh    # Claude Code に登録（macOS・Linux�
 }
 ```
 
+### できることを調べる
+
+get_capabilities は、この環境の rbot で何ができるかを返す。通信はしない。機能ごとに、使えるか（available）、用途、入口、制限を示し、使えない機能には理由と有効にする方法を付ける。available は表ではなく実物から判定する。CLI でも使える。
+
+```sh
+rbot-ai get_capabilities
+rbot-ai get_capabilities '{"topic":"multi_market_backtest"}'
+```
+
+| topic | 内容 |
+|---|---|
+| single_market_backtest | Runner.back_test の引数、コールバック、再現しないもの、動く例 |
+| multi_market_backtest | Runner.back_test_multi の引数、コールバック、約定モデル、再現しないもの、動く例 |
+| prepare_data | 足りない約定データを用意する手順 |
+
+- 自作の戦略は MCP のツールではなく、利用者の Python で Runner を使って検証する。validate_strategy_plan と evaluate_strategy_plan は組み込み戦略専用。
+- available は MCP サーバーの環境についての判定。`uv tool` で入れた rbot は専用の環境にあるので、普段の Python からは使えないことがある。python_check で確かめ、なければ python_setup のコマンドを使う。
+- 説明は Runner の docstring、例は `python/rbot/ai/example_single.py` と `example_multi.py` から返す。内容を直すときはそちらを変更する。
+
 ### 調査手順
 
 1. get_data_coverage に index_history と同じ引数を渡す。日ごとの件数・先頭と末尾の ID・検査状態を確認し、dataset_id を取得する。未取得や未索引の日があれば、suggested_commands に利用者がターミナルで実行する sync または index_history のコマンドを連続する日ごとにまとめて返す。MCP サーバーは取得を行わず、AI にもコマンドを実行させない。実行後に get_data_coverage を呼び直す。これらのコマンドで直らない日（Binance の unverified や cross_day_id_gap、Bybit・Bitbank の既存の異常ファイルなど）は needs_review に返す。Binance のみ日をまたぐ ID の連続性も検査する（id_continuity_checked）。Bitbank の ID には飛び番があり、Bybit 無期限は文字列 ID を使う。Bybit 現物は日次 CSV の行 ID を YYYYMMDD:ID として扱う。ローカルの検査で配信元の完全性までは保証できない。

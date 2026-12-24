@@ -1,13 +1,36 @@
 """Local research tools. No exchange execution interface."""
 from typing import Any, Dict
 from functools import wraps
+from inspect import signature
 import argparse
 import json
 import os
 import sys
 from typing import Optional
 
+import rbot
 from rbot import Binance, Bitbank, Bybit, MarketCatalog
+
+# Clients may cut this text or show only its start, so the first paragraph (512 characters
+# for Codex) must stand on its own.
+INSTRUCTIONS = (
+    "rbot is a crypto back testing framework, not only a trade data server. It back tests the user's own "
+    "Python strategies on one market or on several exchanges at once (arbitrage). Before you write any "
+    "back test, simulator or data downloader, call get_capabilities: it lists what this installation can "
+    "do and how. If rbot cannot do the task, tell the user why before using anything else. When "
+    "get_data_coverage returns suggested_commands, show them to the user to run; never run them or fetch "
+    "the data another way.\n\n"
+    "Data queries: call get_data_coverage first for binance, bitbank or bybit, with UTC dates from start "
+    "through end, end day included. Pass the same exchange, unified symbol and dataset_id to the other "
+    "data tools. The user runs suggested_commands in a terminal with the same RBOT_DB_ROOT; then call "
+    "get_data_coverage again. These commands cannot fix days in needs_review; report them. "
+    "get_storage_info gives the data location and disk usage.\n\n"
+    "Strategies: your own logic runs through Runner in the user's Python, not through these tools. "
+    "validate_strategy_plan covers only the built-in spot_breakout_v1 and two_venue_spread_v1. For two "
+    "markets, get a dataset_id for each over the same dates and compare prices with analyze_spread first.\n\n"
+    "Reporting: cite actual trade IDs and periods. Never infer trade sequence from candles. Distinguish "
+    "simulated fills from observed trades. Report untested ideas as such."
+)
 
 VENUES = {"binance": Binance, "bitbank": Bitbank, "bybit": Bybit}
 
@@ -59,6 +82,7 @@ def _public_tool(fn):
 
 
 def main():
+    from .capabilities import get_capabilities
     from .history import get_data_coverage, get_ohlc, get_ohlcv, analyze_market, sync, index_history
     from .flow import get_ticks, get_tick_bars, get_volume_bars, get_trade_context, analyze_tick_flow
     from .research import (validate_strategy_plan, evaluate_strategy_plan,
@@ -66,8 +90,8 @@ def main():
     from .arbitrage import analyze_spread
     from .storage import get_storage_info
     os.environ["RBOT_PUBLIC_ONLY"] = "1"
-    tools = (list_markets, get_storage_info, get_data_coverage, get_ticks, get_trade_context, get_tick_bars,
-             get_volume_bars, analyze_tick_flow, get_ohlc, get_ohlcv, analyze_market,
+    tools = (get_capabilities, list_markets, get_storage_info, get_data_coverage, get_ticks, get_trade_context,
+             get_tick_bars, get_volume_bars, analyze_tick_flow, get_ohlc, get_ohlcv, analyze_market,
              analyze_spread, validate_strategy_plan, list_runs, trace_order, compare_runs)
     if os.getenv("RBOT_AI_EVALUATE") == "1":
         tools += (evaluate_strategy_plan,)
@@ -100,20 +124,15 @@ def main():
         import pyarrow.csv  # noqa: F401
         import pyarrow.dataset  # noqa: F401
         import pyarrow.parquet  # noqa: F401
-        server = FastMCP("rbot", instructions=(
-            "Use get_data_coverage first for binance, bitbank or bybit, UTC dates from start through end, end day included. "
-            "Pass the same exchange, unified symbol and dataset_id for tick queries, get_trade_context, get_ohlc and get_volume_bars. "
-            "For two markets, get a dataset_id for each over the same dates, compare prices with analyze_spread, "
-            "then check a two_venue_spread_v1 plan with validate_strategy_plan. "
-            "Cite actual trade IDs and periods. Never infer trade sequence from candles. "
-            "Distinguish simulated fills from observed trades. Report untested ideas as such. "
-            "When get_data_coverage returns suggested_commands, show them to the user to run in a terminal "
-            "with the same RBOT_DB_ROOT, then call get_data_coverage again. Never run them yourself. "
-            "Use get_storage_info for the data location and disk usage. "
-            "Days in needs_review cannot be fixed by these commands; report them."
-        ))
+        server = FastMCP("rbot", instructions=INSTRUCTIONS)
+        # FastMCP has no version argument and would report the version of the MCP library.
+        server._mcp_server.version = rbot.__version__
         for fn in tools:
-            server.tool()(_public_tool(fn))
+            options = {}
+            if fn is get_capabilities and "meta" in signature(server.tool).parameters:
+                # Claude Code shows only tool names at first. Keep this description visible.
+                options["meta"] = {"anthropic/alwaysLoad": True}
+            server.tool(**options)(_public_tool(fn))
         server.run(transport="stdio")
         return
     try:

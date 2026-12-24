@@ -105,6 +105,8 @@ pytest -v test/
 
 ### AI / MCP
 - `python/rbot/ai/` holds the `rbot-ai` CLI and stdio MCP server (see `doc/ai-ticks.md`)
+- `get_capabilities` (`capabilities.py`) tells an AI what this install can do. Availability is probed from the real objects. Its text comes from the `Runner` docstrings (`runner.rs`) and `example_single.py` / `example_multi.py`, so update those with the behaviour. A new public `Runner` method must be added to `_features()` or `INTERNAL`, or `test_ai.py` fails
+- The first paragraph of `INSTRUCTIONS` (`python/rbot/ai/__init__.py`) must stay within 512 characters and stand on its own, because clients may cut or hide the rest
 - `YYYY-MM-DD` periods in `rbot-ai` include the `end` day (`history.interval`); microsecond integers (`to_us`, `end_time`) stay exclusive. A plan's `split` is the first evaluation day (`history.periods`). The `runs` table's `end` column holds the day after the last one
 - `get_storage_info` (`storage.py`) reports the data root, bytes per market and free disk space from file sizes only
 - Strategies are fixed code: `spot_breakout_v1` (`replay.py`) and `two_venue_spread_v1` (`arbitrage.py`, two markets on `back_test_multi`)
