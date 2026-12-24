@@ -9,7 +9,8 @@ from rbot import Runner
 
 # Runner methods that are not a way to run a strategy.
 INTERNAL = {"reset_count"}
-UPGRADE = "Ask the user to upgrade rbot to 0.5.0 or later and restart this server."
+UPGRADE = ("Ask the user to upgrade rbot to 0.5.0a1 or later (see https://github.com/yasstake/rbot) "
+           "and restart this server.")
 PYTHON_CHECK = ("python -c \"import rbot; print(rbot.__version__, "
                 "hasattr(rbot.Runner, 'back_test_multi'))\"")
 EXAMPLES = {"single_market_backtest": "example_single.py", "multi_market_backtest": "example_multi.py"}
@@ -24,9 +25,13 @@ PREPARE_DATA = [
 
 def _python():
     """How to reach the same rbot from the user's Python."""
+    version = rbot.__version__
+    # Alpha releases are on GitHub only, not on PyPI.
+    source = ("--find-links https://github.com/yasstake/rbot/releases/expanded_assets/v%s " % version
+              if "a" in version else "")
     return dict(python_check=PYTHON_CHECK,
-                python_setup="If rbot is missing there: uv run --python 3.12 --with rbot==%s python your_bot.py"
-                % rbot.__version__)
+                python_setup="If rbot is missing there: uv run --python 3.12 %s--with rbot==%s python your_bot.py"
+                % (source, version))
 
 
 def _includes_end_day():

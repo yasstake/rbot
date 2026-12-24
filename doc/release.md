@@ -39,20 +39,20 @@ PyPI 系の公開ジョブだけが `id-token: write` を持つ。`github-releas
 | 0.5.0-rc.1 | v0.5.0rc1 | TestPyPI 成功後に PyPI |
 | 0.5.0 | v0.5.0 | TestPyPI 成功後に PyPI |
 
-タグとバージョンの不一致や main に含まれないコミットは公開前に拒否する。通常のリリースは最新の main で手動ビルドとオフライン CI の成功を確認してから実施する。README、`doc/ai-ticks.md`、`doc/pypi.md` の導入手順は PyPI の版を指すので、main への反映後は間を空けずにタグを公開する。次は **TestPyPI と PyPI に実際に公開する** 場合の例。
+タグとバージョンの不一致や main に含まれないコミットは公開前に拒否する。通常のリリースは最新の main で手動ビルドとオフライン CI の成功を確認してから実施する。README、`doc/ai-ticks.md`、`doc/pypi.md` の導入手順は公開する版（アルファ版は GitHub Release、ベータ版以降は PyPI）を指すので、main への反映後は間を空けずにタグを公開する。次は **GitHub Release と TestPyPI に実際に公開する** アルファ版の例。ベータ版以降のタグでは PyPI にも公開される。
 
 ```sh
 git switch main
 git pull --ff-only origin main
-python scripts/check-release.py --tag v0.5.0
-git tag -a v0.5.0 -m "rbot 0.5.0"
-git push origin refs/tags/v0.5.0
+python scripts/check-release.py --tag v0.5.0a1
+git tag -a v0.5.0a1 -m "rbot 0.5.0a1"
+git push origin refs/tags/v0.5.0a1
 ```
 
 TestPyPI には依存パッケージを探しに行かない。空の環境で対象 wheel だけを TestPyPI から取得し、通常の PyPI から依存を解決する。
 
 ```sh
-python -m pip download --index-url https://test.pypi.org/simple/ --no-deps --only-binary=:all: --dest preview rbot==0.5.0
+python -m pip download --index-url https://test.pypi.org/simple/ --no-deps --only-binary=:all: --dest preview rbot==0.5.0a1
 python scripts/test-release.py preview
 ```
 

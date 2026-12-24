@@ -472,6 +472,11 @@ class Local(unittest.TestCase):
             pages = {topic: get_capabilities(topic) for topic in overview["topics"]}
         self.assertEqual((overview["rbot_version"], overview["end_day_included"]), (rbot.__version__, True))
         self.assertLess(len(json.dumps(overview)), 6000)
+        for version, linked in (("9.0.0a1", True), ("9.0.0b1", False), ("9.0.0", False)):
+            with mock.patch.object(rbot, "__version__", version):
+                setup = get_capabilities()["python_setup"]
+            self.assertIn("--with rbot==" + version, setup)
+            self.assertEqual("expanded_assets/v" + version in setup, linked)
         rows = {row["name"]: row for row in overview["features"]}
         self.assertEqual({row["name"] for row in overview["features"] if not row["available"]},
                          {"run_builtin_strategy"})
