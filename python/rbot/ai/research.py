@@ -221,7 +221,7 @@ def compare_runs(base_run_id: str,candidate_run_id: str) -> Dict[str, Any]:
     divergence = None
     for x,y in zip_longest(left["orders"],right["orders"]):
         def key(o):
-            return o["timestamp_us"],o["side"],o.get("leg"),o.get("size"),o["fills"][0]["trade_id"] if o["fills"] else None
+            return o["timestamp_us"],o["side"],o.get("leg"),Decimal(o.get("size","0")),o["fills"][0]["trade_id"] if o["fills"] else None
         if not x or not y or key(x) != key(y):
             divergence = [o["order_id"] if o else None for o in (x,y)]
             break

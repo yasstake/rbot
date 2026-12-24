@@ -81,10 +81,12 @@ class MultiMarketTest(unittest.TestCase):
                 fill = dict(coin="SOL", px=str(103 + i % 3), sz="1.5", side="A" if i % 2 else "B",
                             time=base + 30_000, tid=2_000_000 + day * 10_000 + i, crossed=True, oid=1)
                 events += [["0xt", fill], ["0xm", dict(fill, crossed=False)]]
-                # BTC is only ever bought.
-                fill = dict(coin="BTC", px="100000", sz="0.01", side="B", time=base,
-                            tid=3_000_000 + day * 10_000 + i, crossed=True, oid=2)
-                events += [["0xt", fill], ["0xm", dict(fill, crossed=False)]]
+                # BTC is only ever bought, DOGE only ever sold.
+                for coin, px, sz, side, tid in (("BTC", "100000", "0.01", "B", 3_000_000),
+                                                ("DOGE", "0.1", "200", "A", 4_000_000)):
+                    fill = dict(coin=coin, px=px, sz=sz, side=side, time=base,
+                                tid=tid + day * 10_000 + i, crossed=True, oid=2)
+                    events += [["0xt", fill], ["0xm", dict(fill, crossed=False)]]
                 lines.append(json.dumps(dict(local_time="", block_time="", block_number=i, events=events)))
                 if (i + 1) % 60 == 0:
                     (folder / str(i // 60)).write_text("\n".join(lines))
@@ -93,7 +95,8 @@ class MultiMarketTest(unittest.TestCase):
         cls.sol = cls.hyper.open_market("SOL/USDC:USDC")
         cls.eth = cls.hyper.open_market("ETH/USDC:USDC")
         cls.btc = cls.hyper.open_market("BTC/USDC:USDC")
-        for market in (cls.sol, cls.eth, cls.btc):
+        cls.doge = cls.hyper.open_market("DOGE/USDC:USDC")
+        for market in (cls.sol, cls.eth, cls.btc, cls.doge):
             reports = market.import_node_fills(str(fills))
             assert [r["status"] for r in reports] == ["archived"] * 2, reports
         # The same ETH trades, stored as another exchange.
@@ -310,7 +313,28 @@ class MultiMarketTest(unittest.TestCase):
         self.assertEqual([c[0] for c in agent.calls[:3]], ["update", "update", "tick"])
         self.assertEqual([(name, float(size)) for name, _, size in agent.accounts], [("sol", -1.5)])
 
-    def test_a_market_without_both_sides_is_an_error(self):
+    def test_one_sell_sets_both_edges(self):
+        # As in back_test, where the ask is one price step above the first Sell.
+        ticks = []
+
+        class Single:
+            def on_tick(self, session, side, price, size):
+                ticks.append((session.timestamp, session.last_price))
+        Runner().back_test(exchange=self.hyper, market=self.doge, agent=Single(),
+                           start_time=START, end_time=END - 1)
+
+        class Multi:
+            seen = []
+
+            def on_tick(self, sessions, name, side, price, size):
+                session = sessions[name]
+                self.seen.append((session.timestamp, session.last_price))
+        self.run_multi(Multi(), {"doge": (self.hyper, self.doge)})
+        self.assertEqual(len(ticks), 2880 - 1)
+        self.assertEqual(Multi.seen, ticks)
+        self.assertTrue(all(0 < bid < ask for _, (bid, ask) in ticks))
+
+    def test_a_market_with_only_buys_is_an_error(self):
         class Agent:
             def on_tick(agent, sessions, name, side, price, size):
                 self.fail("the agent must not be called")

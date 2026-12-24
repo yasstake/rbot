@@ -171,6 +171,10 @@ class Local(unittest.TestCase):
         # A size that fills in the same prints is still another order.
         smaller = evaluate_strategy_plan(dict(plan, quantity="0.009"))
         self.assertEqual(compare_runs(run, smaller["run_id"])["first_order_difference"], ["1", "1"])
+        # Another spelling of the same size is not.
+        same = evaluate_strategy_plan(dict(plan, quantity="0.010"))
+        self.assertNotEqual(same["run_id"], run)
+        self.assertIsNone(compare_runs(run, same["run_id"])["first_order_difference"])
         # The same two markets in the other order are not new data.
         swapped = evaluate_strategy_plan(dict(plan, legs=plan["legs"][::-1], quote_rate="0.006666666667"))
         self.assertEqual(swapped["status"], "exploratory_only")
