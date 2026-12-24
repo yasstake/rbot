@@ -1,6 +1,6 @@
 [package]
 name = "rbot"
-version = "0.4.0-beta.1"
+version = "0.5.0"
 edition = "2021"
 include = ["src/**", "Cargo.toml", "Cargo.lock", "LICENSE.txt", "/README.md", "doc/pypi.md", "pyproject.toml", "python/rbot/**/*.py"]
 
