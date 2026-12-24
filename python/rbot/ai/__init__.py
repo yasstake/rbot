@@ -9,7 +9,7 @@ import sys
 from typing import Optional
 
 import rbot
-from rbot import Binance, Bitbank, Bybit, MarketCatalog
+from rbot import Binance, Bitbank, Bybit, MarketCatalog, Runner
 
 # Clients may cut this text or show only its start, so the first paragraph (512 characters
 # for Codex) must stand on its own.
@@ -56,7 +56,10 @@ def list_markets(exchange: str, category: str = "spot", symbol: Optional[str] = 
                   ai_history_supported=category == "spot" or exchange == "bybit",
                   ai_strategy_supported=category == "spot",
                   ai_strategies=(["spot_breakout_v1"] if category == "spot" else [])
-                  + (["two_venue_spread_v1"] if category == "spot" or exchange == "bybit" else []))
+                  + (["two_venue_spread_v1"] if category == "spot" or exchange == "bybit" else []),
+                  # For the user's own strategies, unlike ai_strategies.
+                  backtest=dict(single_market=hasattr(Runner, "back_test"),
+                                multi_market=hasattr(Runner, "back_test_multi"), details="get_capabilities"))
     result["items"] = [
         dict(symbol=name, active=MarketCatalog.market(exchange, name).active,
              capabilities=adapter.capabilities(name), coverage=None,

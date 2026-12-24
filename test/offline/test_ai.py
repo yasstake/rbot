@@ -291,6 +291,8 @@ class Local(unittest.TestCase):
         info = get_data_coverage(**query)
         self.assertEqual(info["needs_review"], ["20250104"])
         self.assertEqual(len(info["suggested_commands"]), 2)
+        self.assertIn("Show suggested_commands to the user", info["next_step"])
+        self.assertNotIn("next_step", self.info)
 
     def test_end_day_is_included(self):
         first = 1735862400_000000  # 2025-01-03 00:00 UTC

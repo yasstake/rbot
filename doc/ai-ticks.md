@@ -13,7 +13,7 @@
 | bybit | BTC/USDT | 現物 | 対応 | 対応 |
 | bybit | BTC/USDT:USDT | リニア無期限 | 対象外 | 対応 |
 
-list_markets の ai_history_supported と ai_strategy_supported（spot_breakout_v1）、ai_strategies は AI 用の対応範囲を示す。Bybit 現物の公開 CSV は CLI 専用のデコーダーで処理する。通常の Rust アダプターの archive 対応と区別する。公開ファイルの有無は銘柄・日付で異なる。板の厚み、指値の待ち行列、発注者の同一性は約定履歴から特定できない。
+list_markets の ai_history_supported と ai_strategy_supported（spot_breakout_v1）、ai_strategies は AI 用の対応範囲を示す。backtest は、自作の戦略を1市場（single_market）と複数市場（multi_market）でバックテストできるかを示す。Bybit 現物の公開 CSV は CLI 専用のデコーダーで処理する。通常の Rust アダプターの archive 対応と区別する。公開ファイルの有無は銘柄・日付で異なる。板の厚み、指値の待ち行列、発注者の同一性は約定履歴から特定できない。
 
 ## 導入
 
@@ -86,9 +86,18 @@ rbot-ai get_capabilities '{"topic":"multi_market_backtest"}'
 - available は MCP サーバーの環境についての判定。`uv tool` で入れた rbot は専用の環境にあるので、普段の Python からは使えないことがある。python_check で確かめ、なければ python_setup のコマンドを使う。
 - 説明は Runner の docstring、例は `python/rbot/ai/example_single.py` と `example_multi.py` から返す。内容を直すときはそちらを変更する。
 
+AI が rbot を使わずに自作を始める場合は、作業するプロジェクトの CLAUDE.md や AGENTS.md に次の文を貼る。rbot はこれらのファイルを書き換えない。
+
+```text
+約定データの分析、戦略のバックテスト、取引所間の裁定の検証には rbot（MCP サーバー名 rbot）を使う。
+コードを書く前に rbot の get_capabilities を呼び、使える機能を確認する。
+rbot で足りない場合は、別の方法を使う前に、足りない点を私に伝える。
+約定データが足りないときは、rbot が返す suggested_commands を私に見せて待つ。別の方法で取得しない。
+```
+
 ### 調査手順
 
-1. get_data_coverage に index_history と同じ引数を渡す。日ごとの件数・先頭と末尾の ID・検査状態を確認し、dataset_id を取得する。未取得や未索引の日があれば、suggested_commands に利用者がターミナルで実行する sync または index_history のコマンドを連続する日ごとにまとめて返す。MCP サーバーは取得を行わず、AI にもコマンドを実行させない。実行後に get_data_coverage を呼び直す。これらのコマンドで直らない日（Binance の unverified や cross_day_id_gap、Bybit・Bitbank の既存の異常ファイルなど）は needs_review に返す。Binance のみ日をまたぐ ID の連続性も検査する（id_continuity_checked）。Bitbank の ID には飛び番があり、Bybit 無期限は文字列 ID を使う。Bybit 現物は日次 CSV の行 ID を YYYYMMDD:ID として扱う。ローカルの検査で配信元の完全性までは保証できない。
+1. get_data_coverage に index_history と同じ引数を渡す。日ごとの件数・先頭と末尾の ID・検査状態を確認し、dataset_id を取得する。未取得や未索引の日があれば、suggested_commands に利用者がターミナルで実行する sync または index_history のコマンドを連続する日ごとにまとめて返す。MCP サーバーは取得を行わず、AI にもコマンドを実行させない。コマンドがあるときは、利用者に見せて待つよう AI に伝える next_step も付く。実行後に get_data_coverage を呼び直す。これらのコマンドで直らない日（Binance の unverified や cross_day_id_gap、Bybit・Bitbank の既存の異常ファイルなど）は needs_review に返す。Binance のみ日をまたぐ ID の連続性も検査する（id_continuity_checked）。Bitbank の ID には飛び番があり、Bybit 無期限は文字列 ID を使う。Bybit 現物は日次 CSV の行 ID を YYYYMMDD:ID として扱う。ローカルの検査で配信元の完全性までは保証できない。
 2. 同じ exchange、symbol、start、end、dataset_id に from_us と to_us を加える。たとえば 2025-01-03 00:00 UTC の最初の1分は 1735862400000000 以上、1735862460000000 未満。ティック照会は一度に最大24時間。
 3. 次のツールで範囲を絞る。全件をモデルに渡さずに集計できる。生の約定、ティック足、出来高足は next_after_id を次の after_id に指定し、ほかの条件を固定して続きから読む。
 
