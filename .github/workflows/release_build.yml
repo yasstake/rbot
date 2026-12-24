@@ -1,5 +1,7 @@
 name: Build and publish Python distributions
 
+# Tags publish to the GitHub release and TestPyPI. publish_pypi.yml publishes to PyPI.
+
 on:
   workflow_dispatch:
   push:
@@ -15,8 +17,6 @@ concurrency:
 jobs:
   preflight:
     runs-on: ubuntu-latest
-    outputs:
-      channel: ${{ steps.version.outputs.channel }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -27,19 +27,13 @@ jobs:
           python-version: '3.12'
       - run: python -m pip install packaging
       - name: Validate tag and release branch
-        id: version
         run: |
           set -eu
           if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
             python scripts/check-release.py
-            echo 'channel=build' >> "$GITHUB_OUTPUT"
           else
             git merge-base --is-ancestor HEAD origin/main
-            version=$(python scripts/check-release.py --tag "$GITHUB_REF_NAME")
-            case "$version" in
-              *a*) echo 'channel=test' >> "$GITHUB_OUTPUT" ;;
-              *) echo 'channel=release' >> "$GITHUB_OUTPUT" ;;
-            esac
+            python scripts/check-release.py --tag "$GITHUB_REF_NAME"
           fi
 
   build:
@@ -142,8 +136,8 @@ jobs:
           if-no-files-found: error
 
   github-release:
-    needs: [preflight, verify]
-    if: needs.preflight.outputs.channel != 'build' && github.event_name == 'push' && github.ref_type == 'tag'
+    needs: verify
+    if: github.event_name == 'push' && github.ref_type == 'tag'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -161,17 +155,6 @@ jobs:
           version="${GITHUB_REF_NAME#v}"
           url="https://github.com/$GITHUB_REPOSITORY/releases/expanded_assets/$GITHUB_REF_NAME"
           {
-            case "$version" in
-              *a*) ;;
-              *)
-                echo 'Install from PyPI:'
-                echo
-                echo '```sh'
-                echo "uv tool install --python 3.12 rbot==$version   # rbot-ai command and MCP server"
-                echo "python -m pip install rbot==$version           # Python library"
-                echo '```'
-                echo ;;
-            esac
             echo 'pip can pick the wheel for your platform from the assets below:'
             echo
             echo '```sh'
@@ -185,8 +168,8 @@ jobs:
           gh release create "$GITHUB_REF_NAME" dist/* --verify-tag --title "rbot $version" --notes-file notes.md "$@"
 
   testpypi:
-    needs: [preflight, verify]
-    if: needs.preflight.outputs.channel != 'build' && github.event_name == 'push' && github.ref_type == 'tag'
+    needs: verify
+    if: github.event_name == 'push' && github.ref_type == 'tag'
     runs-on: ubuntu-latest
     environment:
       name: testpypi
@@ -201,19 +184,3 @@ jobs:
       - uses: pypa/gh-action-pypi-publish@release/v1
         with:
           repository-url: https://test.pypi.org/legacy/
-
-  pypi:
-    needs: [preflight, testpypi]
-    if: needs.preflight.outputs.channel == 'release' && github.event_name == 'push' && github.ref_type == 'tag'
-    runs-on: ubuntu-latest
-    environment:
-      name: pypi
-      url: https://pypi.org/project/rbot/
-    permissions:
-      id-token: write
-    steps:
-      - uses: actions/download-artifact@v8
-        with:
-          name: verified-distributions
-          path: dist
-      - uses: pypa/gh-action-pypi-publish@release/v1
