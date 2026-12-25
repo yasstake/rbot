@@ -27,7 +27,7 @@ rbot-ai index_history '{"symbol":"BTC/USDT","start":"2025-01-03","end":"2025-01-
 
 既存の rbot 保存先を使う。変更するときは CLI と MCP の両方で同じ RBOT_DB_ROOT を指定する。index_history は通信せず、日次ファイルを検査して隣に索引を作る。対象は UTC の完了日（最大366日）。同じ保存先での同時更新は避ける。
 
-日付（YYYY-MM-DD）で指定する期間は、どのコマンドとツールでも start の UTC 0時から end の翌日 UTC 0時まで。end の日も丸ごと含む。1日分なら start と end を同じ日にする。end に指定できるのは UTC の前日まで。from_us と to_us のようなマイクロ秒の整数は時刻の指定で、to_us ちょうどは含まない。0.4.0a1 では end の日を含まなかったため、以前のコマンドや計画の end は1日前に直す。
+日付（YYYY-MM-DD）で指定する期間は、どのコマンドとツールでも start の UTC 0時から end の翌日 UTC 0時まで。end の日も丸ごと含む。1日分なら start と end を同じ日にする。end に指定できるのは UTC の前日まで。sync と index_history だけは今日も指定でき、終わった日までに切り詰めて実行する（下記）。from_us と to_us のようなマイクロ秒の整数は時刻の指定で、to_us ちょうどは含まない。0.4.0a1 では end の日を含まなかったため、以前のコマンドや計画の end は1日前に直す。
 
 不足分を取得する場合に限り、CLI で次を実行する。Binance の sync は既存の [repair_data](archive-repair.md) で欠損・異常日を取得する。旧形式の unverified は自動交換しない。終了時に、検証できた日数と保存先のフォルダーを標準エラー出力に表示し、標準出力の JSON には saved_to として入れる。max_bytes は銘柄別の取得開始前の停止目安で、最終日の取得やバックアップにより超過し得る。自動スケジュールは設定しない。
 
@@ -42,6 +42,32 @@ rbot-ai sync '{"exchange":"bitbank","symbol":"BTC/JPY","start":"2025-06-01","end
 rbot-ai sync '{"exchange":"bybit","symbol":"BTC/USDT","start":"2025-06-01","end":"2025-06-01"}'
 rbot-ai sync '{"exchange":"bybit","symbol":"BTC/USDT:USDT","start":"2025-06-01","end":"2025-06-01"}'
 ```
+
+### 今日までを指定したとき
+
+UTC の1日が終わるのは日本時間の翌朝9時なので、9時より前は日本の昨日もまだ終わっていない。sync は終わった日までを取得し、残りを次の項目と標準エラー出力で知らせる。
+
+| 項目 | 内容 |
+|---|---|
+| requested_end | 指定した end |
+| effective_end | 実際に対象とした最後の日。結果の end も同じ値で、他のツールにはこの日付を渡す |
+| not_available | まだ取得できない日。date、reason、expected_at（取得できる見込みの時刻、UTC）、message（UTC と日本時間の両方） |
+
+| reason | 意味 |
+|---|---|
+| UTC_DAY_NOT_FINISHED | UTC でまだ終わっていないので、対象から除いた |
+| NOT_PUBLISHED_YET | 終わったが、公開ファイルがまだない。対象には残り、days では missing になる |
+
+終わった日が1日もなければ NO_FINISHED_UTC_DAYS のエラーになる。明後日以降の日付は入力の誤りとして扱う。
+
+見込み時刻は目安。2026年12月の20日分の公開時刻から決めた。
+
+| 市場 | 日本時間 |
+|---|---|
+| bitbank | 9:15 |
+| bybit リニア | 10:15 |
+| bybit 現物 | 11:05 |
+| binance | 12:10 |
 
 ## MCP 接続
 

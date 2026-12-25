@@ -77,6 +77,13 @@ HINTS = dict.fromkeys(("STALE_DATASET", "INCOMPLETE_DATA"),
                       "suggested_commands, show them to the user to run and wait. Then use its dataset_id.")
 
 
+def _hint(code):
+    if code == "EXPECTED_1_TO_366_COMPLETED_UTC_DAYS":
+        from .history import period_hint
+        return period_hint()
+    return HINTS.get(code, "")
+
+
 def _public_tool(fn):
     @wraps(fn)
     def public(**kwargs):
@@ -85,7 +92,7 @@ def _public_tool(fn):
         except ValueError as exc:
             code = str(exc)
             if code.isidentifier() and code.isupper():
-                raise ValueError(code + HINTS.get(code, "")) from None
+                raise ValueError(code + _hint(code)) from None
             raise ValueError("INVALID_REQUEST") from None
         except Exception:
             raise ValueError("RESEARCH_TOOL_FAILED") from None
@@ -151,11 +158,15 @@ def main():
     try:
         result = commands[args.command](**json.loads(args.arguments))
     except (ValueError, TypeError) as exc:
-        print(json.dumps({"error": str(exc)}), file=sys.stderr)
+        print(json.dumps({"error": str(exc) + _hint(str(exc))}), file=sys.stderr)
         raise SystemExit(2)
     print(json.dumps(result, allow_nan=False))
     if args.command in ("sync", "index_history"):
         # For the person at the terminal. stdout stays JSON only.
+        for row in result["not_available"]:
+            print(row["message"], file=sys.stderr)
+        if result["not_available"]:
+            print("Run rbot-ai sync again after that time.", file=sys.stderr)
         print("%d of %d days are ready. Data folder: %s" % (
             result["verified_days"], len(result["days"]), result["saved_to"]), file=sys.stderr)
 
