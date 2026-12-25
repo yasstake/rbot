@@ -83,6 +83,15 @@ pub(super) fn check_period(market: &Bound<PyAny>, start: MicroSec, end: MicroSec
     if held.is_empty() {
         anyhow::bail!("no trades of this market are stored. {}", how_to_download(market, &missing)?);
     }
+    // The replay covers whole days, so the day of `end` counts too.
+    if !held.iter().any(|day| FLOOR_DAY(start) <= *day && (end == 0 || *day <= end)) {
+        anyhow::ensure!(end == 0 || start <= end, "end_time is before start_time");
+        // An open end reaches until now.
+        let until = if end == 0 { NOW() } else { end.max(start + 1) };
+        let missing = if start == 0 { vec![] } else { missing_days(market, start, until)? };
+        anyhow::bail!("no trades are stored for this period. The stored days are {} to {} (UTC). {}",
+            date_string(held[0]), date_string(held[held.len() - 1]), how_to_download(market, &missing)?);
+    }
     if !missing.is_empty() {
         let text = format!("back_test skips days that are not stored, {}. The result covers only the \
             other days. {}", list_days(&missing), how_to_download(market, &missing)?);

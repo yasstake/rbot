@@ -455,6 +455,85 @@ class MultiMarketTest(unittest.TestCase):
             finally:
                 set_data_root(self.root)
 
+    def test_a_runner_can_be_used_again(self):
+        class Agent:
+            def __init__(self):
+                self.calls = []
+            def on_init(self, session):
+                session.clock_interval_sec = 3600
+            def on_clock(self, session, clock):
+                self.calls.append(clock)
+                session.market_order("Buy" if len(self.calls) % 2 else "Sell", "1")
+            def on_tick(self, session, side, price, size):
+                self.calls.append((session.timestamp, side, price, size))
+        runner = Runner()
+        def run(runner, start, end):
+            agent = Agent()
+            session = runner.back_test(exchange=self.hyper, market=self.sol, agent=agent,
+                                       start_time=start, end_time=end - 1)
+            return agent.calls, session.total_profit
+        whole = run(Runner(), START, END)
+        self.assertEqual(sum(type(call) is int for call in whole[0]), 47)
+        self.assertEqual(run(runner, START, END), whole)
+        self.assertEqual(run(runner, START, END), whole)
+        # An earlier period, and a run of several markets in between.
+        runner.back_test_multi(markets={"sol": (self.hyper, self.sol)}, agent=Recorder(),
+                               start_time=START + DAY, end_time=END)
+        self.assertEqual(run(runner, START, START + DAY), run(Runner(), START, START + DAY))
+
+    def test_a_period_without_stored_days_is_an_error(self):
+        class Agent:
+            def on_tick(self, *args):
+                raise AssertionError("no trade is in the period")
+        def error(**period):
+            with self.assertRaises(RuntimeError) as caught:
+                Runner().back_test(exchange=self.bitbank, market=self.xrp, agent=Agent(), **period)
+            return str(caught.exception)
+        day = lambda n: datetime.fromtimestamp((START + n * DAY) / SEC, timezone.utc)
+        today = START + 4 * DAY
+        for period in (dict(start_time=today), dict(start_time=today, end_time=today + DAY),
+                       dict(start_time=today, end_time=today)):
+            message = error(**period)
+            self.assertIn(f"The stored days are {day(0):%Y%m%d} to {day(1):%Y%m%d} (UTC)", message)
+        self.assertIn("after it has ended", error(start_time=today, end_time=today))
+        self.assertIn('"start": "%s", "end": "%s"' % (day(3).date(), day(3).date()),
+                      error(start_time=START + 3 * DAY, end_time=today - 1))
+        self.assertIn('"start": "%s", "end": "%s"' % (day(-2).date(), day(-2).date()),
+                      error(start_time=START - 2 * DAY, end_time=START - DAY))
+        self.assertIn("no trades are stored for this period", error(end_time=START - DAY))
+        self.assertIn("end_time is before start_time", error(start_time=END, end_time=START - 1))
+
+    def test_a_damaged_day_stops_back_test(self):
+        class Agent:
+            ticks = 0
+            def on_tick(self, *args):
+                self.ticks += 1
+        source = next(p for p in Path(self.root).rglob("ARCHIVE") if p.parent.parent.name == "xrp_jpy")
+        files = sorted(source.glob("*.parquet"))
+        data = files[1].read_bytes()
+        middle = bytearray(data)
+        for i in range(4, len(data) // 2):
+            middle[i] ^= 0xff
+        for damaged in (data[:len(data) // 2], bytes(middle)):
+            with self.subTest(size=len(damaged)), temporary_directory() as root:
+                set_data_root(root)
+                try:
+                    self.bitbank.open_market("XRP/JPY")
+                    folder = next(Path(root).rglob("ARCHIVE"))
+                    shutil.copy(files[0], folder)
+                    (folder / files[1].name).write_bytes(damaged)
+                    market = self.bitbank.open_market("XRP/JPY")
+                    run = lambda agent, end: Runner().back_test(
+                        exchange=self.bitbank, market=market, agent=agent, start_time=START, end_time=end)
+                    # The good day alone still works.
+                    good = Agent()
+                    run(good, START + DAY - 1)
+                    self.assertEqual(good.ticks, 480 - 1)
+                    with self.assertRaisesRegex(RuntimeError, "incomplete.*" + files[1].name):
+                        run(Agent(), END - 1)
+                finally:
+                    set_data_root(self.root)
+
     def test_clock_interval_must_agree(self):
         class Agent(Recorder):
             def on_init(self, sessions):

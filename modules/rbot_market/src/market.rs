@@ -652,8 +652,9 @@ where
 
         let dates = archive.select_dates(time_from, time_to)?;
 
-        let actual_start = dates[0];
-        let actual_end = dates[dates.len() - 1];
+        let (Some(&actual_start), Some(&actual_end)) = (dates.first(), dates.last()) else {
+            anyhow::bail!("no data in archive for the requested period");
+        };
 
         std::thread::spawn(move || {
             let result = archive.foreach(time_from, time_to, &mut |trade| {
@@ -666,7 +667,7 @@ where
             if let Err(e) = result {
                 log::error!("Error in select: {:?}", e);
                 // Without this a damaged file looks like the end of the data.
-                let _ = sender.send(MarketMessage::ErrorMessage(e.to_string()));
+                let _ = sender.send(MarketMessage::ErrorMessage(format!("{e:#}")));
             }
         });
 
