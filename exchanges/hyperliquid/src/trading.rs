@@ -29,9 +29,8 @@ static CLOIDS: Lazy<Mutex<HashMap<String, String>>> = Lazy::new(Default::default
 
 pub fn register_client_id(client_order_id: &str) -> String {
     let cloid = rbot_wallet::hyperliquid::cloid_for(client_order_id);
-    if cloid != client_order_id {
-        CLOIDS.lock().unwrap().insert(cloid.clone(), client_order_id.to_string());
-    }
+    // Also when the id already is a cloid: only ids seen here come back.
+    CLOIDS.lock().unwrap().insert(cloid.clone(), client_order_id.to_string());
     cloid
 }
 
@@ -381,6 +380,35 @@ pub fn complete_fills(sum: FillSum, order: &mut Order) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// Start time (ms) of the next `userFillsByTime` page, or `None` if `page`
+/// was the last one. A full page whose fills all share `start` cannot be
+/// paged past by time, so it is an error rather than a short history.
+pub fn next_fills_page(page: &Value, start: i64, page_size: usize) -> anyhow::Result<Option<i64>> {
+    let fills = page.as_array().context("userFillsByTime response")?;
+    if fills.len() < page_size {
+        return Ok(None);
+    }
+    let last = fills.last().and_then(|f| f["time"].as_i64()).context("fill without time")?;
+    anyhow::ensure!(last > start, "{} fills at {start} ms; cannot page further", fills.len());
+    Ok(Some(last))
+}
+
+/// Concatenate fill pages, dropping fills repeated at page boundaries.
+pub fn merge_fill_pages(pages: Vec<Value>) -> anyhow::Result<Value> {
+    let mut seen = std::collections::HashSet::new();
+    let mut out = Vec::new();
+    for page in pages {
+        let Value::Array(fills) = page else { anyhow::bail!("userFillsByTime response") };
+        for f in fills {
+            let key = (f["coin"].as_str().unwrap_or_default().to_string(), f["tid"].as_u64().context("fill without tid")?);
+            if seen.insert(key) {
+                out.push(f);
+            }
+        }
+    }
+    Ok(Value::Array(out))
+}
+
 /// Fill in price and fees of the partly filled orders in an open-orders
 /// list from one `userFillsByTime` response. Fails if any falls short.
 pub fn complete_open_orders(fills: Value, orders: &mut [Order]) -> anyhow::Result<()> {
@@ -546,7 +574,10 @@ mod tests {
         let cloid = register_client_id("agent-xyz0001");
         assert_eq!(cloid.len(), 34);
         assert_eq!(client_id_for(Some(&cloid)), "agent-xyz0001");
-        assert_eq!(client_id_for(Some("0x00000000000000000000000000000001")), "");
+        assert_eq!(client_id_for(Some("0x00000000000000000000000000000002")), "");
+        let raw = "0x00000000000000000000000000000001";
+        assert_eq!(register_client_id(raw), raw);
+        assert_eq!(client_id_for(Some(raw)), raw);
         assert_eq!(client_id_for(None), "");
     }
 
@@ -692,6 +723,22 @@ mod tests {
         assert!(st.orders.is_empty());
         // replaying the same fills again announces nothing
         assert!(st.on_text(&fill(1, "0.4", true)).unwrap().is_none());
+    }
+
+    #[test]
+    fn fill_pages() {
+        let page = |tids: std::ops::Range<u64>, time: i64| -> Value {
+            Value::Array(tids.map(|tid| json!({"coin": "BTC", "tid": tid, "time": time + tid as i64})).collect())
+        };
+        // a short page is the last; a full one continues from its last fill's time
+        assert_eq!(next_fills_page(&page(0..2, 100), 100, 3).unwrap(), None);
+        assert_eq!(next_fills_page(&page(0..3, 100), 100, 3).unwrap(), Some(102));
+        // a full page that does not move forward in time is an error
+        let stuck = Value::Array((0..3).map(|tid| json!({"coin": "BTC", "tid": tid, "time": 100})).collect());
+        assert!(next_fills_page(&stuck, 100, 3).is_err());
+        // the boundary fill is read twice but kept once
+        let merged = merge_fill_pages(vec![page(0..3, 100), page(2..4, 100)]).unwrap();
+        assert_eq!(merged.as_array().unwrap().len(), 4);
     }
 
     #[test]

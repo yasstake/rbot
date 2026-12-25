@@ -367,16 +367,35 @@ impl HyperliquidRestApi {
     }
 
     /// `userFillsByTime` from `create_time` (µs) on, one row per fill.
+    /// Each response holds at most `FILLS_PAGE` fills, oldest first, so full
+    /// pages are followed from the time of their last fill (that millisecond
+    /// again, so none are skipped; repeats are dropped by tid).
     async fn fills_since(&self, user: &str, create_time: i64) -> anyhow::Result<serde_json::Value> {
-        self.info(serde_json::json!({
-            "type": "userFillsByTime",
-            "user": user,
-            "startTime": create_time / 1_000,
-            "aggregateByTime": false,
-        }))
-        .await
+        let mut start = create_time / 1_000;
+        let mut pages = Vec::new();
+        loop {
+            let page = self
+                .info(serde_json::json!({
+                    "type": "userFillsByTime",
+                    "user": user,
+                    "startTime": start,
+                    "aggregateByTime": false,
+                }))
+                .await?;
+            let next = trading::next_fills_page(&page, start, FILLS_PAGE)?;
+            pages.push(page);
+            match next {
+                Some(t) if pages.len() < FILLS_PAGES => start = t,
+                Some(_) => anyhow::bail!("more than {} fills since the order was placed", FILLS_PAGE * FILLS_PAGES),
+                None => return trading::merge_fill_pages(pages),
+            }
+        }
     }
 }
+
+/// Fills per `userFillsByTime` response, and the most pages a lookup reads.
+const FILLS_PAGE: usize = 2_000;
+const FILLS_PAGES: usize = 10;
 
 /// How often a lookup re-reads order and fills before giving up on them agreeing.
 const LOOKUP_ATTEMPTS: usize = 3;
