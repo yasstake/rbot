@@ -126,6 +126,7 @@ pub(crate) fn private_subscriptions(user: &str) -> Vec<String> {
 pub struct HyperliquidPrivateWsClient {
     ws: AutoConnectClient<HyperliquidWsOpMessage>,
     state: SharedUserStreamState,
+    production: bool,
 }
 
 /// Owned by one `Hyperliquid` object. A reconnect builds a new client, but
@@ -149,10 +150,12 @@ impl HyperliquidPrivateWsClient {
         );
         let user = server.get_api_key().extract().to_ascii_lowercase();
         ws.subscribe(&private_subscriptions(&user)).await;
-        Self { ws, state }
+        Self { ws, state, production: server.is_production() }
     }
 
     pub async fn connect(&mut self) -> anyhow::Result<()> {
+        // Mirrors the UserStream capability: mainnet is verified in phase 5.
+        anyhow::ensure!(!self.production, "Hyperliquid mainnet user stream is unverified");
         self.ws.start_managed().await
     }
 
