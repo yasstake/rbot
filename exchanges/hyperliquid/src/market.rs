@@ -178,8 +178,10 @@ mod user_stream_test {
         let mut exchange = Hyperliquid::new(false).unwrap();
         let mut server = serde_json::to_value(&exchange.server_config).unwrap();
         server["private_ws"] = json!(url);
-        server["api_key"] = json!({"secret": "0xabc"});
-        server["api_secret"] = json!({"secret": "unused"});
+        // Made-up values: the stream needs an address, never a real key.
+        let (address, wallet) = ("0xabc", "unused");
+        server["api_key"] = json!({"secret": address});
+        server["api_secret"] = json!({"secret": wallet});
         exchange.server_config = serde_json::from_value(server).unwrap();
         let market = generate_market_config(HYPERLIQUID, "BTC/USDC:USDC").unwrap();
         let orders = exchange.user_feed.subscribe(&market);
