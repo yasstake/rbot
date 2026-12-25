@@ -108,3 +108,113 @@ def on_tick(session, *args):
         }
     });
 }
+
+/// A live run must not look finished when its market data ends.
+#[test]
+fn a_live_run_reports_the_end_of_its_market_data() {
+    let _alone = one_at_a_time();
+    Python::initialize();
+    Python::attach(|py| {
+        let mock = PyModule::from_code(
+            py,
+            c"
+production = False
+enable_order_with_my_own_risk = False
+ticks = 0
+market_stream_ready = user_stream_ready = True
+def get_open_orders(config): return []
+def on_tick(session, *args):
+    global ticks
+    ticks += 1
+",
+            c"closed.py",
+            c"closed_mock",
+        )
+        .unwrap();
+        let mut config = MarketConfig::default();
+        config.trade_symbol = "CLOSED_TEST".into();
+        mock.add("config", config).unwrap();
+        for (mode, prints) in [
+            (ExecuteMode::BackTest, 3),
+            (ExecuteMode::Dry, 3),
+            (ExecuteMode::Real, 3),
+            // Closed during the warm-up.
+            (ExecuteMode::Dry, 0),
+        ] {
+            mock.setattr("ticks", 0).unwrap();
+            let (tx, rx) = crossbeam_channel::unbounded();
+            for i in 0..prints {
+                tx.send(MarketMessage::Trade(Trade::new(SEC(100 + i), OrderSide::Sell, dec!(100), dec!(1),
+                    LogStatus::UnFix, &i.to_string()))).unwrap();
+            }
+            drop(tx);
+            let mut runner = Runner::new();
+            runner.execute_mode = mode.clone();
+            runner.update_agent_info(&mock).unwrap();
+            let result = runner.run(&mock, &mock, &rx, &mock, false, true, None, &mut |_, _| {});
+            if mode == ExecuteMode::BackTest {
+                result.unwrap();
+            } else {
+                let error = result.unwrap_err().to_string();
+                assert!(error.contains("market data stream closed"), "{error}");
+            }
+            // The first print is the warm-up.
+            assert_eq!(mock.getattr("ticks").unwrap().extract::<i64>().unwrap(), (prints - 1).max(0));
+        }
+    });
+}
+
+/// The hub never closes its queues, so the end of the stream itself must be noticed.
+#[test]
+fn a_live_run_notices_that_its_stream_ended() {
+    let _alone = one_at_a_time();
+    Python::initialize();
+    Python::attach(|py| {
+        let mock = PyModule::from_code(
+            py,
+            c"
+production = False
+enable_order_with_my_own_risk = False
+market_stream_ready = user_stream_ready = True
+market_stream_alive = user_stream_alive = True
+def get_open_orders(config): return []
+def on_tick(session, *args): pass
+",
+            c"ended.py",
+            c"ended_mock",
+        )
+        .unwrap();
+        let mut config = MarketConfig::default();
+        config.trade_symbol = "ENDED_TEST".into();
+        mock.add("config", config.clone()).unwrap();
+        let run = |mode: ExecuteMode, client: bool, ended: &str| {
+            for name in ["market_stream_alive", "user_stream_alive"] {
+                mock.setattr(name, name != ended).unwrap();
+            }
+            let mut runner = Runner::new();
+            runner.update_market_info(&mock).unwrap();
+            runner.update_agent_info(&mock).unwrap();
+            runner.execute_mode = mode;
+            runner.execute_time = 1;
+            let (exchange, category, symbol) = (&runner.exchange_name, &runner.category, &runner.symbol);
+            let receiver = MARKET_HUB.subscribe(exchange, category, symbol, &runner.agent_id).unwrap();
+            MARKET_HUB.publish(rbot_lib::net::BroadcastMessage {
+                exchange: exchange.clone(),
+                category: category.clone(),
+                symbol: symbol.clone(),
+                msg: MarketMessage::Trade(Trade::new(SEC(100), OrderSide::Sell, dec!(100), dec!(1),
+                    LogStatus::UnFix, "1")),
+            }).unwrap();
+            runner.run(&mock, &mock, &receiver, &mock, client, true, None, &mut |_, _| {})
+                .err().map(|error| error.to_string()).unwrap_or_default()
+        };
+        // Alive but quiet: the run ends when execute_time is over, without an error.
+        assert_eq!(run(ExecuteMode::Dry, false, ""), "");
+        assert!(run(ExecuteMode::Dry, false, "market_stream_alive").contains("market_stream_alive"));
+        assert!(run(ExecuteMode::Real, false, "market_stream_alive").contains("market_stream_alive"));
+        assert!(run(ExecuteMode::Real, false, "user_stream_alive").contains("user_stream_alive"));
+        // A dry run has no private stream, and a client gets its trades from another process.
+        assert_eq!(run(ExecuteMode::Dry, false, "user_stream_alive"), "");
+        assert_eq!(run(ExecuteMode::Dry, true, "market_stream_alive"), "");
+    });
+}

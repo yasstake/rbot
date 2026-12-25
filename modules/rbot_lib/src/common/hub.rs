@@ -1,386 +1,163 @@
-use futures::Stream;
-use tokio::runtime::Runtime;
-use tokio::sync::broadcast;
-use tokio::sync::broadcast::Receiver;
-use tokio::sync::broadcast::Sender;
-use tokio::task::JoinHandle;
+use once_cell::sync::Lazy;
+use std::sync::Mutex;
 
+use super::{MarketMessage, MicroSec, NOW};
 use crate::net::BroadcastMessage;
 
-use async_stream::stream;
-use once_cell::sync::Lazy;
+type Deliver = Box<dyn Fn(&BroadcastMessage) -> bool + Send>;
 
-use super::MarketMessage;
-
-use futures::StreamExt;
-use tokio::task::spawn;
-
+/// Hands public market data to the subscribers in this process.
+///
+/// Each subscriber has its own unbounded queue, so a slow reader loses nothing and
+/// does not affect the others.
+#[derive(Default)]
 pub struct MarketHub {
-    tx: Sender<BroadcastMessage>,
-    _rx: Receiver<BroadcastMessage>,
+    /// Each returns false once its receiver is gone.
+    subscribers: Mutex<Vec<Deliver>>,
 }
-
-const CHANNEL_SIZE: usize = 1024;
 
 pub static MARKET_HUB: Lazy<MarketHub> = Lazy::new(MarketHub::new);
 
-pub fn stream_receiver(
-    stream: impl Stream<Item = anyhow::Result<MarketMessage>> + Send + 'static,
-) -> (crossbeam_channel::Receiver<MarketMessage>, JoinHandle<()>) {
-    let (tx, rx) = crossbeam_channel::unbounded();
-
-    let handle = tokio::spawn(async move {
-        let mut stream = Box::pin(stream);
-
-        while let Some(message) = stream.next().await {
-            match message {
-                Ok(msg) => {
-                    let r = tx.send(msg);
-                    if r.is_err() {
-                        log::error!("send message error: {:?}", r);
-                    }
-                }
-                Err(e) => {
-                    log::error!("receive message error: {:?}", e);
-                }
-            }
-        }
-    });
-
-    (rx, handle)
-}
-
-impl Default for MarketHub {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
 impl MarketHub {
     pub fn new() -> Self {
-        let (tx, _rx) = broadcast::channel(CHANNEL_SIZE);
-        Self { tx, _rx }
+        Self::default()
     }
 
-    pub fn subscribe(&self,
+    /// Messages of one market from now on. Empty names match everything.
+    pub fn subscribe(
+        &self,
         exchange: &str,
         category: &str,
         symbol: &str,
         agent_id: &str,
     ) -> anyhow::Result<crossbeam_channel::Receiver<MarketMessage>> {
-        let exchange = exchange.to_string();
-        let category = category.to_string();
-        let symbol = symbol.to_string();
-        let agent_id = agent_id.to_string();
-
+        let (exchange, category, symbol, agent_id) =
+            (exchange.to_string(), category.to_string(), symbol.to_string(), agent_id.to_string());
         let (tx, rx) = crossbeam_channel::unbounded();
-        let mut ch = self.tx.subscribe();
-
-        std::thread::spawn(move ||{
-            let runtime = Runtime::new().unwrap();
-
-            runtime.block_on(async move {
-                loop {
-                    let msg = ch.recv().await;
-    
-                    if msg.is_err() {
-                        break;
-                    }
-    
-                    let msg = msg.unwrap();
-    
-                    if msg.filter(&exchange, &category, &symbol) {
-                        let market_message = msg.msg.clone();
-    
-                        match market_message {
-                            MarketMessage::Order(ref order) => {
-                                if order.is_my_order(&agent_id) {
-                                    let r = tx.send(market_message.clone());
-                                    if r.is_err() {
-                                        log::error!("open_channel: {}/{:?}", r.err().unwrap(), msg);
-                                        break;
-                                    }
-                                }
-                            }
-                            _ => {
-                                let r = tx.send(market_message.clone());
-                                if r.is_err() {
-                                    log::error!("open_channel: {}/{:?}", r.err().unwrap(), msg);
-                                    break;
-                                }
-                            }
-                        }
-                    }
-                }
-            });
-        });
-
+        self.add(Box::new(move |message| {
+            let wanted = message.filter(&exchange, &category, &symbol)
+                && !matches!(&message.msg, MarketMessage::Order(order) if !order.is_my_order(&agent_id));
+            !wanted || tx.send(message.msg.clone()).is_ok()
+        }));
         Ok(rx)
     }
 
-
-    pub fn subscribe_all(&self,
-    ) -> anyhow::Result<crossbeam_channel::Receiver<BroadcastMessage>> {
-        let mut ch = self.tx.subscribe();
-        let (tx, rx) = crossbeam_channel::unbounded();        
-
-        std::thread::spawn(move ||{
-            let runtime = Runtime::new().unwrap();
-
-            runtime.block_on(async move {
-                loop {
-                    let msg = ch.recv().await;
-    
-                    if msg.is_err() {
-                        break;
-                    }
-
-                    if tx.send(msg.unwrap()).is_err() {
-                        log::error!("send message error");
-                        break;
-                }
-            }
-            });
-        });
-
-        Ok(rx)
-    }
-
-
-
-    pub async fn subscribe_stream<'a>(
+    /// Messages of several markets in one queue, in the order they arrived. Each comes with
+    /// the index of its market and the local time it was received.
+    /// `markets` holds (exchange, category, symbol).
+    pub fn subscribe_markets(
         &self,
-        exchange: &'a str,
-        category: &'a str,
-        symbol: &'a str,
-        agent_id: &'a str,
-    ) -> impl Stream<Item = anyhow::Result<MarketMessage>> + 'a {
-        let mut ch = self.tx.subscribe();
-
-        stream! {
-            loop {
-                let msg = ch.recv().await?;
-
-                if msg.filter(exchange, category, symbol) {
-                    match msg.msg {
-                        MarketMessage::Order(ref order) => {
-                            if order.is_my_order(agent_id) {
-                                yield Ok(msg.msg);
-                            }
-                        }
-                        _ => {
-                            yield Ok(msg.msg);
-                        }
-                    }
-                }
-            }
-        }
+        markets: Vec<(String, String, String)>,
+    ) -> crossbeam_channel::Receiver<(usize, MicroSec, MarketMessage)> {
+        let (tx, rx) = crossbeam_channel::unbounded();
+        self.add(Box::new(move |message| {
+            let index = markets.iter().position(|(exchange, category, symbol)| {
+                message.filter(exchange, category, symbol)
+            });
+            index.is_none_or(|index| tx.send((index, NOW(), message.msg.clone())).is_ok())
+        }));
+        rx
     }
+
+    pub fn subscribe_all(&self) -> anyhow::Result<crossbeam_channel::Receiver<BroadcastMessage>> {
+        let (tx, rx) = crossbeam_channel::unbounded();
+        self.add(Box::new(move |message| tx.send(message.clone()).is_ok()));
+        Ok(rx)
+    }
+
+    fn add(&self, deliver: Deliver) {
+        self.subscribers.lock().unwrap().push(deliver);
+    }
+
     pub fn publish(&self, message: BroadcastMessage) -> anyhow::Result<()> {
-        self.tx.send(message)?;
+        self.subscribers.lock().unwrap().retain(|deliver| deliver(&message));
         Ok(())
-    }
-
-    pub fn open_channel(&self) -> Sender<BroadcastMessage> {
-        self.tx.clone()
     }
 }
 
 #[cfg(test)]
 mod test_market_hub {
     use super::*;
-    use crate::common::hub::MARKET_HUB;
-    use crate::common::init_debug_log;
-    use crate::common::MarketMessage;
-    use crate::common::Trade;
-    use futures::StreamExt;
-    use tokio::sync::broadcast::Receiver;
-    use tokio::sync::broadcast::Sender;
-    use tokio::time::sleep;
-    use tokio::time::Duration;
 
-    #[ignore = "requires network access to a live exchange"]
-    #[tokio::test]
-    async fn test_receive_channel() {
-        init_debug_log();
-        let tx = MARKET_HUB.open_channel();
-
-        let rx = MARKET_HUB.subscribe_stream("a", "b", "c", "").await;
-        let mut rx = Box::pin(rx);
-
-        for i in 0..CHANNEL_SIZE {
-            let msg = BroadcastMessage {
-                exchange: "a".to_string(),
-                category: "b".to_string(),
-                symbol: "c".to_string(),
-                msg: MarketMessage::make_message(&format!("{}", i)),
-            };
-            let r = tx.send(msg.clone());
-            if r.is_err() {
-                println!("error: {:?}", r);
-            }
+    fn message(symbol: &str, i: usize) -> BroadcastMessage {
+        BroadcastMessage {
+            exchange: "a".into(),
+            category: "b".into(),
+            symbol: symbol.into(),
+            msg: MarketMessage::Message(i.to_string()),
         }
+    }
 
-        log::debug!("send message done");
-
-        for i in 0..10 {
-            if let Some(r) = rx.next().await {
-                let m = r.unwrap();
-                if let MarketMessage::Message(message) = m {
-                    assert_eq!(message, i.to_string());
-                }
-                else {
-                    panic!("unexpected message type");
-                }
-            }
+    fn text(message: MarketMessage) -> String {
+        match message {
+            MarketMessage::Message(text) => text,
+            other => panic!("unexpected message type: {other:?}"),
         }
     }
 
     #[test]
-    fn test_market_hub() {
-        init_debug_log();
-
-        let tx = MARKET_HUB.open_channel();
-
-        // first make channel full
-        for i in 0..CHANNEL_SIZE * 2 {
-            let msg = BroadcastMessage {
-                exchange: "a".to_string(),
-                category: "b".to_string(),
-                symbol: "c".to_string(),
-                msg: MarketMessage::make_message(&format!("message {}", i)),
-            };
-            let r = tx.send(msg.clone());
-            if let Err(e) = r {
-                panic!("send error {e:?}");
-            }
+    fn several_markets_share_one_queue_in_arrival_order() {
+        let hub = MarketHub::new();
+        let key = |symbol: &str| ("a".to_string(), "b".to_string(), symbol.to_string());
+        let rx = hub.subscribe_markets(vec![key("c"), key("d")]);
+        for (i, symbol) in ["d", "c", "x", "d"].iter().enumerate() {
+            hub.publish(message(symbol, i)).unwrap();
         }
-
-        // then subscribe channel
-        let rx = MARKET_HUB.subscribe("a", "b", "c", "").unwrap();
-        let rx2 = MARKET_HUB.subscribe("a", "b", "c", "").unwrap();
-
-        // send 10 message
-        for i in 10..20 {
-            let msg = BroadcastMessage {
-                exchange: "a".to_string(),
-                category: "b".to_string(),
-                symbol: "c".to_string(),
-                msg: MarketMessage::make_message(&format!("{}", i)),
-            };
-
-            let r = tx.send(msg.clone());
-            if r.is_err() {
-                log::debug!("receive1 error: {:?}", r);
-            }
-        }
-
-        log::debug!("-------rx1--------");
-        for i in 10..20 {
-            // A receive error used to be logged and skipped, so the test passed without
-            // checking anything. Every message sent after subscribing must arrive.
-            match rx.recv().expect("receive error") {
-                MarketMessage::Message(m) => assert_eq!(m, i.to_string()),
-                other => panic!("unexpected message type: {other:?}"),
-            }
-        }
-
-        log::debug!("-------rx2--------");
-        for i in 10..20 {
-            // A receive error used to be logged and skipped, so the test passed without
-            // checking anything. Every message sent after subscribing must arrive.
-            match rx2.recv().expect("receive error") {
-                MarketMessage::Message(m) => assert_eq!(m, i.to_string()),
-                other => panic!("unexpected message type: {other:?}"),
-            }
-        }
-
+        let got: Vec<_> = rx.try_iter().collect();
+        assert!(got.windows(2).all(|pair| pair[0].1 <= pair[1].1));
+        let got: Vec<_> = got.into_iter().map(|(index, _, msg)| (index, text(msg))).collect();
+        assert_eq!(got, [(1, "0".to_string()), (0, "1".to_string()), (1, "3".to_string())]);
+        drop(rx);
+        hub.publish(message("c", 0)).unwrap();
+        assert!(hub.subscribers.lock().unwrap().is_empty());
     }
 
-    #[ignore = "never finishes: streams until killed"]
-    #[tokio::test]
-    async fn test_stream_receiver() {
-        let tx = MARKET_HUB.open_channel();
-
-        let rx = MARKET_HUB.subscribe_stream("a", "b", "c", "").await;
-
-        let (rx2, handle2) = stream_receiver(rx);
-
-        for i in 0..10 {
-            let msg = BroadcastMessage {
-                exchange: "a".to_string(),
-                category: "b".to_string(),
-                symbol: "c".to_string(),
-                msg: MarketMessage::make_message(&format!("{}", i)),
-            };
-            let r = tx.send(msg.clone());
-            if r.is_err() {
-                println!("error: {:?}", r);
-            }
+    /// A burst used to overflow a shared buffer, which ended the subscription for good.
+    #[test]
+    fn a_burst_reaches_a_slow_reader_complete_and_in_order() {
+        use std::time::Duration;
+        const BURST: usize = 50_000;
+        let hub = MarketHub::new();
+        let rx = hub.subscribe("a", "b", "c", "").unwrap();
+        let all = hub.subscribe_all().unwrap();
+        for i in 0..BURST {
+            hub.publish(message("c", i)).unwrap();
         }
-
-        for _i in 0..10 {
-            let r = rx2.recv().unwrap();
-            println!("ch: message: {:?}", r);
+        for i in 0..BURST {
+            let wait = Duration::from_secs(5);
+            assert_eq!(text(rx.recv_timeout(wait).expect("lost message")), i.to_string());
+            assert_eq!(text(all.recv_timeout(wait).expect("lost message").msg), i.to_string());
         }
-
-        handle2.await.unwrap();
-
-        sleep(Duration::from_secs(5)).await;
+        hub.publish(message("c", BURST)).unwrap();
+        assert_eq!(text(rx.recv_timeout(Duration::from_secs(5)).expect("closed")), BURST.to_string());
     }
 
-    /*
-    #[tokio::test]
-
-
-    async fn test_receiver() {
-
-        init_debug_log();
-        let tx = MARKET_HUB.open_channel();
-        let mut rx2 = MARKET_HUB.subscribe();
-
-        let handle = spawn(async {
-            let rx = MARKET_HUB.subscribe_stream("a", "b", "c", "").await;
-            let (rx, handle) = rx.unwrap();
-
-            for _i in 0..10 {
-                let r = rx.recv().unwrap();
-                println!("ch: message: {:?}", r);
-            }
-        });
-        let rx = MARKET_HUB.subscribe_stream("a", "b", "c", "").await;
-        let (rx, handle) = rx.unwrap();
-
-        for i in 0..CHANNEL_SIZE {
-            let msg = BroadcastMessage {
-                exchange: "a".to_string(),
-                category: "b".to_string(),
-                symbol: "c".to_string(),
-                msg: MarketMessage::make_message(&format!("message {}", i)),
-            };
-            let r = tx.send(msg.clone());
-            if r.is_err() {
-                println!("error: {:?}", r);
-            }
-        }
-
-        log::debug!("send message done");
-        for _i in 10..20 {
-            let r = rx2.recv().await;
-            if r.is_err() {
-                println!("error: {:?}", r);
-            } else {
-                let r = r.unwrap();
-                println!("message: {:?}", r);
-            }
-        }
-
-        for _i in 0..10 {
-            let r = rx.recv().unwrap();
-            println!("ch: message: {:?}", r);
-        }
-
-        sleep(Duration::from_secs(5)).await;
+    #[test]
+    fn each_subscriber_gets_only_its_market_and_leaves_alone() {
+        let hub = MarketHub::new();
+        hub.publish(message("c", 0)).unwrap(); // before anyone subscribed
+        let first = hub.subscribe("a", "b", "c", "").unwrap();
+        let second = hub.subscribe("a", "b", "c", "").unwrap();
+        let other = hub.subscribe("a", "b", "d", "").unwrap();
+        hub.publish(message("c", 1)).unwrap();
+        drop(first);
+        hub.publish(message("c", 2)).unwrap();
+        assert_eq!(hub.subscribers.lock().unwrap().len(), 2);
+        assert_eq!(second.try_iter().map(text).collect::<Vec<_>>(), ["1", "2"]);
+        assert!(other.is_empty());
+        hub.publish(message("d", 3)).unwrap();
+        assert_eq!(other.try_iter().map(text).collect::<Vec<_>>(), ["3"]);
     }
-    */
+
+    #[test]
+    fn orders_go_only_to_their_agent() {
+        let hub = MarketHub::new();
+        let mine = hub.subscribe("a", "b", "c", "agent").unwrap();
+        let theirs = hub.subscribe("a", "b", "c", "other").unwrap();
+        let order = super::super::Order { client_order_id: "agent-1".into(), ..Default::default() };
+        assert!(order.is_my_order("agent") && !order.is_my_order("other"));
+        hub.publish(BroadcastMessage { msg: MarketMessage::Order(order), ..message("c", 0) }).unwrap();
+        assert!(matches!(mine.try_recv(), Ok(MarketMessage::Order(_))));
+        assert!(theirs.is_empty());
+    }
 }

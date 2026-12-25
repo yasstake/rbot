@@ -10,7 +10,7 @@ description = "Tick-based crypto trading research and backtesting in Rust and Py
 readme = "doc/pypi.md"
 license = "LGPL-3.0-or-later"
 license-files = ["LICENSE.txt"]
-requires-python = ">=3.8"
+requires-python = ">=3.9"
 classifiers = [
     "Intended Audience :: Developers",
     "Programming Language :: Rust",
@@ -19,13 +19,16 @@ classifiers = [
 ]
 dependencies = [
     "pyarrow",
-    "polars",
+    # Older versions cannot take the dataframes of the Rust side (Series._import).
+    "polars>=1.30",
     "plotly",
     "nbformat",
     "numpy",
     "pandas",
     "json2html",
     "tqdm",
+    "mcp>=1.10,<2; python_version >= '3.10'",
+    "tzdata; sys_platform == 'win32' and python_version >= '3.10'",
 ]
 
 [project.urls]
@@ -38,10 +41,8 @@ strip = true
 locked = true
 
 [project.optional-dependencies]
-ai = [
-    "mcp>=1.10,<2; python_version >= '3.10'",
-    "tzdata; sys_platform == 'win32' and python_version >= '3.10'",
-]
+# The MCP libraries are regular dependencies now. Kept so "rbot[ai]" still installs.
+ai = []
 
 [project.scripts]
 rbot-ai = "rbot.ai:main"

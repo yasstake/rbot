@@ -281,7 +281,8 @@ pub fn merge_df(df1: &DataFrame, df2: &DataFrame) -> anyhow::Result<DataFrame> {
         append_df(&df_before, df2)?
     };
 
-    let df_after = select_df_lazy(df1, df2_end_time, 0).collect()?;
+    // df2 already holds its last timestamp. Keeping it from df1 too would count it twice.
+    let df_after = select_df_lazy(df1, df2_end_time + 1, 0).collect()?;
     let df = if df_after.shape().0 == 0 {
         df
     } else {

@@ -403,7 +403,7 @@ mod depth {
                 }
             },
             |(count, depth)| async move {
-                let (_rx_sender, _rx) = crossbeam_channel::unbounded();
+                let (_rx_sender, _rx) = rbot_lib::db::TradeSender::channel();
                 let messages = if count == 0 {
                     vec![delta(12, 14)]
                 } else {

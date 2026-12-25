@@ -6,12 +6,19 @@ import json
 import os
 import tempfile
 from pathlib import Path
-from datetime import datetime, timezone
-from urllib.error import URLError
+from datetime import datetime, timedelta, timezone
+from urllib.error import HTTPError, URLError
 from urllib.parse import quote
 from urllib.request import urlopen
 
 DAY = 86_400_000_000
+
+
+def published_after(exchange, spot):
+    """Time from the end of a UTC day until its file is usually there. From the Last-Modified
+    headers of 20 days in December 2026, rounded up. Only a hint for the user."""
+    minutes = {"bitbank": 15, "bybit": 125 if spot else 75, "binance": 190}
+    return timedelta(minutes=minutes[exchange])
 
 
 def public_day(exchange, name, day, spot):
@@ -116,5 +123,7 @@ def index_day(path, day, exchange, name, spot, download):
             if checked["status"] == "ok":
                 os.link(staged, path)
             return checked
+    except HTTPError as exc:
+        return dict(status="missing", reason="FILE_NOT_FOUND" if exc.code == 404 else "DOWNLOAD_OR_DECODE_FAILED")
     except (URLError, TimeoutError, pa.ArrowException, ValueError, KeyError, TypeError, EOFError, gzip.BadGzipFile):
         return dict(status="missing", reason="DOWNLOAD_OR_DECODE_FAILED")

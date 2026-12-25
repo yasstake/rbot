@@ -7,6 +7,5 @@ edition = "2021"
 
 [dependencies]
 log= {workspace=true}
-features = {workspace=true}
 tokio = { workspace=true}
 once_cell = {workspace=true}

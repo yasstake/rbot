@@ -12,6 +12,7 @@ impl BitbankConfig {
     }
 
     #[classattr]
+    #[allow(non_snake_case)] // named after the market, and visible as a class attribute
     pub fn BTCJPY() -> MarketConfig {
         ExchangeConfig::open_exchange_market("bitbank", "BTC/JPY").unwrap()
     }

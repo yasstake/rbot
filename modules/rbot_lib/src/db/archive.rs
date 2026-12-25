@@ -351,12 +351,16 @@ impl TradeArchive {
     {
         let mut count = 0;
 
-        let file = self.file_path(date);
-        let file = File::open(file)?;
-        let reader = SerializedFileReader::new(file)?;
+        let path = self.file_path(date);
+        let unreadable = || {
+            let name = path.file_name().unwrap_or_default().to_string_lossy();
+            format!("cannot read trade file {name}")
+        };
+        let file = File::open(&path).with_context(unreadable)?;
+        let reader = SerializedFileReader::new(file).with_context(unreadable)?;
 
         for row in reader {
-            let row = row?;
+            let row = row.with_context(unreadable)?;
 
             let timestamp = row.get_long(0)?;
             let order_side = row.get_string(1)?;

@@ -1,6 +1,7 @@
 // Copyright(c) 2022-2024. yasstake. All rights reserved.
 
-use crossbeam_channel::Receiver;
+use crossbeam_channel::{Receiver, RecvTimeoutError};
+use std::time::{Duration, Instant};
 use pyo3::{
     pyclass, pymethods,
     types::{IntoPyDict, PyAnyMethods},
@@ -21,6 +22,28 @@ use rbot_lib::{
 
 use rbot_server::start_board_server;
 
+mod missing;
+mod multi;
+
+/// Live runs in tests depend on time, and `run` keeps the GIL while it waits.
+#[cfg(test)]
+fn one_at_a_time() -> std::sync::MutexGuard<'static, ()> {
+    static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    LOCK.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Runs a strategy (an agent) on stored trades or on a live market.
+///
+/// - `back_test`: one market, stored trades
+/// - `back_test_multi`: several markets or exchanges at once, stored trades (arbitrage)
+/// - `dry_run`: one market, live data, simulated orders
+/// - `dry_run_multi`: several markets or exchanges at once, live data, simulated orders
+/// - `real_run`: one market, live data, real orders
+///
+/// An agent is any object with some of the callbacks `on_init`, `on_clock`, `on_tick`,
+/// `on_update` and `on_account_update`. The same agent works in `back_test`, `dry_run`
+/// and `real_run`. `back_test_multi` passes different arguments, and its agents work unchanged
+/// in `dry_run_multi`. There is no real run on several markets.
 #[pyclass(from_py_object)]
 #[derive(Debug, Clone)]
 pub struct Runner {
@@ -59,6 +82,8 @@ pub struct Runner {
     exchange_name: String,
     category: String,
     symbol: String,
+
+    feed_stats: std::collections::BTreeMap<String, multi::FeedStats>,
 }
 
 #[pymethods]
@@ -95,6 +120,7 @@ impl Runner {
             exchange_name: "".to_string(),
             category: "".to_string(),
             symbol: "".to_string(),
+            feed_stats: Default::default(),
         }
     }
 
@@ -114,6 +140,33 @@ impl Runner {
         self.last_print_real_time = 0;
     }
 
+    /// Back test one agent on one market. For several markets use `back_test_multi`.
+    ///
+    /// `market` comes from `exchange.open_market(symbol)`. `start_time` and `end_time` are UTC
+    /// microseconds. The replay covers whole UTC days: every stored day the period touches, so
+    /// an `end_time` at midnight adds that day. Days that are not stored are skipped with a
+    /// `UserWarning` that names them and the command to download them. Show it to the user.
+    /// 0 means from the first or to the last stored day. Returns the `Session`.
+    /// It is an error if no day of the period is stored, or if a stored file cannot be read.
+    ///
+    /// `session.total_profit` is realized profit after fees, in the quote currency, so do not
+    /// subtract fees again. `session.profit` is before fees. The rates are `maker_fee` and
+    /// `taker_fee` of `MarketCatalog.market(exchange, symbol)`. An open position is not valued.
+    ///
+    /// Callbacks, all optional:
+    ///
+    /// - `on_init(session)`: set `session.clock_interval_sec` here to get `on_clock`
+    /// - `on_clock(session, clock)`: clock in us
+    /// - `on_tick(session, side, price, size)`: every trade
+    /// - `on_update(session, order)`: order changes and fills
+    /// - `on_account_update(session, account)`
+    /// - `on_backtest_trade(trade)`: every trade with its original ID, including the warm-up
+    ///
+    /// Orders are simulated from trades, without latency. Not reproduced: order book depth,
+    /// queue position, market impact, funding, borrowing and rejected balances.
+    ///
+    /// `execute_time` stops after that many seconds of data (0: no limit). `log_file` saves the
+    /// session log. `catalog_version` fails if the embedded market catalog is another one.
     #[pyo3(signature = (*, exchange, market, agent, start_time=0, end_time=0, execute_time=0, verbose=false, log_memory=true, log_file=None, catalog_version=None))]
     pub fn back_test(
         &mut self,
@@ -133,13 +186,13 @@ impl Runner {
             anyhow::ensure!(expected == actual, "catalog version mismatch (expected {expected}, embedded {actual})");
         }
         self.execute_time = execute_time;
-        self.print_interval = SEC(60 * 60);
         self.verbose = verbose;
         self.execute_mode = ExecuteMode::BackTest;
 
         self.update_market_info(market)?;
         self.update_agent_info(agent)?;
         self.check_requirements(exchange, agent, false, true)?;
+        missing::check_period(market, start_time, end_time, execute_time)?;
 
         let (start_time, end_time, receiver) =
             Self::open_backtest_receiver(market, start_time, end_time)?;
@@ -166,6 +219,121 @@ impl Runner {
         )
     }
 
+    /// Back test one agent on several markets, with trades replayed in time order.
+    ///
+    /// `markets` maps a name to `(exchange, market)`. The period is `[start_time, end_time)`
+    /// in UTC us, and every market must hold every UTC day in it. Returns the sessions by name.
+    ///
+    /// `session.total_profit` is realized profit after fees, so do not subtract fees again.
+    /// `session.profit` is before fees. The rates are `maker_fee` and `taker_fee` of
+    /// `MarketCatalog.market(exchange, symbol)`. An open position is not valued. Each market
+    /// uses its own quote currency. Convert before adding.
+    ///
+    /// Callbacks, all optional. `sessions` is a dict from market name to `Session`:
+    ///
+    /// - `on_init(sessions)`: set the same `clock_interval_sec` on every session
+    /// - `on_clock(sessions, clock)`: one clock for all markets, in us
+    /// - `on_tick(sessions, name, side, price, size)`
+    /// - `on_update(sessions, name, order)`
+    /// - `on_account_update(sessions, name, account)`
+    /// - `on_backtest_trade(name, trade)`: every trade with its original ID, including the warm-up
+    ///
+    /// Orders and cancels reach the exchange after `order_latency_ms`, so a limit order can
+    /// still fill before its cancel arrives. `market_order` returns a `New` order. Fills arrive
+    /// in `on_update`. A market order fills at later trades of the same side, up to their size
+    /// if `cap_to_trade_volume`. `max_price_age_sec` rejects new orders with `ValueError` on a
+    /// market whose last trade is older (0: off). See also `session.price_age_sec`.
+    /// Set `order_latency_ms=0, cap_to_trade_volume=False` for the fills of `back_test`.
+    ///
+    /// Not reproduced: order book depth, queue position, market impact, rejected balances,
+    /// transfers between exchanges, funding, borrowing and currency conversion.
+    #[pyo3(signature = (*, markets, agent, start_time, end_time, execute_time=0, verbose=false, log_memory=true, order_latency_ms=100, cap_to_trade_volume=true, max_price_age_sec=0.0, catalog_version=None))]
+    #[allow(clippy::too_many_arguments)]
+    pub fn back_test_multi(
+        &mut self,
+        markets: &Bound<pyo3::types::PyDict>,
+        agent: &Bound<PyAny>,
+        start_time: MicroSec,
+        end_time: MicroSec,
+        execute_time: i64,
+        verbose: bool,
+        log_memory: bool,
+        order_latency_ms: i64,
+        cap_to_trade_volume: bool,
+        max_price_age_sec: f64,
+        catalog_version: Option<&str>,
+    ) -> anyhow::Result<Py<pyo3::types::PyDict>> {
+        if let Some(expected) = catalog_version {
+            let actual = rbot_lib::common::catalog_version();
+            anyhow::ensure!(expected == actual, "catalog version mismatch (expected {expected}, embedded {actual})");
+        }
+        let simulation = multi::simulation(order_latency_ms, cap_to_trade_volume, max_price_age_sec)?;
+        self.run_multi(markets, agent, start_time, end_time, execute_time, verbose, log_memory, simulation)
+    }
+
+    /// Run one agent on several live markets with simulated orders. Needs a network connection.
+    ///
+    /// Takes the same agent, callbacks and fill model as `back_test_multi` (`on_backtest_trade` is
+    /// not called), and also returns the sessions by name. `markets` maps a name to
+    /// `(exchange, market)`. No API keys are used and no real orders are sent. Downloads recent
+    /// trades of every market first unless `no_download`.
+    ///
+    /// Stops `execute_time` seconds after the bid and ask of every market are known (0: no limit).
+    /// It is an error if that takes longer than `execute_time` and 10 minutes.
+    /// Ctrl-C also stops it. Both return the sessions. An exception of the agent is raised.
+    ///
+    /// Differences from `back_test_multi`:
+    ///
+    /// - A market without trades yet starts from the best prices of its order book. Later prices
+    ///   come from trades only.
+    /// - Trades come in the order they arrive. `session.timestamp` is the time of this computer,
+    ///   and orders reach the exchange `order_latency_ms` after it.
+    /// - `on_clock` is called without trades too, once every market has a later trade or
+    ///   `clock_delay_ms` after the clock. `timestamp` and bars show the time of the clock.
+    /// - While a market is disconnected `session.stream_ready` is False and new orders raise
+    ///   `ValueError`. Trades missed then cannot fill orders.
+    ///
+    /// `runner.feed_stats` then tells the delay, late trades and outages of each market.
+    #[pyo3(signature = (*, markets, agent, execute_time=0, order_latency_ms=100, cap_to_trade_volume=true, max_price_age_sec=0.0, clock_delay_ms=500, no_download=false, verbose=true, log_memory=true))]
+    #[allow(clippy::too_many_arguments)]
+    pub fn dry_run_multi(
+        &mut self,
+        markets: &Bound<pyo3::types::PyDict>,
+        agent: &Bound<PyAny>,
+        execute_time: i64,
+        order_latency_ms: i64,
+        cap_to_trade_volume: bool,
+        max_price_age_sec: f64,
+        clock_delay_ms: i64,
+        no_download: bool,
+        verbose: bool,
+        log_memory: bool,
+    ) -> anyhow::Result<Py<pyo3::types::PyDict>> {
+        anyhow::ensure!(0 <= execute_time, "execute_time must be 0 (no limit) or positive");
+        anyhow::ensure!((0..=60_000).contains(&clock_delay_ms), "clock_delay_ms must be between 0 and 60000");
+        let simulation = multi::simulation(order_latency_ms, cap_to_trade_volume, max_price_age_sec)?;
+        self.run_multi_live(markets, agent, execute_time, verbose, log_memory, no_download,
+            clock_delay_ms * 1000, order_latency_ms * 1000, simulation)
+    }
+
+    /// Feed of each market in the last `dry_run_multi`, by name: `trades`, `lag_ms_p50` and
+    /// `lag_ms_p99` (receive time minus trade time), `late_trades` (arrived after `on_clock` for
+    /// a later time), `outages` and `outage_sec`.
+    #[getter]
+    pub fn get_feed_stats<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, pyo3::types::PyDict>> {
+        let result = pyo3::types::PyDict::new(py);
+        for (name, stats) in &self.feed_stats {
+            pyo3::types::PyDictMethods::set_item(&result, name, stats.to_dict(py)?)?;
+        }
+        Ok(result)
+    }
+
+    /// Run one agent on one live market with simulated orders. Needs a network connection.
+    ///
+    /// Takes the same agent as `back_test`. Downloads recent trades first unless `no_download`.
+    /// `execute_time` stops after that many seconds (0: no limit). `client` reads the market
+    /// data from a process running `start_proxy` instead of the exchange. `log_file` saves the
+    /// session log. Returns the `Session`.
     #[pyo3(signature = (*, exchange, market, agent, log_memory=false, execute_time=0, verbose=false, log_file=None, client=false, no_download=false))]
     pub fn dry_run(
         &mut self,
@@ -224,6 +392,11 @@ impl Runner {
         }
     }
 
+    /// Run one agent on one live market with REAL orders. Needs API keys.
+    ///
+    /// Orders are refused until `exchange.enable_order_with_my_own_risk` is set to True.
+    /// Orders use real money, so check the agent with `back_test` and `dry_run` first.
+    /// Arguments are the same as for `dry_run`. Returns the `Session`.
     #[pyo3(signature = (*,exchange,  market, agent, log_memory=false, execute_time=0, verbose=false, log_file=None, client=false, no_download=false))]
     pub fn real_run(
         &mut self,
@@ -282,6 +455,8 @@ impl Runner {
         }
     }
 
+    /// Relay live market data to other processes on this machine that run with `client=True`.
+    /// Never returns.
     pub fn start_proxy(&mut self) -> anyhow::Result<()> {
         self.execute_mode = ExecuteMode::Real;
 
@@ -301,6 +476,9 @@ impl Runner {
 }
 
 const MAX_WARMUP_STEPS: i64 = 500;
+
+/// How often a live run checks its streams and Ctrl-C, also while no trades arrive.
+const STREAM_CHECK: Duration = Duration::from_secs(1);
 
 impl Runner {
     pub fn agent_id(&self) -> String {
@@ -585,7 +763,9 @@ impl Runner {
     where
         F: FnMut(&Py<Session>, i64),
     {
-        self.start_timestamp = 0;
+        // A clock left from an earlier run would keep on_clock silent.
+        self.reset_count();
+        self.print_interval = if self.execute_mode == ExecuteMode::BackTest { SEC(60 * 60) } else { SEC(5) };
 
         let object = exchange.as_borrowed();
         let exchange_status = object.getattr("production").unwrap();
@@ -661,16 +841,65 @@ impl Runner {
         } else {
             None
         };
-        let receive = || {
-            let Some(feed) = &private else { return receiver.recv(); };
+        // A back test ends with its data. A live run that can receive no more is a failure:
+        // returning normally would hide that open orders and positions are left unattended.
+        // The hub keeps its queues open, so ask the streams themselves. While one reconnects
+        // it is alive and the run waits. With client_mode the trades come from another process.
+        let backtest = self.execute_mode == ExecuteMode::BackTest;
+        let real = self.execute_mode == ExecuteMode::Real;
+        let mut streams = Vec::new();
+        if !backtest && (real || !client_mode) {
+            streams.push((market, "market_stream_alive"));
+        }
+        if real {
+            streams.push((exchange, "user_stream_alive"));
+        }
+        let execute_time = self.execute_time;
+        let started = std::cell::Cell::new(None::<Instant>);
+        let checked = std::cell::Cell::new(Instant::now());
+        let receive = || -> anyhow::Result<Option<MarketMessage>> {
+            if backtest {
+                return match receiver.recv() {
+                    // The replay stops here, so the result would cover only a part of the period.
+                    Ok(MarketMessage::ErrorMessage(e)) => anyhow::bail!("back test data is incomplete: {e}"),
+                    message => Ok(message.ok()),
+                };
+            }
+            let mut idle = false;
             loop {
-                crossbeam_channel::select! {
-                    recv(feed.receiver) -> event => return event,
-                    recv(receiver) -> event => match event? {
-                        // Only this exchange instance may supply private events.
-                        MarketMessage::Order(_) | MarketMessage::Fee(_) | MarketMessage::Account(_) => continue,
-                        public => return Ok(public),
+                if STREAM_CHECK <= checked.get().elapsed() {
+                    checked.set(Instant::now());
+                    exchange.py().check_signals()?;
+                    for (object, property) in &streams {
+                        if object.hasattr(property)? && !object.getattr(property)?.extract::<bool>()? {
+                            anyhow::bail!("stream ended and will not reconnect: {property} is not true");
+                        }
                     }
+                }
+                // Without trades only the local clock can tell that execute_time is over.
+                if idle && 0 < execute_time && started.get().is_some_and(|start: Instant|
+                    Duration::from_secs(execute_time as u64) < start.elapsed())
+                {
+                    return Ok(None);
+                }
+                let event = match &private {
+                    None => receiver.recv_timeout(STREAM_CHECK),
+                    Some(feed) => crossbeam_channel::select! {
+                        recv(feed.receiver) -> event => event.map_err(|_| RecvTimeoutError::Disconnected),
+                        recv(receiver) -> event => match event {
+                            // Only this exchange instance may supply private events.
+                            Ok(MarketMessage::Order(_) | MarketMessage::Fee(_) | MarketMessage::Account(_)) => continue,
+                            public => public.map_err(|_| RecvTimeoutError::Disconnected),
+                        },
+                        default(STREAM_CHECK) => Err(RecvTimeoutError::Timeout),
+                    },
+                };
+                match event {
+                    Ok(message) => return Ok(Some(message)),
+                    Err(RecvTimeoutError::Disconnected) => {
+                        anyhow::bail!("market data stream closed unexpectedly")
+                    }
+                    Err(RecvTimeoutError::Timeout) => idle = true,
                 }
             }
         };
@@ -695,7 +924,7 @@ impl Runner {
 
         // warm up loop
         let mut warm_up_step: i64 = 1;
-        while let Ok(message) = receive() {
+        while let Some(message) = receive()? {
             observe_trade(&message)?;
             self.execute_message_update_session(&py_session, &message)?;
 
@@ -715,8 +944,9 @@ impl Runner {
         // main loop
         let mut remain_time: i64 = 0;
         let loop_start_time = NOW();
+        started.set(Some(Instant::now()));
 
-        while let Ok(message) = receive() {
+        while let Some(message) = receive()? {
             //------- MAIN LOOP ---------
             observe_trade(&message)?;
             self.execute_message(&py_session, agent, &message, interval_sec)?;

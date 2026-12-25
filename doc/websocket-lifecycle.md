@@ -21,7 +21,7 @@ print(exchange.user_stream_ready)
 |---|---|---|
 | Binance | SUBSCRIBE の ID が一致し、result が null | [WebSocket API](https://github.com/binance/binance-spot-api-docs/blob/master/web-socket-api.md#user-data-stream-subscribe-signature) の userDataStream.subscribe.signature が成功し、subscriptionId を取得 |
 | Bybit | [subscribe の成功と req_id](https://bybit-exchange.github.io/docs/v5/ws/connect) の一致 | auth 成功後に order と wallet をまとめて購読し、成功と req_id を確認 |
-| Bitbank | [Socket.IO](https://github.com/bitbankinc/bitbank-api-docs/blob/master/public-stream_JP.md) で板差分・板全量・約定の各部屋から最初のイベントを受信 | [PubNub](https://github.com/bitbankinc/bitbank-api-docs/blob/master/private-stream_JP.md) の Connected または Reconnected を確認 |
+| Bitbank | [Socket.IO](https://github.com/bitbankinc/bitbank-api-docs/blob/master/public-stream_JP.md) で板差分・板全量・約定の各部屋に参加し、板全量の最初のイベントを受信。参加の応答はなく、約定と板差分は静かなペアで何分も届かないため待たない | [PubNub](https://github.com/bitbankinc/bitbank-api-docs/blob/master/private-stream_JP.md) の Connected または Reconnected を確認 |
 
 ## 板の同期
 
@@ -40,13 +40,20 @@ Bybit と Bitbank は ID の飛びだけで欠落を判定できません。古�
 - WebSocket は Ping/Pong を含む受信が65秒途絶えると切断扱いになります。Bitbank の口座配信には PubNub の接続状態を使います。
 - 切断を検知すると ready が false になり、1秒から最大30秒まで待ち時間を倍増させて再接続します。認証と購読を再確認し、公開配信では板を再構築してから ready に戻ります。
 - Real の Session は指値・成行の新規注文前にも両方の状態を検査します。切断中も取消と状態照合は試行できます。取引所オブジェクトを直接呼ぶ REST 注文はこの Session の検査対象外です。
+- 公開配信は、購読ごとに上限のない待ち行列で渡します。約定が急に増えたり Agent の処理が遅れたりしても、プロセス内で約定を失いません。
+- `dry_run` と `real_run` は、約定の有無にかかわらず約1秒ごとに配信の状態と Ctrl-C を確認します。再接続中（`market_stream_ready` が false、`market_stream_alive` が true）は復旧を待ちます。配信の処理そのものが終わり、再接続しない場合（`market_stream_alive` が false）は `stream ended and will not reconnect` で停止します。Real では口座配信（`user_stream_alive`）も確認します。
+- 約定が届かなくても、`execute_time` を過ぎれば終了します。
+- `dry_run_multi` は約0.2秒ごとに確認し、切断中の市場への新規注文を拒否します。[複数市場のフォワードテスト](multi-market-dry-run.md)を参照してください。
+- `client=True` の Dry は、配信元が別プロセスなので、その終了を検知できません。
 - 再接続中に欠落した注文通知の自動復元は行いません。未確認注文の扱いは[注文状態管理](order-lifecycle.md)を参照してください。
 
 ## 口座通知と UDP
 
 注文・残高通知は取引所インスタンスごとの専用経路で Real セッションへ送ります。
 公開の配信ハブや UDP プロキシには転送しません。注文は市場ごとに絞り込み、Session が注文 ID を照合します。
-`real_run(client=True)` でもローカルの両配信の確認が必要です。公開データは UDP から受け取り、口座通知はローカルで受け取ります。
+`real_run(client=True)` でもローカルの両配信の確認が必要です。公開データは UDP マルチキャストから受け取り、口座通知はローカルで受け取ります。
 独自の取引所・市場を使う場合も Real では両方の ready プロパティが必要です。
+
+UDP の配信（`start_proxy` と `client=True`）は同じマシンの中だけで行います。ループバックを使うため LAN には流れず、ネットワークがなくても動きます。ほかのマシンから届いたデータは捨てます。宛先は `RBOT_MULTICAST_ADDR`（既定 224.0.0.51）と `RBOT_MULTICAST_PORT`（既定 3001）で変更できます。
 
 Binance の接続先を埋め込み JSON でも更新したため、銘柄データのバージョンは変わります。実行時に JSON をダウンロードする処理はありません。

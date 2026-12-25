@@ -106,6 +106,12 @@ macro_rules! python_exchange {
                 self.user_handler.as_ref().is_some_and($crate::ManagedStream::ready)
             }
 
+            /// False once the stream has ended for good. Stays true while it reconnects.
+            #[getter]
+            pub fn user_stream_alive(&self) -> bool {
+                self.user_handler.as_ref().is_some_and($crate::ManagedStream::alive)
+            }
+
             pub fn open_user_stream(&mut self) -> anyhow::Result<()> {
                 BLOCK_ON(async { OrderInterfaceImpl::async_start_user_stream(self).await })
             }
@@ -260,7 +266,14 @@ macro_rules! python_market {
                         verbose,
                     )
                     .await
-                })
+                })?;
+                // The user should always know where the files are.
+                let db = MarketImpl::get_db(self);
+                let file = db.lock().map_err(|_| anyhow::anyhow!("trade data lock failed"))?
+                    .get_archive().file_path(0);
+                // <market>/PRODUCTION holds the recent trades, and ARCHIVE in it the daily files.
+                println!("Data folder: {}", file.ancestors().nth(2).unwrap_or(&file).display());
+                Ok(())
             }
 
             fn verify_data(&self, start: MicroSec, end: MicroSec) -> anyhow::Result<Vec<rbot_lib::db::DayReport>> {
@@ -301,6 +314,11 @@ macro_rules! python_market {
                 })
             }
 
+            /// UTC days (us) held in the local archive between the two times.
+            fn archive_dates(&mut self, time_from: MicroSec, time_to: MicroSec) -> anyhow::Result<Vec<MicroSec>> {
+                MarketImpl::archive_dates(self, time_from, time_to)
+            }
+
             fn open_backtest_channel(
                 &mut self,
                 time_from: MicroSec,
@@ -313,6 +331,12 @@ macro_rules! python_market {
             fn market_stream_ready(&self) -> bool {
                 self.public_handler.as_ref().is_some_and($crate::ManagedStream::ready)
                     && self.board.read().unwrap().depth_ready()
+            }
+
+            /// False once the stream has ended for good. Stays true while it reconnects.
+            #[getter]
+            fn market_stream_alive(&self) -> bool {
+                self.public_handler.as_ref().is_some_and($crate::ManagedStream::alive)
             }
 
             #[getter]

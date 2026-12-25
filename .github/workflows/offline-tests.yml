@@ -48,12 +48,16 @@ jobs:
           cargo test --frozen -p rbot_market --example venue_template
           cargo run --frozen -p rbot_market --example venue_template
       - name: Test installed wheel
+        # Built from the sdist, as release_build.yml does, so that a source
+        # distribution that cannot be built fails here.
         run: |
-          maturin build --frozen --interpreter python --out dist
+          maturin build --frozen --sdist --interpreter python --out dist
           python -m pip install --no-index --no-deps dist/*.whl
           python -I test/offline/test_wheel.py
           python -I test/offline/test_recovery.py
-      - name: Check local tick research and MCP stdio
+      - name: Check multi-market back test, local tick research and MCP stdio
+        # The wheel was installed without its dependencies. Bars need polars.
         run: |
-          python -m pip install 'mcp>=1.10,<2' pyarrow
+          python -m pip install 'mcp>=1.10,<2' pandas polars pyarrow
+          python -I test/offline/test_multi.py
           python -I test/offline/test_ai.py

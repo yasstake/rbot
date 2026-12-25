@@ -213,6 +213,10 @@ impl Session {
     }
 
     pub(super) fn sync_open(&mut self, order: &Order) {
+        // `Simulation` holds unfilled market orders itself. They have no price to rest at.
+        if self.delays_fills() && order.order_type == OrderType::Market {
+            return;
+        }
         if terminal(order.status) {
             self.buy_orders.remove(&order.order_id);
             self.sell_orders.remove(&order.order_id);

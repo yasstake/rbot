@@ -1,0 +1,102 @@
+name: Publish to PyPI
+
+# The only workflow that publishes to PyPI, and only by hand. It builds nothing: it
+# publishes the files that release_build.yml put on TestPyPI and the GitHub release.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version to publish, without v (for example 0.5.1). Test it from TestPyPI first.'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish-pypi
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Accept only main and a beta, rc or stable version
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -eu
+          if [ "$GITHUB_REF" != refs/heads/main ]; then
+            echo "Run this workflow from main, not $GITHUB_REF"
+            exit 1
+          fi
+          if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+((b|rc)[0-9]+)?$ ]]; then
+            echo 'Expected X.Y.Z, X.Y.ZbN or X.Y.ZrcN. Alpha versions are not published to PyPI.'
+            exit 1
+          fi
+      - uses: actions/checkout@v6
+        with:
+          ref: refs/tags/v${{ inputs.version }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Check the tag and fetch the tested files
+        env:
+          VERSION: ${{ inputs.version }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          git merge-base --is-ancestor HEAD origin/main
+          python -m pip install 'twine>=6,<7' packaging
+          python scripts/check-release.py --tag "v$VERSION"
+          python scripts/fetch-release.py "$VERSION" dist
+          python scripts/check-release.py --dist dist --all-platforms
+          python -m twine check --strict dist/*
+      - uses: actions/upload-artifact@v7
+        with:
+          name: tested-distributions
+          path: dist/*
+          if-no-files-found: error
+
+  pypi:
+    needs: check
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi
+      url: https://pypi.org/project/rbot/${{ inputs.version }}/
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: tested-distributions
+          path: dist
+      - uses: pypa/gh-action-pypi-publish@release/v1
+
+  release-notes:
+    needs: pypi
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Add the PyPI commands to the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -eu
+          gh release view "v$VERSION" --json body --jq .body > old.md
+          {
+            echo 'Install from PyPI:'
+            echo
+            echo '```sh'
+            echo "uv tool install --python 3.12 rbot==$VERSION   # rbot-ai command and MCP server"
+            echo "python -m pip install rbot==$VERSION           # Python library"
+            echo '```'
+            echo
+            cat old.md
+          } > notes.md
+          gh release edit "v$VERSION" --notes-file notes.md

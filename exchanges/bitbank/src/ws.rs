@@ -33,6 +33,12 @@ impl WsOpMessage for BitbankWsOpMessage {
         Ok(BitbankPublicWsMessage::from_str(text)?.room_name)
     }
 
+    /// Bitbank sends the whole book right after the join and several times a minute.
+    /// Trades and depth changes can stay silent for minutes (MONA/JPY).
+    fn confirms_connection(room: &str) -> bool {
+        room.starts_with("depth_whole_")
+    }
+
     fn new() -> Self {
         Self { rooms: Vec::new() }
     }
@@ -287,4 +293,100 @@ fn capabilities_bitbank_rooms() -> anyhow::Result<()> {
     };
     assert_eq!(trades[0].id, "42");
     Ok(())
+}
+
+/// A quiet pair such as MONA/JPY: only the whole book arrives after the joins.
+#[cfg(test)]
+mod quiet_pair_test {
+    use super::*;
+    use futures::SinkExt;
+    use rbot_lib::common::{DepthPolicy, OrderBook};
+    use rbot_market::LiveDepth;
+    use std::sync::{Arc, RwLock};
+    use tokio::time::{timeout, Duration};
+    use tokio_tungstenite::tungstenite::Message;
+
+    const WHOLE: &str = r#"42["message",{"room_name":"depth_whole_mona_jpy","message":{"data":{"bids":[["99","1"]],"asks":[["105","1"]],"asks_over":"0","bids_under":"0","asks_under":"0","bids_over":"0","ask_market":"0","bid_market":"0","timestamp":123,"sequenceId":"122"}}}]"#;
+    const TRADE: &str = r#"42["message",{"room_name":"transactions_mona_jpy","message":{"data":{"transactions":[{"transaction_id":ID,"side":"sell","price":"100","amount":"1","executed_at":1570080162855}]}}}]"#;
+
+    /// Socket.IO server that sends `events` after the joins, and `later` once `go` is notified.
+    async fn serve(events: Vec<String>, later: Vec<String>, go: Arc<tokio::sync::Notify>) -> (String, tokio::task::JoinHandle<Vec<String>>) {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("ws://{}", listener.local_addr().unwrap());
+        let task = tokio::spawn(async move {
+            let (socket, _) = listener.accept().await.unwrap();
+            let mut ws = tokio_tungstenite::accept_async(socket).await.unwrap();
+            ws.send(Message::Text(r#"0{"sid":"a"}"#.into())).await.unwrap();
+            assert_eq!(ws.next().await.unwrap().unwrap().to_text().unwrap(), "40");
+            ws.send(Message::Text(r#"40{"sid":"b"}"#.into())).await.unwrap();
+            let mut joins = Vec::new();
+            for _ in 0..3 {
+                joins.push(ws.next().await.unwrap().unwrap().to_text().unwrap().to_owned());
+            }
+            for event in events {
+                ws.send(Message::Text(event.into())).await.unwrap();
+            }
+            go.notified().await;
+            for event in later {
+                ws.send(Message::Text(event.into())).await.unwrap();
+            }
+            // Keep the socket open until the client leaves.
+            while let Some(Ok(_)) = ws.next().await {}
+            joins
+        });
+        (url, task)
+    }
+
+    async fn client(url: &str) -> BitbankPublicWsClient {
+        let config = ExchangeConfig::open_exchange_market("bitbank", "MONA/JPY").unwrap();
+        let server = ExchangeConfig::new("BITBANK", false, "", "", url, "", "");
+        BitbankPublicWsClient::new(&server, &config).await
+    }
+
+    async fn next_trade(stream: &mut (impl Stream<Item = Result<MultiMarketMessage, String>> + Unpin)) -> String {
+        loop {
+            let event = timeout(Duration::from_secs(5), stream.next()).await.expect("no trade arrived");
+            if let MultiMarketMessage::Trade(trades) = event.unwrap().unwrap() {
+                return trades[0].id.clone();
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn connects_without_a_trade_and_receives_later_ones() {
+        let go = Arc::new(tokio::sync::Notify::new());
+        let (url, server) = serve(vec![WHOLE.into()], vec![TRADE.replace("ID", "42")], go.clone()).await;
+        let mut ws = client(&url).await;
+        timeout(Duration::from_secs(5), ws.connect()).await.expect("waited for a trade").unwrap();
+
+        // The order book is ready too, as in `connect_market_stream`.
+        let config = ExchangeConfig::open_exchange_market("bitbank", "MONA/JPY").unwrap();
+        let board = Arc::new(RwLock::new(OrderBook::new(&config, 200)));
+        let mut depth = LiveDepth::new(board, DepthPolicy::BufferedSnapshot);
+        let init = depth.initialize(ws.open_stream().await, || async { anyhow::bail!("not used") });
+        timeout(Duration::from_secs(5), init).await.expect("order book not ready").unwrap();
+
+        go.notify_one();
+        assert_eq!(next_trade(&mut Box::pin(ws.open_stream().await)).await, "42");
+        drop(ws);
+        let joins = timeout(Duration::from_secs(5), server).await.unwrap().unwrap();
+        assert!(joins.iter().any(|join| join.contains("transactions_mona_jpy")));
+    }
+
+    #[tokio::test]
+    async fn keeps_a_trade_that_arrives_before_the_whole_book() {
+        let go = Arc::new(tokio::sync::Notify::new());
+        let (url, _server) = serve(vec![TRADE.replace("ID", "7"), WHOLE.into()], vec![], go).await;
+        let mut ws = client(&url).await;
+        timeout(Duration::from_secs(5), ws.connect()).await.unwrap().unwrap();
+        assert_eq!(next_trade(&mut Box::pin(ws.open_stream().await)).await, "7");
+    }
+
+    #[tokio::test]
+    async fn does_not_connect_without_the_whole_book() {
+        let go = Arc::new(tokio::sync::Notify::new());
+        let (url, _server) = serve(vec![TRADE.replace("ID", "7")], vec![], go).await;
+        let mut ws = client(&url).await;
+        assert!(timeout(Duration::from_millis(500), ws.connect()).await.is_err());
+    }
 }
