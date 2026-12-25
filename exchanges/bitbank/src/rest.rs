@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 
 use rbot_lib::{
     common::{
-        date_string, hmac_sign, split_yyyymmdd, AccountCoins, BoardTransfer, ExchangeConfig, Kline, MarketConfig, MicroSec, Order, OrderSide, OrderType, Trade, NOW
+        date_string, hmac_sign, split_yyyymmdd, AccountCoins, BoardTransfer, ExchangeConfig, Kline, MarketConfig, MicroSec, Order, OrderSide, OrderType, Trade, DAYS, FLOOR_DAY, NOW
     },
     db::{df_to_parquet, log_download_tmp, TradeBuffer},
     net::{rest_get, rest_post, RestApi, RestPage},
@@ -52,6 +52,21 @@ struct BitbankCancelOrderParam {
 
 
 // TODO: impl
+/// Day of this page of [start, end) and the page after it. None if there is nothing to request.
+fn kline_day(start: MicroSec, end: MicroSec, page: &RestPage) -> anyhow::Result<Option<(MicroSec, RestPage)>> {
+    let day = match page {
+        RestPage::New => FLOOR_DAY(start),
+        RestPage::Time(day) => *day,
+        other => anyhow::bail!("unexpected kline page {other:?}"),
+    };
+    if end <= start.max(day) {
+        return Ok(None);
+    }
+    // The file of a day that has not begun is an error (404), so stop before `end`.
+    let next = day + DAYS(1);
+    Ok(Some((day, if next < end { RestPage::Time(next) } else { RestPage::Done })))
+}
+
 impl RestApi for BitbankRestApi {
     fn capabilities(&self, config: Option<&MarketConfig>) -> rbot_lib::net::Capabilities {
         use rbot_lib::net::{Capabilities, Capability::*};
@@ -107,14 +122,18 @@ impl RestApi for BitbankRestApi {
         &self, _: RestDispatch,
         config: &MarketConfig,
         start_time: MicroSec,
-        _end_time: MicroSec,
-        _page: &RestPage,
+        end_time: MicroSec,
+        page: &RestPage,
     ) -> anyhow::Result<(Vec<Kline>, RestPage)> {
+        // One request returns one UTC day.
+        let Some((day, next)) = kline_day(start_time, end_time, page)? else {
+            return Ok((vec![], RestPage::Done));
+        };
         let host = self.server_config.get_public_api();
         let path = format!(
             "/{}/candlestick/1min/{}",
             config.trade_symbol,
-            date_string(start_time)
+            date_string(day)
         );
 
         let response = self.get(&host, &path, vec![], None)
@@ -123,7 +142,7 @@ impl RestApi for BitbankRestApi {
 
         let klines: Vec<Kline> = response.into();
 
-        Ok((klines, RestPage::Done))
+        Ok((klines, next))
     }
 
     fn klines_width(&self) -> i64 {
@@ -452,6 +471,28 @@ mod bitbank_test {
         assert!(err.to_string().contains("BTC/JPY trades_range [unsupported]"));
         assert!(api.logdf_to_archivedf(&super::DataFrame::default()).is_err());
         Ok(())
+    }
+
+    #[test]
+    fn klines_are_requested_for_every_day_until_the_end() {
+        use rbot_lib::common::{HHMM, MicroSec};
+        let day = DAYS(20_000);
+        let days = |start: MicroSec, end: MicroSec| {
+            let (mut days, mut page) = (vec![], RestPage::New);
+            while let Some((day, next)) = super::kline_day(start, end, &page).unwrap() {
+                days.push(day);
+                if next == RestPage::Done { break }
+                page = next;
+            }
+            days
+        };
+        assert_eq!(days(day + HHMM(1, 0), day + HHMM(2, 0)), [day]);
+        assert_eq!(days(day, day + DAYS(1) + HHMM(0, 1)), [day, day + DAYS(1)]);
+        assert_eq!(days(day + HHMM(23, 59), day + DAYS(2) + 1), [day, day + DAYS(1), day + DAYS(2)]);
+        // The next day has not begun.
+        assert_eq!(days(day, day + DAYS(1)), [day]);
+        assert!(days(day + 1, day + 1).is_empty());
+        assert!(super::kline_day(day, day + 1, &RestPage::Done).is_err());
     }
 
     #[test]
