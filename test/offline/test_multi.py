@@ -409,6 +409,45 @@ class MultiMarketTest(unittest.TestCase):
         sessions = self.run_multi(Recorder(), end_time=START + DAY)
         self.assertEqual([s.stream_ready for s in sessions.values()], [True, True])
 
+    def test_first_bar_starts_at_a_multiple_of_the_interval(self):
+        trades = [(START + (60 * i + half) * SEC, price)
+                  for i in range(60, 720) for half, price in ((0, 100.0 + i % 7), (30, 103.0 + i % 3))]
+
+        def expected(begin, end, width):
+            bars = {}
+            for time, price in trades:
+                if begin // (width * SEC) * width * SEC <= time < end:
+                    bars.setdefault(time // (width * SEC) * width, []).append(price)
+            return [(t, p[0], max(p), min(p), p[-1], len(p)) for t, p in bars.items()]
+
+        def rows(df):
+            return [(int(r["timestamp"].replace(tzinfo=timezone.utc).timestamp()), r["open"], r["high"], r["low"],
+                     r["close"], r["count"]) for r in df.rows(named=True)]
+
+        widths = (1, 10, 30, 45, 60, 90, 300, 3600)
+        # 02:30:47.5 is no multiple of any of them.
+        begin = START + (2 * 3600 + 30 * 60 + 47) * SEC + SEC // 2
+        for width in widths:
+            with self.subTest(width=width):
+                end = begin + 5 * max(width, 60) * SEC
+                self.assertEqual(rows(self.sol.ohlcv(begin, end, width)), expected(begin, end, width))
+
+        seen = []
+
+        class Bars(Recorder):
+            def on_tick(self, sessions, name, side, price, size):
+                now = sessions[name].timestamp
+                if now % (7 * 60 * SEC) == 30 * SEC and START + 6 * 3600 * SEC < now:
+                    for width in widths:
+                        seen.append((width, now, rows(sessions[name].ohlcv(width, 3))))
+
+        self.run_multi(Bars(), {"sol": (self.hyper, self.sol)}, end_time=START + 8 * 3600 * SEC)
+        self.assertGreater(len(seen), 50)
+        for width, now, bars in seen:
+            # Bars hold the trades before now, so the last one contains the microsecond before it.
+            first = ((now - 1) // (width * SEC) - 2) * width * SEC
+            self.assertEqual(bars, expected(first, now, width), (width, now))
+
     def test_missing_days_come_with_a_command(self):
         import warnings
         class Counter:

@@ -260,6 +260,8 @@ The OHLCV data is a polars data frames with the following columns:
 * volume (sum of volume in order size)
 * count (number of ticks)
 
+Any whole number of seconds works. Seconds without trades have no bar, so fewer than `count` bars can come back. Trades that `download()` rebuilt from the exchange's one-minute candles hold only four points a minute, so bars shorter than a minute are rough there.
+
 
 ### order book
 ```python

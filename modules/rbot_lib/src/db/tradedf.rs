@@ -552,11 +552,11 @@ impl TradeDataFrame {
 
     fn _ohlcv_df(
         &mut self,
-        mut start_time: MicroSec,
+        start_time: MicroSec,
         end_time: MicroSec,
         time_window_sec: i64,
     ) -> anyhow::Result<DataFrame> {
-        start_time = ohlcv_start(start_time); // 開始tickは確定足、終了は未確定足もOK.
+        let start_time = ohlcv_floor_fix_time(start_time, time_window_sec); // 開始tickは確定足、終了は未確定足もOK.
 
         self.update_cache_df(start_time, end_time, false)?;
 
