@@ -16,15 +16,16 @@ use rust_decimal::Decimal;
 
 use crate::{HyperliquidPublicWsClient, HyperliquidRestApi, HYPERLIQUID, HYPERLIQUID_BOARD_DEPTH};
 
-/// Hyperliquid exchange. Market data only for now: order methods are
-/// declared unverified and fail before any request is sent.
+/// Hyperliquid exchange. Orders, account and the user stream are enabled
+/// on testnet (`Hyperliquid(False)`); on mainnet they stay unverified and
+/// fail before any request is sent.
 #[pyclass]
 pub struct Hyperliquid {
     enable_order: bool,
     server_config: ExchangeConfig,
-    #[allow(dead_code)]
     user_handler: Option<rbot_market::ManagedStream>,
     user_feed: rbot_lib::common::UserFeed,
+    user_state: crate::ws::SharedUserStreamState,
     api: HyperliquidRestApi,
 }
 
@@ -39,6 +40,7 @@ rbot_market::python_exchange! { Hyperliquid,
             server_config,
             user_handler: None,
             user_feed: Default::default(),
+            user_state: Default::default(),
             api,
         })
     }
@@ -72,6 +74,10 @@ impl OrderInterfaceImpl<HyperliquidRestApi> for Hyperliquid {
 
     fn get_enable_order_feature(&self) -> bool {
         self.enable_order
+    }
+
+    async fn connect_user_stream(&mut self, _: rbot_market::StreamDispatch) -> anyhow::Result<()> {
+        rbot_market::managed_user_stream!(self, crate::HyperliquidPrivateWsClient, user_state)
     }
 }
 
@@ -120,5 +126,88 @@ rbot_market::market_adapter! { HyperliquidMarket, HyperliquidRestApi, Hyperliqui
     fn backfill_start(&self, time_from: MicroSec) -> MicroSec {
         let oldest = NOW() - DAYS(3);
         if time_from < oldest { oldest } else { time_from }
+    }
+}
+
+#[cfg(test)]
+mod user_stream_test {
+    use super::*;
+    use futures::{SinkExt, StreamExt};
+    use rbot_lib::common::{MarketMessage, OrderStatus, UserSubscription};
+    use serde_json::{json, Value};
+    use std::time::Duration;
+    use tokio::time::timeout;
+    use tokio_tungstenite::tungstenite::Message;
+
+    /// Private stream server. A first connection sends `filled` without its
+    /// fill and drops; the reconnect replays the fill as a snapshot.
+    async fn serve() -> String {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("ws://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move {
+            let mut connections = 0;
+            while let Ok((socket, _)) = listener.accept().await {
+                connections += 1;
+                // The test opens both streams before either one retries.
+                let first = connections <= 2;
+                tokio::spawn(async move {
+                    let mut ws = tokio_tungstenite::accept_async(socket).await.unwrap();
+                    for _ in 0..2 {
+                        let request: Value = serde_json::from_str(ws.next().await.unwrap().unwrap().to_text().unwrap()).unwrap();
+                        let ack = json!({"channel": "subscriptionResponse", "data": request});
+                        ws.send(Message::Text(ack.to_string().into())).await.unwrap();
+                    }
+                    let event = if first {
+                        json!({"channel": "orderUpdates", "data": [{"order": {"coin": "BTC", "side": "B", "limitPx": "100", "sz": "0", "oid": 9, "timestamp": 1000_i64, "origSz": "1"}, "status": "filled", "statusTimestamp": 2000_i64}]})
+                    } else {
+                        json!({"channel": "userFills", "data": {"isSnapshot": true, "user": "0xabc", "fills": [{"coin": "BTC", "px": "100", "sz": "1", "oid": 9, "crossed": false, "fee": "0.01", "tid": 1, "feeToken": "USDC"}]}})
+                    };
+                    ws.send(Message::Text(event.to_string().into())).await.unwrap();
+                    if first {
+                        let _ = ws.close(None).await;
+                    }
+                    while let Some(Ok(_)) = ws.next().await {}
+                });
+            }
+        });
+        url
+    }
+
+    /// A testnet exchange with a made-up account that connects to `url`.
+    fn exchange(url: &str) -> (Hyperliquid, UserSubscription) {
+        let mut exchange = Hyperliquid::new(false).unwrap();
+        let mut server = serde_json::to_value(&exchange.server_config).unwrap();
+        server["private_ws"] = json!(url);
+        // Made-up values: the stream needs an address, never a real key.
+        let (address, wallet) = ("0xabc", "unused");
+        server["api_key"] = json!({"secret": address});
+        server["api_secret"] = json!({"secret": wallet});
+        exchange.server_config = serde_json::from_value(server).unwrap();
+        let market = generate_market_config(HYPERLIQUID, "BTC/USDC:USDC").unwrap();
+        let orders = exchange.user_feed.subscribe(&market);
+        (exchange, orders)
+    }
+
+    #[tokio::test]
+    async fn every_stream_of_an_account_settles_its_orders_after_a_reconnect() {
+        let url = serve().await;
+        let (mut a, a_orders) = exchange(&url);
+        let (mut b, b_orders) = exchange(&url);
+        a.async_start_user_stream().await.unwrap();
+        b.async_start_user_stream().await.unwrap();
+        for (name, orders) in [("a", a_orders), ("b", b_orders)] {
+            let message = timeout(Duration::from_secs(10), async {
+                loop {
+                    if let Ok(message) = orders.receiver.try_recv() {
+                        return message;
+                    }
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+            })
+            .await
+            .unwrap_or_else(|_| panic!("stream {name} never got the filled order"));
+            let MarketMessage::Order(order) = message else { panic!("{message:?}") };
+            assert_eq!((order.status, order.execute_size, order.execute_price), (OrderStatus::Filled, Decimal::ONE, Decimal::ONE_HUNDRED));
+        }
     }
 }

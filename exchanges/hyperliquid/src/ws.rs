@@ -109,6 +109,64 @@ impl WebSocketClient for HyperliquidPublicWsClient {
     }
 }
 
+pub(crate) fn private_subscriptions(user: &str) -> Vec<String> {
+    ["orderUpdates", "userFills"]
+        .map(|kind| {
+            serde_json::json!({
+                "method": "subscribe",
+                "subscription": {"type": kind, "user": user},
+            })
+            .to_string()
+        })
+        .to_vec()
+}
+
+/// Order updates and fills of the account in `HYPERLIQUID_API_KEY`.
+/// Subscriptions are public by address, so no signature is needed.
+pub struct HyperliquidPrivateWsClient {
+    ws: AutoConnectClient<HyperliquidWsOpMessage>,
+    state: SharedUserStreamState,
+    production: bool,
+}
+
+/// Owned by one `Hyperliquid` object. A reconnect builds a new client, but
+/// updates held back for their fills (and the totals so far) must survive it.
+/// Never share it between streams: each socket gets every update, and the
+/// first one to settle an order would hide it from the others.
+pub type SharedUserStreamState = std::sync::Arc<std::sync::Mutex<crate::trading::UserStreamState>>;
+
+impl HyperliquidPrivateWsClient {
+    pub async fn new(server: &ExchangeConfig, state: SharedUserStreamState) -> Self {
+        let mut ws = AutoConnectClient::new(
+            server,
+            &MarketConfig::default(),
+            &server.get_private_ws_server(),
+            PING_INTERVAL_SEC,
+            SWITCH_INTERVAL_SEC,
+            SYNC_WAIT_RECORDS,
+            None,
+            None,
+            false,
+        );
+        let user = server.get_api_key().extract().to_ascii_lowercase();
+        ws.subscribe(&private_subscriptions(&user)).await;
+        Self { ws, state, production: server.is_production() }
+    }
+
+    pub async fn connect(&mut self) -> anyhow::Result<()> {
+        // Mirrors the UserStream capability: mainnet is verified in phase 5.
+        anyhow::ensure!(!self.production, "Hyperliquid mainnet user stream is unverified");
+        self.ws.start_managed().await
+    }
+
+    pub async fn open_stream<'a>(
+        &'a mut self,
+    ) -> impl Stream<Item = Result<MultiMarketMessage, String>> + Send + 'a {
+        let state = self.state.clone();
+        self.ws.events(move |text| state.lock().unwrap().on_text(text))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -144,6 +202,10 @@ mod tests {
         ));
         assert!(HyperliquidWsOpMessage::acknowledge(&requests[0], r#"{"channel":"error","data":"x"}"#).is_err());
         assert_eq!(HyperliquidWsOpMessage::get_ping_message(), r#"{"method":"ping"}"#);
+        let private = private_subscriptions("0xabc");
+        assert_eq!(private[0], r#"{"method":"subscribe","subscription":{"type":"orderUpdates","user":"0xabc"}}"#);
+        let ack = r#"{"channel":"subscriptionResponse","data":{"method":"subscribe","subscription":{"type":"userFills","user":"0xabc"}}}"#;
+        assert!(HyperliquidWsOpMessage::acknowledge(&private[1], ack).is_ok());
     }
 
     #[ignore = "requires network access to a live exchange"]

@@ -702,6 +702,7 @@ fn adapter_case_cumulative_stream_matches_snapshot() {
             ("BITBANK", "BTC/JPY"),
             ("Bybit", "BTC/USDT:USDT"),
             ("Bitbank", "BTC/JPY"),
+            ("hyperliquid", "BTC/USDC:USDC"),
         ] {
             let (_, mut s, mut o) = real_mock(py, c"adapter_case");
             let (_, mut rest, _) = real_mock(py, c"case_snapshot");

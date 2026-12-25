@@ -7,10 +7,12 @@ edition = "2021"
 rbot_lib = { workspace = true }
 rbot_blockon = { workspace = true }
 rbot_market = { workspace = true }
+rbot_wallet = { workspace = true }
 
 anyhow = { workspace = true }
 futures = { workspace = true }
 log = { workspace = true }
+once_cell = { workspace = true }
 lz4_flex = "0.14"
 polars = { workspace = true }
 pyo3 = { workspace = true }
@@ -19,7 +21,9 @@ rust_decimal = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
 tokio = { workspace = true }
+url = { workspace = true }
 
 [dev-dependencies]
 rust_decimal_macros = { workspace = true }
 tempfile = { workspace = true }
+tokio-tungstenite = { workspace = true }
