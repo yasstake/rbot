@@ -64,7 +64,7 @@ exchange.open_user_stream()                   # orderUpdates と userFills
 - 銘柄 ID は初回の発注時に `meta` / `spotMeta` から取得する（perps は一覧の順番、spot は 10000 + 番号）。
 - 成行は Hyperliquid に存在しないので、最良気配から 5% 不利な価格の IOC 指値で出す。約定しなかった残りは取り消される（状態は Canceled）。
 - 顧客注文 ID は 128 bit の cloid に変換して送る（`rbot_wallet::hyperliquid::cloid_for`）。応答とユーザーストリームでは元の ID に戻す。対応表はプロセス内だけなので、再起動前に出した注文の ID は空で返し、Session が保存済みの ID を取引所注文 ID から補う。
-- ユーザーストリームは `orderUpdates`（状態と数量）と `userFills`（約定価格と手数料）を注文ごとにまとめて、1 つの注文として流す。接続直後に届く過去の約定（`isSnapshot`）は再通知しないが集計には入れ、まだ届いていない注文更新を待つ。集計は口座ごとに持ち、再接続をまたいで残る。
+- ユーザーストリームは `orderUpdates`（状態と数量）と `userFills`（約定価格と手数料）を注文ごとにまとめて、1 つの注文として流す。接続直後に届く過去の約定（`isSnapshot`）は再通知しないが集計には入れ、まだ届いていない注文更新を待つ。集計は `Hyperliquid` オブジェクトごとに持ち、再接続をまたいで残る。同じ口座のオブジェクトを複数作っても、それぞれが全部の更新を受け取る。
 - 注文照会と未約定一覧は、約定数量があれば `userFillsByTime` から価格と手数料を補う。2 つの要求の間に約定が増えて数量が合わないときは数回読み直し、それでも合わなければエラーにする。
 - 残高は perps の証拠金（`clearinghouseState` の口座評価額を USDC の総額、引き出し可能額を free）と spot の残高を合わせたもの。建玉や資金調達料は段階 4 で扱う。
 - testnet の手動確認: `cargo test -p hyperliquid live_testnet_limit_order_round_trip -- --ignored`（鍵と testnet の USDC が必要）。

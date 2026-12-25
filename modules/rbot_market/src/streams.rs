@@ -159,9 +159,11 @@ impl ManagedStream {
     }
 }
 
+/// Start the owner's user stream. The optional `$state` names an `Arc` field of
+/// the owner that is handed to every client, so that it survives reconnects.
 #[macro_export]
 macro_rules! managed_user_stream {
-    ($owner:expr, $client:ty) => {{
+    ($owner:expr, $client:ty $(, $state:ident)?) => {{
         if !$crate::ManagedStream::running(&$owner.user_handler)? {
             let server = $owner.server_config.clone();
             anyhow::ensure!(
@@ -169,12 +171,14 @@ macro_rules! managed_user_stream {
                 "missing private stream credentials"
             );
             let feed = $owner.user_feed.clone();
+            $(let $state = $owner.$state.clone();)?
             $owner.user_handler = Some(
                 $crate::ManagedStream::start(
                     move || {
                         let server = server.clone();
+                        $(let $state = $state.clone();)?
                         async move {
-                            let mut ws = <$client>::new(&server).await;
+                            let mut ws = <$client>::new(&server $(, $state)?).await;
                             ws.connect().await?;
                             Ok(ws)
                         }
