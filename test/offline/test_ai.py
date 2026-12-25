@@ -7,6 +7,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import Mock
 from datetime import datetime, timedelta, timezone
 
 
@@ -584,6 +585,89 @@ class Local(unittest.TestCase):
         for split in ("2025-01-03", "2025-01-05"):
             with self.assertRaises(ValueError):
                 periods(dict(plan, split=split))
+
+    def test_sync_stops_at_the_last_finished_utc_day(self):
+        import io
+        from unittest.mock import patch
+        from urllib.error import HTTPError
+        from rbot.ai import history
+        japan = timezone(timedelta(hours=9))
+
+        def fetch(url, timeout):
+            key = url.rsplit("/", 1)[1]
+            requested.append(key)
+            if key not in published:
+                raise HTTPError(url, status, "", {}, None)
+            t = int(datetime.strptime(key, "%Y%m%d").replace(tzinfo=timezone.utc).timestamp())*1000
+            return io.BytesIO(json.dumps(dict(success=1, data=dict(transactions=[
+                dict(transaction_id=t, executed_at=t, side="buy", amount="0.5", price="100")]))).encode())
+
+        def run(hour, minute, start, end, symbol="BTC/JPY"):
+            clock = datetime(2026, 12, 25, hour, minute, tzinfo=japan)
+            requested.clear()
+            with patch.object(history, "datetime", Mock(wraps=datetime, now=clock.astimezone, min=datetime.min)), \
+                    patch("rbot.ai.venues.urlopen", side_effect=fetch):
+                return sync(symbol, start, end, exchange="bitbank")
+
+        requested, status = [], 404
+        published = {"20261222", "20261223"}
+        # 08:15 in Japan. December 24 has not ended in UTC, and 25 is today in Japan.
+        for end, cut in [("2026-12-25", ["2026-12-24", "2026-12-25"]), ("2026-12-24", ["2026-12-24"])]:
+            info = run(8, 15, "2026-12-22", end)
+            self.assertEqual((info["requested_end"], info["effective_end"], info["end"]), (end,) + ("2026-12-23",)*2)
+            self.assertEqual((info["verified_days"], len(info["days"])), (2, 2))
+            self.assertEqual([(r["date"], r["reason"]) for r in info["not_available"]],
+                             [(day, "UTC_DAY_NOT_FINISHED") for day in cut])
+        self.assertEqual(info["not_available"][0]["expected_at"], "2026-12-25T00:15:00+00:00")
+        self.assertIn("2026-12-25 00:15 UTC (2026-12-25 09:15 JST)", info["not_available"][0]["message"])
+        self.assertEqual(info["dataset_id"], run(8, 15, "2026-12-22", "2026-12-23")["dataset_id"])
+        # Nothing is left of the period.
+        with self.assertRaisesRegex(ValueError, "NO_FINISHED_UTC_DAYS: 2026-12-24 has not ended in UTC.*09:15 JST"):
+            run(8, 15, "2026-12-24", "2026-12-24")
+        self.assertEqual(requested, [])
+
+        # 09:05. The day has ended but its file is not there yet.
+        info = run(9, 5, "2026-12-22", "2026-12-25")
+        self.assertEqual((info["effective_end"], info["verified_days"], requested), ("2026-12-24", 2, ["20261224"]))
+        self.assertEqual([(r["date"], r["reason"]) for r in info["not_available"]],
+                         [("2026-12-24", "NOT_PUBLISHED_YET"), ("2026-12-25", "UTC_DAY_NOT_FINISHED")])
+        self.assertEqual(info["days"][-1]["reason"], "NOT_PUBLISHED_YET")
+        self.assertEqual([c["start"] for c in info["suggested_commands"]], ["2026-12-24"])
+        # Another failure says nothing about when the file appears.
+        status = 503
+        info = run(9, 5, "2026-12-22", "2026-12-24")
+        self.assertEqual((info["days"][-1]["reason"], info["not_available"]), ("DOWNLOAD_OR_DECODE_FAILED", []))
+        status = 404
+
+        # 09:30. The file is there.
+        published.add("20261224")
+        info = run(9, 30, "2026-12-22", "2026-12-25")
+        self.assertEqual((info["verified_days"], requested), (3, ["20261224"]))
+        self.assertEqual([r["date"] for r in info["not_available"]], ["2026-12-25"])
+        self.assertEqual(run(9, 30, "2026-12-22", "2026-12-24")["not_available"], [])
+        # An old day without a file will not appear later.
+        info = run(9, 30, "2026-12-21", "2026-12-24")
+        self.assertEqual((info["days"][0]["reason"], info["not_available"]), ("FILE_NOT_FOUND", []))
+
+        for start, end, error in [("2026-12-22", "2026-12-27", "EXPECTED_1_TO_366"),
+                                  ("2026-12-25", "2026-12-24", "EXPECTED_1_TO_366"),
+                                  ("2025-01-01", "2026-12-25", "EXPECTED_1_TO_366"),
+                                  ("2026-12-22", "today", "EXPECTED_YYYY_MM_DD"),
+                                  ("2026-12-22", "20261225", "EXPECTED_YYYY_MM_DD")]:
+            with self.subTest(end=end), self.assertRaisesRegex(ValueError, error):
+                run(9, 30, start, end)
+
+    def test_unfinished_days_are_explained(self):
+        from rbot.ai import _public_tool
+        today = datetime.now(timezone.utc).date()
+        with self.assertRaisesRegex(ValueError, "EXPECTED_1_TO_366_COMPLETED_UTC_DAYS: .*still in progress.*JST"):
+            _public_tool(get_data_coverage)(**dict(DATES, end=today.isoformat()))
+        args = dict(DATES, start=(today-timedelta(days=1)).isoformat(), end=today.isoformat())
+        done = subprocess.run([sys.executable, "-I", "-m", "rbot.ai", "index_history", json.dumps(args)],
+                              capture_output=True, text=True, env=dict(os.environ, RBOT_DB_ROOT=self.tmp.name))
+        self.assertEqual(json.loads(done.stdout.splitlines()[-1])["effective_end"], args["start"])
+        self.assertIn(today.isoformat() + " has not ended in UTC", done.stderr)
+        self.assertIn("0 of 1 days are ready", done.stderr)
 
     def test_runs_saved_with_exclusive_end(self):
         import sqlite3

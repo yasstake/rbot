@@ -13,7 +13,7 @@ from statistics import median
 
 from rbot import Binance, MarketCatalog, get_data_root
 from . import VENUES, page
-from .venues import DAY, index_day
+from .venues import DAY, index_day, published_after
 
 NEXT_STEP = ("Show suggested_commands to the user and ask them to run these in a terminal, then wait. "
              "Each command prints the folder it saved to. "
@@ -24,13 +24,61 @@ def shift(day, days):
     return (date.fromisoformat(day) + timedelta(days=days)).isoformat()
 
 
+def _today():
+    return datetime.now(timezone.utc).date()
+
+
+def _both_zones(moment):
+    """2026-12-25 00:15 UTC (2026-12-25 09:15 JST)"""
+    japan = moment.astimezone(timezone(timedelta(hours=9)))
+    return "%s UTC (%s JST)" % tuple(t.strftime("%Y-%m-%d %H:%M") for t in (moment, japan))
+
+
+def period_hint():
+    """What to change after EXPECTED_1_TO_366_COMPLETED_UTC_DAYS."""
+    today = _today()
+    ends = datetime.combine(today + timedelta(days=1), datetime.min.time(), timezone.utc)
+    return (": use 1 to 366 days that have ended in UTC, with start not after end. The last one is %s. "
+            "%s is still in progress and ends at %s." % (today - timedelta(days=1), today, _both_zones(ends)))
+
+
+def _unavailable(day, reason, exchange, symbol):
+    """A requested day without a public file yet, and when to try again."""
+    ready = (datetime.combine(date.fromisoformat(day), datetime.min.time(), timezone.utc)
+             + timedelta(days=1) + published_after(exchange, ":" not in symbol))
+    why = ("has not ended in UTC" if reason == "UTC_DAY_NOT_FINISHED" else "is not published by %s yet" % exchange)
+    return dict(date=day, reason=reason, expected_at=ready.isoformat(),
+                message="%s %s. The file is usually available by %s." % (day, why, _both_zones(ready)))
+
+
+def _finished(start, end, exchange, symbol):
+    """The part of the period that has ended in UTC, and the days cut off. A calendar ahead of UTC
+    can already be at tomorrow, so that date is accepted too. Later dates are typing errors."""
+    today = _today()
+    try:
+        first, wanted = (date.fromisoformat(s) for s in (start, end))
+    except ValueError:
+        raise ValueError("EXPECTED_YYYY_MM_DD") from None
+    if (start, end) != (first.isoformat(), wanted.isoformat()):
+        raise ValueError("EXPECTED_YYYY_MM_DD")
+    # Only an end of today or tomorrow is handled here. interval reports everything else.
+    if first > wanted or not today <= wanted <= today + timedelta(days=1):
+        return end, []
+    days = [day for day in (today, today + timedelta(days=1)) if first <= day <= wanted]
+    cut = [_unavailable(day.isoformat(), "UTC_DAY_NOT_FINISHED", exchange, symbol) for day in days]
+    end = (today - timedelta(days=1)).isoformat()
+    if end < start:
+        raise ValueError("NO_FINISHED_UTC_DAYS: " + " ".join(row["message"] for row in cut))
+    return end, cut
+
+
 def interval(start, end):
     """UTC dates, end day included, as [first, stop) in microseconds."""
     epoch = date(1970, 1, 1)
     first, last = (date.fromisoformat(s) for s in (start, end))
     if (start, end) != (first.isoformat(), last.isoformat()):
         raise ValueError("EXPECTED_YYYY_MM_DD")
-    if not epoch < first <= last < datetime.now(timezone.utc).date() or (last-first).days >= 366:
+    if not epoch < first <= last < _today() or (last-first).days >= 366:
         raise ValueError("EXPECTED_1_TO_366_COMPLETED_UTC_DAYS")
     return (first-epoch).days * DAY, ((last-epoch).days+1) * DAY
 
@@ -58,7 +106,9 @@ def archive(symbol, exchange="binance"):
 def sync(symbol: str, start: str, end: str, max_bytes: int = 10_000_000_000,
          exchange: str = "binance"):
     """CLI only. Download missing public archives and index existing files.
-    Covers start 00:00 UTC through the whole end day (00:00 UTC of the next day)."""
+    Covers start 00:00 UTC through the whole end day (00:00 UTC of the next day).
+    Days that have not ended in UTC are cut off: effective_end is the last day covered, and
+    not_available lists the days without a public file yet and when to expect it."""
     return _index(symbol, start, end, max_bytes, exchange)
 
 
@@ -68,13 +118,17 @@ def index_history(symbol: str, start: str, end: str, exchange: str = "binance"):
 
 
 def _index(symbol, start, end, max_bytes, exchange):
-    first, stop = interval(start, end)
     folder, name = archive(symbol, exchange)
+    requested_end = end
+    end, cut = _finished(start, end, exchange, symbol)
+    first, stop = interval(start, end)
+    yesterday = (_today() - timedelta(days=1)).isoformat()
     folder.mkdir(parents=True, exist_ok=True)
     market = Binance(production=True).open_market(symbol) if exchange == "binance" else None
     for t in range(first, stop, DAY):
         key = datetime.fromtimestamp(t//1_000_000, timezone.utc).strftime("%Y%m%d")
         path = folder / (name + "-" + key + ".parquet")
+        reason = None
         if market is not None:
             report = market.verify_data(t, t+DAY)[0]
             needs_download = report["status"] in ("missing", "invalid")
@@ -84,23 +138,33 @@ def _index(symbol, start, end, max_bytes, exchange):
             if sum(p.stat().st_size for p in folder.iterdir()) >= max_bytes:
                 raise ValueError("ARCHIVE_BUDGET_REACHED")
             if market is not None:
-                market.repair_data(t, t+DAY)
+                repaired = market.repair_data(t, t+DAY)[0]
+                if repaired["status"] == "failed":
+                    reason = "FILE_NOT_FOUND" if "status: 404" in repaired.get("error", "") else "DOWNLOAD_OR_DECODE_FAILED"
                 report = market.verify_data(t, t+DAY)[0]
         if market is None:
             record = index_day(path, t, exchange, name, ":" not in symbol, max_bytes is not None)
         else:
             record = dict(status=report["status"])
+            if reason:
+                record["reason"] = reason
             if record["status"] == "ok":
                 import pyarrow.parquet as pq
                 ids = pq.read_table(path, columns=["id"]).column("id")
                 record.update(first_id=ids[0].as_py(), last_id=ids[-1].as_py(),
                               count=len(ids), sha256=path.with_suffix(".parquet.binance-spot-v2.sha256").read_text().strip())
+        # The newest day appears some time after it ends. An older one is not coming.
+        day = shift("1970-01-01", t // DAY)
+        if record.get("reason") == "FILE_NOT_FOUND" and day == yesterday:
+            record["reason"] = "NOT_PUBLISHED_YET"
+            cut.insert(0, _unavailable(day, record["reason"], exchange, symbol))
         record["checked_at"] = datetime.now(timezone.utc).isoformat()
         tmp = path.with_suffix(".index.%d" % os.getpid())
         tmp.write_text(json.dumps(record))
         tmp.replace(path.with_suffix(".index.json"))
     # CLI only. get_data_coverage itself is a tool, and shows no local path.
-    return dict(get_data_coverage(symbol, start, end, exchange), saved_to=str(folder))
+    return dict(get_data_coverage(symbol, start, end, exchange), saved_to=str(folder),
+                requested_end=requested_end, effective_end=end, not_available=cut)
 
 
 def get_data_coverage(symbol: str, start: str, end: str, exchange: str = "binance") -> Dict[str, Any]:
