@@ -146,10 +146,22 @@ impl RestApi for HyperliquidRestApi {
         {
             return caps;
         }
-        let caps = if trading {
+        let caps = if !trading {
+            caps
+        } else if c.trade_category == "linear" {
             caps.enable(&[LimitOrder, MarketOrder, CancelOrder, OpenOrders, ClientOrderId, Account, UserStream])
         } else {
-            caps
+            // Spot pairs are `@<index>` names, and the indexes differ between
+            // mainnet and testnet (HYPE/USDC is @107 on mainnet, @1035 on
+            // testnet), while the catalog holds mainnet names. Spot orders wait
+            // for phase 5, which resolves pairs by token name.
+            const SPOT: &str = "spot pair indexes differ on testnet; spot orders come in a later phase";
+            caps.enable(&[Account, UserStream])
+                .reject(LimitOrder, SPOT)
+                .reject(MarketOrder, SPOT)
+                .reject(CancelOrder, SPOT)
+                .reject(OpenOrders, SPOT)
+                .reject(ClientOrderId, SPOT)
         };
         caps.enable(&[BoardSnapshot, BoardStream, TradeStream, Klines])
             .reject(Archive, "Hyperliquid has no public trade archive; record with the market stream and use archive_recorded() or import_node_fills()")
@@ -296,10 +308,25 @@ impl RestApi for HyperliquidRestApi {
     }
 
     async fn send_open_orders(&self, _: RestDispatch, config: &MarketConfig) -> anyhow::Result<Vec<Order>> {
-        let raw = self
-            .info(serde_json::json!({"type": "frontendOpenOrders", "user": self.user()?}))
-            .await?;
-        trading::parse_open_orders(raw, &config.trade_symbol)
+        // Partly filled orders get their price and fees from the fills, like
+        // lookups, re-read until both requests agree.
+        let user = self.user()?;
+        let mut last = None;
+        for _ in 0..LOOKUP_ATTEMPTS {
+            let raw = self
+                .info(serde_json::json!({"type": "frontendOpenOrders", "user": user}))
+                .await?;
+            let mut orders = trading::parse_open_orders(raw, &config.trade_symbol)?;
+            let Some(since) = orders.iter().filter(|o| !o.execute_size.is_zero()).map(|o| o.create_time).min() else {
+                return Ok(orders);
+            };
+            let fills = self.fills_since(&user, since).await?;
+            match trading::complete_open_orders(fills, &mut orders) {
+                Ok(()) => return Ok(orders),
+                Err(e) => last = Some(e),
+            }
+        }
+        Err(last.unwrap())
     }
 
     async fn send_get_account(&self, _: RestDispatch) -> anyhow::Result<AccountCoins> {
@@ -312,28 +339,47 @@ impl RestApi for HyperliquidRestApi {
 
 impl HyperliquidRestApi {
     /// `orderStatus` by oid (number) or cloid (hex string).
+    ///
+    /// orderStatus has sizes only; price and fees come from the order's fills
+    /// since it was placed. The two are separate requests, so a fill can land
+    /// in between; both are read again (a few times) until they agree. A short
+    /// sum is an error, never a guess.
     async fn query_order(&self, oid: serde_json::Value) -> anyhow::Result<Option<Order>> {
         let user = self.user()?;
-        let raw = self
-            .info(serde_json::json!({"type": "orderStatus", "user": user, "oid": oid}))
-            .await?;
-        let mut order = trading::parse_order_status(raw)?;
-        // orderStatus has sizes only; price and fees come from the order's
-        // fills since it was placed. A short sum is an error, never a guess.
-        if let Some(o) = order.as_mut().filter(|o| o.execute_size > Decimal::ZERO) {
-            let fills = self
-                .info(serde_json::json!({
-                    "type": "userFillsByTime",
-                    "user": user,
-                    "startTime": o.create_time / 1_000,
-                    "aggregateByTime": false,
-                }))
+        let mut last = None;
+        for _ in 0..LOOKUP_ATTEMPTS {
+            let raw = self
+                .info(serde_json::json!({"type": "orderStatus", "user": user, "oid": oid}))
                 .await?;
-            trading::complete_fills(trading::fills_of(fills, o.order_id.parse()?)?, o)?;
+            let Some(mut order) = trading::parse_order_status(raw)? else {
+                return Ok(None);
+            };
+            if order.execute_size.is_zero() {
+                return Ok(Some(order));
+            }
+            let fills = self.fills_since(&user, order.create_time).await?;
+            match trading::complete_fills(trading::fills_of(fills, order.order_id.parse()?)?, &mut order) {
+                Ok(()) => return Ok(Some(order)),
+                Err(e) => last = Some(e),
+            }
         }
-        Ok(order)
+        Err(last.unwrap())
+    }
+
+    /// `userFillsByTime` from `create_time` (µs) on, one row per fill.
+    async fn fills_since(&self, user: &str, create_time: i64) -> anyhow::Result<serde_json::Value> {
+        self.info(serde_json::json!({
+            "type": "userFillsByTime",
+            "user": user,
+            "startTime": create_time / 1_000,
+            "aggregateByTime": false,
+        }))
+        .await
     }
 }
+
+/// How often a lookup re-reads order and fills before giving up on them agreeing.
+const LOOKUP_ATTEMPTS: usize = 3;
 
 #[cfg(test)]
 mod tests {
@@ -383,6 +429,12 @@ mod tests {
         for op in [Positions, Funding, Leverage, ScheduleCancel] {
             assert_eq!(caps.support(op), Support::Unverified, "{op:?}");
         }
+        // spot pair names come from mainnet, so spot orders wait
+        let spot = api.capabilities(Some(&get_market_config("hyperliquid", "HYPE/USDC").unwrap()));
+        for op in [LimitOrder, MarketOrder, CancelOrder, OpenOrders, ClientOrderId] {
+            assert!(matches!(spot.support(op), Support::Unsupported(_)), "{op:?}");
+        }
+        assert_eq!(spot.support(UserStream), Support::Supported);
         assert_eq!(api.capabilities(None).support(Account), Support::Supported);
         assert_eq!(api.capabilities(None).support(UserStream), Support::Supported);
     }

@@ -125,7 +125,15 @@ pub(crate) fn private_subscriptions(user: &str) -> Vec<String> {
 /// Subscriptions are public by address, so no signature is needed.
 pub struct HyperliquidPrivateWsClient {
     ws: AutoConnectClient<HyperliquidWsOpMessage>,
+    state: std::sync::Arc<std::sync::Mutex<crate::trading::UserStreamState>>,
 }
+
+/// Stream state per account. A reconnect builds a new client, but updates
+/// held back for their fills (and the totals so far) must survive it, so the
+/// state lives here rather than in the client.
+static USER_STREAMS: once_cell::sync::Lazy<
+    std::sync::Mutex<std::collections::HashMap<String, std::sync::Arc<std::sync::Mutex<crate::trading::UserStreamState>>>>,
+> = once_cell::sync::Lazy::new(Default::default);
 
 impl HyperliquidPrivateWsClient {
     pub async fn new(server: &ExchangeConfig) -> Self {
@@ -142,7 +150,8 @@ impl HyperliquidPrivateWsClient {
         );
         let user = server.get_api_key().extract().to_ascii_lowercase();
         ws.subscribe(&private_subscriptions(&user)).await;
-        Self { ws }
+        let state = USER_STREAMS.lock().unwrap().entry(user).or_default().clone();
+        Self { ws, state }
     }
 
     pub async fn connect(&mut self) -> anyhow::Result<()> {
@@ -152,7 +161,7 @@ impl HyperliquidPrivateWsClient {
     pub async fn open_stream<'a>(
         &'a mut self,
     ) -> impl Stream<Item = Result<MultiMarketMessage, String>> + Send + 'a {
-        let state = std::sync::Mutex::new(crate::trading::UserStreamState::default());
+        let state = self.state.clone();
         self.ws.events(move |text| state.lock().unwrap().on_text(text))
     }
 }

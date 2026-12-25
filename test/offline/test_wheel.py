@@ -165,13 +165,18 @@ class OfflineSessionTest(unittest.TestCase):
             with self.subTest(production=production):
                 exchange = Hyperliquid(production)
                 self.assertIs(exchange.production, production)
-                # orders are verified on testnet only
-                supported = data if production else data | trading
+                # orders are verified on testnet only, and for perps only:
+                # spot pair indexes differ between mainnet and testnet
                 for symbol in ("BTC/USDC:USDC", "HYPE/USDC"):
+                    spot = ":" not in symbol
+                    supported = (data if production
+                                 else data | {"account", "user_stream"} if spot
+                                 else data | trading)
+                    refused = declined | (trading - supported if spot and not production else set())
                     caps = exchange.capabilities(symbol)
                     for key, entry in caps.items():
                         code = ("supported" if key in supported
-                                else "unsupported" if key in declined else "unverified")
+                                else "unsupported" if key in refused else "unverified")
                         self.assertEqual(entry["code"], code, (symbol, key))
                 config = ExchangeConfig.open_exchange_market("hyperliquid", "BTC/USDC:USDC")
                 self.assertEqual(config.trade_symbol, "BTC")

@@ -38,7 +38,9 @@ pub fn register_client_id(client_order_id: &str) -> String {
 pub fn client_id_for(cloid: Option<&str>) -> String {
     match cloid {
         None => String::new(),
-        Some(c) => CLOIDS.lock().unwrap().get(c).cloned().unwrap_or_else(|| c.to_string()),
+        // Unknown after a restart: left empty so the session fills in the id
+        // it saved for this exchange order id.
+        Some(c) => CLOIDS.lock().unwrap().get(c).cloned().unwrap_or_default(),
     }
 }
 
@@ -379,6 +381,21 @@ pub fn complete_fills(sum: FillSum, order: &mut Order) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// Fill in price and fees of the partly filled orders in an open-orders
+/// list from one `userFillsByTime` response. Fails if any falls short.
+pub fn complete_open_orders(fills: Value, orders: &mut [Order]) -> anyhow::Result<()> {
+    let fills: Vec<HlFill> = serde_json::from_value(fills).context("userFills response")?;
+    for o in orders.iter_mut().filter(|o| !o.execute_size.is_zero()) {
+        let oid: u64 = o.order_id.parse()?;
+        let mut sum = FillSum::default();
+        for f in fills.iter().filter(|f| f.oid == oid) {
+            sum.add(f);
+        }
+        complete_fills(sum, o)?;
+    }
+    Ok(())
+}
+
 /// Totals of one order's fills in a `userFills` / `userFillsByTime` response.
 pub fn fills_of(fills: Value, oid: u64) -> anyhow::Result<FillSum> {
     let fills: Vec<HlFill> = serde_json::from_value(fills).context("userFills response")?;
@@ -529,7 +546,7 @@ mod tests {
         let cloid = register_client_id("agent-xyz0001");
         assert_eq!(cloid.len(), 34);
         assert_eq!(client_id_for(Some(&cloid)), "agent-xyz0001");
-        assert_eq!(client_id_for(Some("0x00000000000000000000000000000001")), "0x00000000000000000000000000000001");
+        assert_eq!(client_id_for(Some("0x00000000000000000000000000000001")), "");
         assert_eq!(client_id_for(None), "");
     }
 
@@ -675,6 +692,24 @@ mod tests {
         assert!(st.orders.is_empty());
         // replaying the same fills again announces nothing
         assert!(st.on_text(&fill(1, "0.4", true)).unwrap().is_none());
+    }
+
+    #[test]
+    fn open_orders_get_fill_prices() {
+        let open = json!([
+            {"coin": "BTC", "side": "B", "limitPx": "100", "sz": "0.4", "oid": 1, "timestamp": 1000_i64, "origSz": "1"},
+            {"coin": "BTC", "side": "A", "limitPx": "200", "sz": "1", "oid": 2, "timestamp": 1000_i64, "origSz": "1"}
+        ]);
+        let fills = json!([
+            {"coin": "BTC", "px": "99", "sz": "0.6", "oid": 1, "tid": 1, "fee": "0.1", "feeToken": "USDC", "crossed": false}
+        ]);
+        let mut orders = parse_open_orders(open.clone(), "BTC").unwrap();
+        complete_open_orders(fills, &mut orders).unwrap();
+        assert_eq!((orders[0].execute_size, orders[0].execute_price, orders[0].commission), (dec!(0.6), dec!(99), dec!(0.1)));
+        assert_eq!((orders[1].execute_size, orders[1].execute_price), (dec!(0), dec!(0)));
+        // a partly filled order without its fills is an error, not a zero price
+        let mut orders = parse_open_orders(open, "BTC").unwrap();
+        assert!(complete_open_orders(json!([]), &mut orders).is_err());
     }
 
     #[test]

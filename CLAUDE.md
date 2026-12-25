@@ -97,7 +97,7 @@ pytest -v test/
 - **Logger**: Stores execution results in Polars DataFrames for analysis
 
 ### DEX support
-- Plan: Hyperliquid perps first, then Aster. `exchanges/hyperliquid` has market data (phase 1), local history (phase 2) and testnet orders/account/user stream (phase 3, `trading.rs`); mainnet order capabilities stay unverified until phase 5
+- Plan: Hyperliquid perps first, then Aster. `exchanges/hyperliquid` has market data (phase 1), local history (phase 2) and testnet perps orders/account/user stream (phase 3, `trading.rs`; spot orders wait for phase 5 because `@index` pair names differ on testnet); mainnet order capabilities stay unverified until phase 5
 - `MarketImpl::async_download` skips archive / recent trades when an adapter declares them unsupported (not when unverified); Runner dry_run/real_run only needs them declared
 - Without a public archive, archive days come from `market.archive_recorded()` (DB) or `HyperliquidMarket.import_node_fills()` (S3 node fill files); both go through `TradeArchive::write_local_day` (`modules/rbot_lib/src/db/archive/local.rs`)
 - Hyperliquid catalog entries carry `price_sig_figs = 5`; `scripts/catalog/generate.py::hyperliquid_price_rule` derives `price_unit` from szDecimals
