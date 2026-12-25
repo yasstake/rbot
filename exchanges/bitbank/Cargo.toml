@@ -44,4 +44,5 @@ pubnub = {workspace = true}
 
 pyo3 = { workspace = true }
 
-
+[dev-dependencies]
+tokio-tungstenite = {workspace = true}

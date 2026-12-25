@@ -44,6 +44,11 @@ pub trait WsOpMessage {
     fn event_room(_text: &str) -> anyhow::Result<String> {
         anyhow::bail!("room validation is not implemented")
     }
+    /// Socket.IO only: whether connecting waits for the first event of this room.
+    /// Return false for rooms that can stay silent on a quiet market.
+    fn confirms_connection(_room: &str) -> bool {
+        true
+    }
 
     fn new() -> Self;
     fn add_params(&mut self, params: &Vec<String>);
@@ -140,7 +145,8 @@ where
             let mut rooms = std::collections::HashSet::new();
             for message in messages {
                 let join: serde_json::Value = serde_json::from_str(message.trim_start_matches("42"))?;
-                rooms.insert(join[1].as_str().ok_or_else(|| anyhow::anyhow!("missing room"))?.to_owned());
+                let room = join[1].as_str().ok_or_else(|| anyhow::anyhow!("missing room"))?;
+                if U::confirms_connection(room) { rooms.insert(room.to_owned()); }
                 self.write_request(message).await?;
             }
             // Socket.IO provides no room acknowledgement. Keep the first events for replay.

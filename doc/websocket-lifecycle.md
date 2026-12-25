@@ -21,7 +21,7 @@ print(exchange.user_stream_ready)
 |---|---|---|
 | Binance | SUBSCRIBE の ID が一致し、result が null | [WebSocket API](https://github.com/binance/binance-spot-api-docs/blob/master/web-socket-api.md#user-data-stream-subscribe-signature) の userDataStream.subscribe.signature が成功し、subscriptionId を取得 |
 | Bybit | [subscribe の成功と req_id](https://bybit-exchange.github.io/docs/v5/ws/connect) の一致 | auth 成功後に order と wallet をまとめて購読し、成功と req_id を確認 |
-| Bitbank | [Socket.IO](https://github.com/bitbankinc/bitbank-api-docs/blob/master/public-stream_JP.md) で板差分・板全量・約定の各部屋から最初のイベントを受信 | [PubNub](https://github.com/bitbankinc/bitbank-api-docs/blob/master/private-stream_JP.md) の Connected または Reconnected を確認 |
+| Bitbank | [Socket.IO](https://github.com/bitbankinc/bitbank-api-docs/blob/master/public-stream_JP.md) で板差分・板全量・約定の各部屋に参加し、板全量の最初のイベントを受信。参加の応答はなく、約定と板差分は静かなペアで何分も届かないため待たない | [PubNub](https://github.com/bitbankinc/bitbank-api-docs/blob/master/private-stream_JP.md) の Connected または Reconnected を確認 |
 
 ## 板の同期
 
