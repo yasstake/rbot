@@ -395,6 +395,8 @@ agent = Agent()")).unwrap();
             exchange: config.exchange_name,
             category: config.trade_category,
             symbol: format!("{tag}-{name}"),
+            production: None,
+            source: 0,
             msg: MarketMessage::Trade(Trade::new(time, side, dec!(100), size, LogStatus::UnFix, "1")),
         }).unwrap();
     }

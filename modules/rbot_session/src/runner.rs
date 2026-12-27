@@ -17,7 +17,7 @@ use rbot_lib::{
          time_string, AccountCoins, MarketConfig, MarketMessage, MarketStream, MicroSec, Order, PyRunningBar, 
          Trade, FLOOR_SEC, MARKET_HUB, MICRO_SECOND, NOW, SEC
     },
-    net::{UdpReceiver, UdpSender},
+    net::{BroadcastMessage, UdpReceiver, UdpSender},
 };
 
 use rbot_server::{BoardServer, BOARD_ADDRESS};
@@ -111,6 +111,8 @@ pub struct Runner {
 
     feed_stats: std::collections::BTreeMap<String, multi::FeedStats>,
     record: record::Record,
+    /// The `start_proxy` that sent the message in progress, 0 if it is from this process.
+    message_source: u64,
 }
 
 #[pymethods]
@@ -149,6 +151,7 @@ impl Runner {
             symbol: "".to_string(),
             feed_stats: Default::default(),
             record: Default::default(),
+            message_source: 0,
         }
     }
 
@@ -439,8 +442,7 @@ impl Runner {
         let agent_id = self.agent_id.clone();
 
         if client {
-            let receiver =
-                UdpReceiver::open_channel(&exchange_name, &category, &symbol, &agent_id)?;
+            let receiver = self.open_relay(exchange)?;
 
             self.run(
                 exchange,
@@ -506,8 +508,7 @@ impl Runner {
 
         if client {
             Session::require_streams(exchange, market)?;
-            let receiver =
-                UdpReceiver::open_channel(&exchange_name, &category, &symbol, &agent_id)?;
+            let receiver = self.open_relay(exchange)?;
 
             self.run(
                 exchange,
@@ -541,11 +542,16 @@ impl Runner {
     ///
     /// Order books are served on 127.0.0.1:8080. It is an error if that port is taken, for
     /// example by another `start_proxy`, and then nothing is relayed.
+    ///
+    /// A receiver whose `production` differs from the relayed market ends with an error. Use the
+    /// same version of rbot on both sides.
     pub fn start_proxy(&mut self, py: Python) -> anyhow::Result<()> {
         self.execute_mode = ExecuteMode::Real;
 
+        // The time tells proxies apart, because only one can hold the port at a time.
+        let source = NOW() as u64;
         // Before the first trade is sent: two proxies would send every trade twice.
-        let boards = BoardServer::start(BOARD_ADDRESS)?;
+        let boards = BoardServer::start(BOARD_ADDRESS, source)?;
         let receiver = MARKET_HUB.subscribe_all()?;
         let sender = UdpSender::open();
 
@@ -557,9 +563,12 @@ impl Runner {
                 let checked = Instant::now();
                 while let Some(wait) = STREAM_CHECK.checked_sub(checked.elapsed()) {
                     match receiver.recv_timeout(wait) {
-                        Ok(message) => if let Err(e) = sender.send_message(&message) {
-                            log::warn!("Failed to send message: {e}: {message:?}");
-                        },
+                        Ok(mut message) => {
+                            message.source = source;
+                            if let Err(e) = sender.send_message(&message) {
+                                log::warn!("Failed to send message: {e}: {message:?}");
+                            }
+                        }
                         Err(RecvTimeoutError::Timeout) => break,
                         Err(e) => return Err(e),
                     }
@@ -576,6 +585,12 @@ const MAX_WARMUP_STEPS: i64 = 500;
 const STREAM_CHECK: Duration = Duration::from_secs(1);
 
 impl Runner {
+    /// The trades that `start_proxy` sends from another process.
+    fn open_relay(&mut self, exchange: &Bound<PyAny>) -> anyhow::Result<Receiver<BroadcastMessage>> {
+        let production = exchange.getattr("production")?.extract()?;
+        UdpReceiver::open_channel(&self.exchange_name, &self.category, &self.symbol, &self.agent_id, production)
+    }
+
     pub fn agent_id(&self) -> String {
         "".to_string()
     }
@@ -816,6 +831,18 @@ impl Runner {
         })
     }
 
+    /// From here on the agent sees the message, and boards of the proxy that sent it. Not before:
+    /// callbacks of earlier messages and `on_clock` still see the market of the proxy before.
+    fn update_session(&self, session: &mut Session, message: &MarketMessage) -> Vec<Order> {
+        if self.message_source != 0 {
+            let old = std::mem::replace(&mut session.relay_source, self.message_source);
+            if old != 0 && old != self.message_source {
+                log::warn!("another start_proxy relays the market now. Trades in between are missing");
+            }
+        }
+        session.on_message(message)
+    }
+
     pub fn execute_message_update_session(
         &mut self,
         py_session: &Py<Session>,
@@ -823,7 +850,7 @@ impl Runner {
     ) -> anyhow::Result<()> {
         Python::attach(|py| {
             let mut session = py_session.borrow_mut(py);
-            session.on_message(message);
+            self.update_session(&mut session, message);
             self.last_timestamp = session.get_timestamp();
 
             Ok(())
@@ -844,12 +871,12 @@ impl Runner {
         Ok(())
     }
 
-    pub fn run<F>(
+    pub fn run<M: Into<(u64, MarketMessage)>, F>(
         &mut self,
         exchange: &Bound<PyAny>,
         market: &Bound<PyAny>,
-        //        receiver: impl Stream<Item = anyhow::Result<MarketMessage>>,
-        receiver: &Receiver<MarketMessage>,
+        // Each message with the `start_proxy` that sent it, 0 for this process.
+        receiver: &Receiver<M>,
         agent: &Bound<PyAny>,
         client_mode: bool,
         log_memory: bool,
@@ -956,9 +983,9 @@ impl Runner {
         // Trades from here on belong to a study's holdout.
         let closed_from = std::cell::Cell::new(None::<MicroSec>);
         let held_back = std::cell::Cell::new(false);
-        let receive = || -> anyhow::Result<Option<MarketMessage>> {
+        let receive = || -> anyhow::Result<Option<(u64, MarketMessage)>> {
             if backtest {
-                return match receiver.recv() {
+                return match receiver.recv().map(|message| message.into().1) {
                     // The replay stops here, so the result would cover only a part of the period.
                     Ok(MarketMessage::ErrorMessage(e)) => anyhow::bail!("back test data is incomplete: {e}"),
                     // Before any callback, or the agent would see it. `execute_time` counts from the
@@ -967,7 +994,7 @@ impl Runner {
                         held_back.set(true);
                         Ok(None)
                     }
-                    message => Ok(message.ok()),
+                    message => Ok(message.ok().map(|message| (0, message))),
                 };
             }
             let mut idle = false;
@@ -988,18 +1015,19 @@ impl Runner {
                     return Ok(None);
                 }
                 let event = match &private {
-                    None => receiver.recv_timeout(STREAM_CHECK),
+                    None => receiver.recv_timeout(STREAM_CHECK).map(M::into),
                     Some(feed) => crossbeam_channel::select! {
-                        recv(feed.receiver) -> event => event.map_err(|_| RecvTimeoutError::Disconnected),
-                        recv(receiver) -> event => match event {
+                        recv(feed.receiver) -> event => event.map(|message| (0, message)).map_err(|_| RecvTimeoutError::Disconnected),
+                        recv(receiver) -> event => match event.map(M::into) {
                             // Only this exchange instance may supply private events.
-                            Ok(MarketMessage::Order(_) | MarketMessage::Fee(_) | MarketMessage::Account(_)) => continue,
+                            Ok((_, MarketMessage::Order(_) | MarketMessage::Fee(_) | MarketMessage::Account(_))) => continue,
                             public => public.map_err(|_| RecvTimeoutError::Disconnected),
                         },
                         default(STREAM_CHECK) => Err(RecvTimeoutError::Timeout),
                     },
                 };
                 match event {
+                    Ok((_, MarketMessage::ErrorMessage(e))) => anyhow::bail!("market data stream ended: {e}"),
                     Ok(message) => return Ok(Some(message)),
                     Err(RecvTimeoutError::Disconnected) => {
                         anyhow::bail!("market data stream closed unexpectedly")
@@ -1034,7 +1062,8 @@ impl Runner {
 
         // warm up loop
         let mut warm_up_step: i64 = 1;
-        while let Some(message) = receive()? {
+        while let Some((source, message)) = receive()? {
+            self.message_source = source;
             observe_trade(self, &message)?;
             self.execute_message_update_session(&py_session, &message)?;
 
@@ -1056,7 +1085,8 @@ impl Runner {
         let loop_start_time = NOW();
         started.set(Some(Instant::now()));
 
-        while let Some(message) = receive()? {
+        while let Some((source, message)) = receive()? {
+            self.message_source = source;
             //------- MAIN LOOP ---------
             observe_trade(self, &message)?;
             self.execute_message(&py_session, agent, &message, interval_sec)?;
@@ -1290,7 +1320,7 @@ impl Runner {
 
         // on_clockの後にsessionを更新する。
         let mut session = py_session.borrow_mut(*py);
-        let new_orders = session.on_message(message);
+        let new_orders = self.update_session(&mut session, message);
         self.last_timestamp = session.get_timestamp();
         drop(session);
 

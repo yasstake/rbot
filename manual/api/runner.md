@@ -103,3 +103,5 @@ real_run(*, exchange, market, agent, log_memory=False, execute_time=0, verbose=F
 > **0.5.1 までの版では、約定をボットに配りません。** 直した版はまだ公開していません。
 
 目的、使い方、弱点は[配信モード](../streaming-mode.md)にあります。配信先は `RBOT_MULTICAST_ADDR` と `RBOT_MULTICAST_PORT` で変えられます。板は `127.0.0.1:8080` で配ります。この番号は変えられず、使用中ならエラーになり、何も配りません。
+
+受け取る側の `production` が配信と違うと、受け取る側がエラーで終わります。両方で同じ版の rbot を使ってください。

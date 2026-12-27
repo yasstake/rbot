@@ -12,6 +12,7 @@ pub async fn publish_market_stream(
     mut depth: crate::LiveDepth,
     stream: impl Stream<Item = Result<MultiMarketMessage, String>>,
 ) {
+    let production = depth.production();
     let trades = depth.take_trades();
     let backlog = (!trades.is_empty()).then_some(Ok(MultiMarketMessage::Trade(trades)));
     let stream = tokio_stream::iter(backlog).chain(stream);
@@ -27,6 +28,8 @@ pub async fn publish_market_stream(
                         exchange: config.exchange_name.clone(),
                         category: config.trade_category.clone(),
                         symbol: config.trade_symbol.clone(),
+                        production,
+                        source: 0,
                         msg: MarketMessage::Trade(trade),
                     }) {
                         log::error!("Market hub: {err}");

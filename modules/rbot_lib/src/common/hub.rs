@@ -84,6 +84,8 @@ mod test_market_hub {
             exchange: "a".into(),
             category: "b".into(),
             symbol: symbol.into(),
+            production: None,
+            source: 0,
             msg: MarketMessage::Message(i.to_string()),
         }
     }
