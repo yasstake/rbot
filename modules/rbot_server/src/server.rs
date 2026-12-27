@@ -77,6 +77,9 @@ pub struct BoardServer {
     address: SocketAddr,
     handle: ServerHandle,
     thread: Option<JoinHandle<std::io::Result<()>>>,
+    /// Holds the port even if the server ends early, so that no second proxy starts while the
+    /// owner of this one still relays.
+    _port: TcpListener,
 }
 
 impl BoardServer {
@@ -85,6 +88,7 @@ impl BoardServer {
         let listener = TcpListener::bind(address)
             .with_context(|| format!("cannot serve order books on {address}. Is another start_proxy running?"))?;
         let address = listener.local_addr()?;
+        let port = listener.try_clone()?;
         let (started, wait) = std::sync::mpsc::channel();
         let thread = std::thread::Builder::new().name("board server".into()).spawn(move || {
             actix_rt::System::new().block_on(async move {
@@ -100,7 +104,7 @@ impl BoardServer {
             })
         })?;
         match wait.recv() {
-            Ok(handle) => Ok(Self { address, handle, thread: Some(thread) }),
+            Ok(handle) => Ok(Self { address, handle, thread: Some(thread), _port: port }),
             Err(_) => match thread.join() {
                 Ok(Err(e)) => Err(e).context("the order book server did not start"),
                 _ => anyhow::bail!("the order book server did not start"),
@@ -153,6 +157,15 @@ mod test_rest_server {
         assert!(reqwest::blocking::get(format!("http://{address}/")).unwrap().status().is_success());
         let error = BoardServer::start(&address).err().expect("the address is taken");
         assert!(error.to_string().contains(&address), "{error}");
+
+        // A server that ends early keeps its port until its owner is done.
+        drop(server.handle.stop(false));
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while server.is_running() && std::time::Instant::now() < end {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(!server.is_running());
+        assert!(BoardServer::start(&address).is_err());
         drop(server);
         assert!(reqwest::blocking::get(format!("http://{address}/")).is_err());
         BoardServer::start(&address).unwrap();
