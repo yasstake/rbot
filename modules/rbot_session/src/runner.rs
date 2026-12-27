@@ -27,11 +27,35 @@ mod multi;
 mod record;
 pub use record::{describe_agent, mask_secrets};
 
-/// Live runs in tests depend on time, and `run` keeps the GIL while it waits.
+/// Live runs in tests depend on time, and `run` keeps the GIL while it waits. Any other test can hold the
+/// GIL too, for a second on a slow disk. So runs the test that calls this in a process of its own, one at a time.
 #[cfg(test)]
-fn one_at_a_time() -> std::sync::MutexGuard<'static, ()> {
+macro_rules! in_own_process {
+    () => {
+        if !$crate::runner::is_own_process(std::any::type_name_of_val(&|| ())) {
+            return;
+        }
+    };
+}
+#[cfg(test)]
+use in_own_process;
+
+/// Whether this process runs only the test with this closure. Otherwise starts it and waits for its result.
+#[cfg(test)]
+fn is_own_process(closure: &str) -> bool {
+    const ALONE: &str = "RBOT_TEST_ALONE";
     static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-    LOCK.lock().unwrap_or_else(|e| e.into_inner())
+    if std::env::var_os(ALONE).is_some() {
+        return true;
+    }
+    let _alone = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let name = closure.split_once("::").unwrap().1.trim_end_matches("::{{closure}}");
+    let child = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", name, "--nocapture"]).env(ALONE, "1").output().unwrap();
+    let text = String::from_utf8_lossy(&child.stdout);
+    assert!(child.status.success() && text.contains("1 passed"),
+        "{name} failed in its own process\n{text}\n{}", String::from_utf8_lossy(&child.stderr));
+    false
 }
 
 /// Runs a strategy (an agent) on stored trades or on a live market.

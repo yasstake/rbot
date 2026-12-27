@@ -143,7 +143,7 @@ Each market directory contains the files below;
 - Test files are organized in `test/` directory
 - Exchange-specific tests in subdirectories (`binance_test/`, `bybit_test/`, etc.)
 - Integration tests in `test/00_suite/`
-- Tests of live runs publish to `MARKET_HUB` without a network and take `one_at_a_time()` (`runner.rs`), because they depend on time
+- Tests of live runs publish to `MARKET_HUB` without a network and start with `in_own_process!()` (`runner.rs`), because they depend on time and another test can hold the GIL
 - Offline Python checks run by CI in `test/offline/` (wheel, recovery, multi-market back test, run records and studies, AI/MCP, new-exchange template)
 - CI (`.github/workflows/offline-tests.yml`) runs `cargo test --workspace` and `cargo clippy --workspace --all-targets` (clippy errors fail, warnings pass)
 - Manual testing notebooks in `test/manual/`

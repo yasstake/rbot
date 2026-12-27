@@ -361,7 +361,7 @@ mod tests {
     use rbot_lib::common::LogStatus;
     use rbot_lib::net::BroadcastMessage;
     use rust_decimal_macros::dec;
-    use crate::runner::one_at_a_time;
+    use crate::runner::in_own_process;
     use std::thread::sleep;
 
     /// Two markets without a network. `tag` keeps tests that run in parallel apart.
@@ -428,7 +428,7 @@ agent = Agent()")).unwrap();
 
     #[test]
     fn orders_fill_at_trades_after_their_arrival() {
-        let _alone = one_at_a_time();
+        in_own_process!();
         Python::initialize();
         Python::attach(|py| {
             let (markets, agent) = setup(py, "FILL", "
@@ -464,7 +464,7 @@ agent = Agent()")).unwrap();
 
     #[test]
     fn the_clock_runs_without_trades_and_waits_for_late_ones() {
-        let _alone = one_at_a_time();
+        in_own_process!();
         Python::initialize();
         Python::attach(|py| {
             let (markets, agent) = setup(py, "CLOCK", "
@@ -499,7 +499,7 @@ agent = Agent()")).unwrap();
 
     #[test]
     fn a_trade_of_every_market_after_the_clock_ends_the_wait() {
-        let _alone = one_at_a_time();
+        in_own_process!();
         Python::initialize();
         Python::attach(|py| {
             let (markets, agent) = setup(py, "EARLY", "
@@ -527,7 +527,7 @@ agent = Agent()")).unwrap();
 
     #[test]
     fn a_disconnected_market_refuses_orders_and_the_clock_goes_on() {
-        let _alone = one_at_a_time();
+        in_own_process!();
         Python::initialize();
         Python::attach(|py| {
             let (markets, agent) = setup(py, "DOWN", "
@@ -560,7 +560,7 @@ agent = Agent()")).unwrap();
 
     #[test]
     fn ctrl_c_keeps_the_result_and_errors_do_not() {
-        let _alone = one_at_a_time();
+        in_own_process!();
         Python::initialize();
         Python::attach(|py| {
             for (action, error) in [("raise KeyboardInterrupt", None), ("raise OSError('agent')", Some("agent")),
@@ -593,7 +593,7 @@ agent = Agent()")).unwrap();
 
     #[test]
     fn ctrl_c_keeps_position_and_account_together() {
-        let _alone = one_at_a_time();
+        in_own_process!();
         Python::initialize();
         Python::attach(|py| {
             let mut accounts = Vec::new();
@@ -632,7 +632,7 @@ agent = Agent()")).unwrap();
 
     #[test]
     fn on_init_sees_a_market_that_disconnected_during_the_preparation() {
-        let _alone = one_at_a_time();
+        in_own_process!();
         Python::initialize();
         Python::attach(|py| {
             let (markets, agent) = setup(py, "INIT", "
@@ -659,7 +659,7 @@ agent = Agent()")).unwrap();
 
     #[test]
     fn the_reported_period_does_not_need_trades() {
-        let _alone = one_at_a_time();
+        in_own_process!();
         Python::initialize();
         Python::attach(|py| {
             for stopped in [false, true] {
@@ -697,7 +697,7 @@ market.__getattr__ = stop", Some(&[("market", &market)].into_py_dict(py).unwrap(
 
     #[test]
     fn a_quiet_market_starts_from_its_order_book() {
-        let _alone = one_at_a_time();
+        in_own_process!();
         Python::initialize();
         Python::attach(|py| {
             let (markets, agent) = setup(py, "BOOK", "
@@ -723,7 +723,7 @@ market.__getattr__ = stop", Some(&[("market", &market)].into_py_dict(py).unwrap(
 
     #[test]
     fn unusable_requests_fail_with_a_reason() {
-        let _alone = one_at_a_time();
+        in_own_process!();
         Python::initialize();
         Python::attach(|py| {
             let (markets, agent) = setup(py, "BAD", "
