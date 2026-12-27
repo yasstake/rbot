@@ -248,9 +248,10 @@ class OfflineSessionTest(unittest.TestCase):
             self.assertEqual(len(names), 2)
             self.assertIn("bot.log", names)
             for name in names:
-                log = Logger()
-                log.restore(str(logs / name))
-                self.assertGreater(len(log.orders), 0)
+                Logger().restore(str(logs / name))
+                # log.orders would need polars, which this test runs without.
+                lines = [json.loads(line) for line in (logs / name).read_text().splitlines()]
+                self.assertTrue(any("O" in entry for line in lines for entry in line["d"]))
             # Without the requested log nothing runs.
             with self.assertRaisesRegex(Exception, "cannot open log_file"):
                 logged(str(logs / "no" / "bot"))
