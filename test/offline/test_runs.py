@@ -457,6 +457,50 @@ class RunsTest(unittest.TestCase):
                     s.final(Stops(), "yes")
                 self.assertEqual(len(s.report()["unfinished"]), 2)
 
+    def test_a_final_run_without_a_record_binds_its_candidate(self):
+        def stop():
+            raise KeyboardInterrupt
+        s = self.new_study()
+        self.approved(s)
+        with quiet():
+            s.run(Calls())
+            s.run(Calls(low=102))
+            with patch.object(runs, "start", side_effect=sqlite3.OperationalError("full")):
+                with self.assertRaises(KeyboardInterrupt):
+                    s.final(Calls(stop), "yes")
+            with self.assertRaisesRegex(ValueError, "taken by another candidate"):
+                s.final(Calls(low=102), "yes")
+            self.assertEqual(s.final(Calls(), "yes")["params"]["low"], 101)
+        self.assertEqual(s.report()["unfinished"], [])
+
+    def test_the_same_setting_at_once_is_one_try(self):
+        s = self.new_study()
+        self.approved(s, tries=3)
+        seen = []
+
+        def state():
+            report = s.report()
+            seen.append((report["proposals"][0]["used"], report["trials_left"]))
+
+        def fail():
+            raise KeyError("x")
+
+        def twin():
+            state()
+            s.run(Calls(state))
+            state()
+        with quiet():
+            s.run(Calls(twin))
+            state()
+            self.assertEqual(seen, [(1, 49)] * 4)
+            # If one of them fails, the other still pays.
+            def failing_twin():
+                with self.assertRaises(KeyError):
+                    s.run(Calls(fail, low=102))
+            s.run(Calls(failing_twin, low=102))
+            state()
+        self.assertEqual(seen[-1], (2, 48))
+
     def test_names_of_markets_are_part_of_the_setting(self):
         def pair(sol, eth):
             return {sol: (self.exchange, self.sol), eth: (self.exchange, self.eth)}

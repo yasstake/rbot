@@ -246,7 +246,10 @@ class Study:
             place = self._reserve(db, "run", agent, proposal)
         run_id = self._reserved(place, False, agent, plan["start"], plan["holdout_from"], plan["evaluate_from"], note, False)
         with runs._open(write=True) as db:  # a failed run showed nothing and raised above
-            db.execute("UPDATE proposals SET used=used+1 WHERE id=?", (proposal,))
+            db.execute("UPDATE proposals SET used=used+1 WHERE id=(SELECT proposal FROM running WHERE id=?)", (place,))
+            # The same setting may run twice at once. It is paid for now.
+            db.execute("UPDATE running SET proposal=NULL WHERE study=? AND kind='run' AND "
+                       "setting=(SELECT setting FROM running WHERE id=?)", (self.name, place))
             db.execute("DELETE FROM running WHERE id=?", (place,))
         after = self.report()
         row = next((r for r in after["candidates"] if run_id in r["run_ids"]), None)
@@ -319,7 +322,8 @@ class Study:
             with runs._open(write=True) as db:
                 stopped = db.execute("SELECT result FROM runs WHERE rowid>? AND study=? AND start>=?",
                                      (before, self.name, self._plan["holdout_from"])).fetchall()
-                if not holdout or all(r["result"] and json.loads(r["result"])["last_time"] is None for r in stopped):
+                # Without a row the history could not be written, and the agent may have seen anything.
+                if not holdout or stopped and all(r["result"] and json.loads(r["result"])["last_time"] is None for r in stopped):
                     db.execute("DELETE FROM running WHERE id=?", (place,))
             raise
 
@@ -395,7 +399,7 @@ def report(name: str) -> Dict[str, Any]:
         running = [dict(r) for r in db.execute("SELECT * FROM running WHERE study=? ORDER BY id", (name,))] \
             if runs._has(db, "running") else []
         for proposal in proposals:
-            proposal["used"] += sum(r["proposal"] == proposal["id"] for r in running)
+            proposal["used"] += len({r["setting"] or r["id"] for r in running if r["proposal"] == proposal["id"]})
         # Runs outside the study taught something about the same data too.
         trials = len(runs._seen(db, plan["markets"], plan["start"], plan["holdout_from"]))
         seen = len(runs._seen(db, plan["markets"], plan["evaluate_from"], plan["holdout_from"]))
