@@ -45,7 +45,7 @@ Study(name, *, start, evaluate_from, holdout_from, end, exchange=None, market=No
 
 `params` には、変えてよい値を一覧 `[30, 45]` か範囲 `{"min": 20, "max": 60}` で書きます。戦略を最初に試すときや、コードを変えるときは `code=True` にします。
 
-範囲を外れた `run` と、返事のない `final` は `PermissionError` になります。`final` を開けるのは1つの候補だけです。
+範囲を外れた `run` と、返事（`user_words`）のない `final` は `PermissionError` になります。`require_approval=False` で作った Study では、どちらの確認も行いません。`final` を開けるのは1つの候補だけです。
 
 ## rbot.study の関数
 

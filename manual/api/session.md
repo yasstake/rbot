@@ -10,11 +10,13 @@ Agent のメソッドに渡される窓口です。`Runner` が作るので、�
 |---|---|
 | `timestamp` | 今の時刻（マイクロ秒）。バックテストでは再生中の時刻 |
 | `last_price` | `(買い気配, 売り気配)` |
-| `board` | 板。`(bids, asks)` の DataFrame。列は `price`、`size`、`sum`（累計）。**バックテストでは空の表になる** |
+| `board` | 板。`(bids, asks)` の DataFrame。列は `price`、`size`、`sum`（累計）。**バックテストの判断には使わない**（下の注意） |
 | `last_trade_time`、`price_age_sec` | 最後の約定の時刻と、そこからの秒数 |
 | `stream_ready` | 配信を受けられているか。バックテストでは常に `True`、`dry_run` と `real_run` では `None`（`market.market_stream_ready` を使う） |
 | `execute_mode` | `"Dummy"`（バックテスト）、`"Dry"`、`"Real"` |
 | `catalog_version` | 銘柄カタログの版 |
+
+バックテストは過去の板を再生しないので、`board` は普通は空の表です。ただし、同じプロセスで同じ市場の配信も開いていると、**今の板**が返ることがあります。過去の結果に今の情報が混ざるので、バックテストでは `last_price` を使ってください。
 
 ### ohlcv(interval, count)
 

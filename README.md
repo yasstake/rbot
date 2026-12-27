@@ -38,6 +38,8 @@ rbot-ai mcp_config          # AI アプリへの登録手順を表示
 rbot-ai sync '{"exchange":"bitbank","symbol":"BTC/JPY","start":"2026-12-01","end":"2026-12-03"}'
 ```
 
+Windows の PowerShell などで引用符のエラーになるときは、[Python から取得](manual/02-download-data.md#2-1-3日分を取得する)してください。同じ市場の別の期間をすでに保存しているなら、[間の日も取得](manual/troubleshooting.md#保存したはずの日が読まれない)してください。途切れていると、古いほうは使われません。
+
 Agent を書いて動かします。API キーは要らず、注文も出ません。
 
 ```python

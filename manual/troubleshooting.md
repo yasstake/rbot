@@ -20,7 +20,8 @@
 | `no trades are stored for this period` | その期間のデータがない。**取得したはずなのに出るときは、下の「保存したはずの日が読まれない」を見る** |
 | `back_test skips days that are not stored` | 一部の日がない。結果は残りの日だけのもの。表示されたコマンドで取得する |
 | `NO_FINISHED_UTC_DAYS` | 指定した日がまだ終わっていない。UTC の1日が終わるのは日本時間の翌朝9時 |
-| `STALE_DATASET`、`INCOMPLETE_DATA`（AI 連携） | `get_data_coverage` を呼び直し、新しい `dataset_id` を使う |
+| `STALE_DATASET`（AI 連携） | データが変わった。`get_data_coverage` を呼び直し、新しい `dataset_id` を使う |
+| `INCOMPLETE_DATA`（AI 連携） | 期間に、足りない日か検査していない日がある。`get_data_coverage` が返す `suggested_commands` を自分でターミナルから実行し、もう一度 `get_data_coverage` を呼んで新しい `dataset_id` を使う。`needs_review` の日はこのコマンドでは直らないので、その日を外すか、ファイルを調べる |
 | `not found market (...)` | 銘柄名が違う。`BTCUSDT` ではなく `BTC/USDT` のように書く。[調べ方](markets.md#銘柄を調べる) |
 
 ### 保存したはずの日が読まれない
@@ -54,13 +55,13 @@ print(len(days), time_string(min(days)), time_string(max(days)))
 | `no reference price` | まだ市場の約定がない。少し待ってから注文する |
 | `Agent has no method to call` | メソッド名の間違い。[一覧](api/agent.md) |
 | `takes 0 positional arguments` | `Runner` の引数は名前付きで渡す。例: `exchange=exchange` |
-| `session.board` が空 | バックテストに板はない。`session.last_price` を使う |
+| `session.board` が空、または価格が合わない | バックテストは過去の板を再生しない。`session.last_price` を使う。[理由](api/session.md#市場の情報) |
 
 ## 結果
 
 | 症状 | 原因と対処 |
 |---|---|
-| 指定より1日長く再生される | `back_test` は触れた日を丸ごと再生する。`end_time` から1を引く |
+| 指定より1日長く再生される | `back_test` は触れた日を丸ごと再生する。`end_time` が UTC の0時ちょうどなら、その日も含む。前の日までにするには、0時の値から1を引く。日中の時刻から1を引いても変わらない |
 | `session.log.orders` が空 | `dry_run` と `real_run` では `log_memory=True` を渡す |
 | 自分で計算した損益と合わない | `total_profit` は手数料を引いた後。残った建玉は含まない。[違い](05-read-results.md#5-3-損益の種類を区別する) |
 | Bybit で価格の桁や手数料が違う | 現物 `BTC/USDT` と無期限 `BTC/USDT:USDT` は別の市場 |

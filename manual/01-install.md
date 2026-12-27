@@ -38,6 +38,15 @@ python -m venv .venv
 .venv\Scripts\Activate.ps1
 ```
 
+PowerShell で「スクリプトの実行が無効になっている」というエラーが出たら、そのウィンドウだけで実行を許可してから、もう一度有効にします。
+
+```powershell
+Set-ExecutionPolicy -Scope Process -ExecutionPolicy RemoteSigned
+.venv\Scripts\Activate.ps1
+```
+
+設定を変えたくなければ、有効にせず、以後の `python` を `.venv\Scripts\python.exe` に、`rbot-ai` を `.venv\Scripts\rbot-ai.exe` に読み替えます。どちらの方法でも、rbot はこの仮想環境に入ります。
+
 ターミナルを開き直したら、2行目の「有効にする」だけをもう一度実行します。
 
 ### 1-3. rbot を入れる
