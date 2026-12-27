@@ -6,6 +6,14 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 This file should be updated periodically to reflect the current state of the project. If you make changes to the codebase, please update this file accordingly.
 
+## Pull Request Reviews
+
+After fixing something a pull request review or a failed CI check reported, always write a comment on the pull request, once the fix is pushed:
+
+- Reply in the thread of an inline finding, and resolve the thread. Findings without a thread (the text of a review, CI failures) get one comment on the pull request that lists them
+- Say in Japanese what was changed, with the commit hash and how it was tested. If a finding is not fixed, say why and leave its thread open
+- Comments written by Claude end with `_🤖 Addressed by [Claude Code](https://claude.com/claude-code)_`
+
 ## Project Overview
 
 rbot is a Python crypto trading bot framework written in Rust, designed for tick-based backtesting and live trading. The core architecture includes:
