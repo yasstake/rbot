@@ -51,6 +51,15 @@ pub fn is_rate_limited(error: &anyhow::Error) -> bool {
     http_status(error).is_some_and(|s| matches!(s.as_u16(), 418 | 429))
 }
 
+/// Seconds, or an HTTP date. A date that has passed means now.
+fn parse_retry_after(value: &str) -> Option<Duration> {
+    if let Ok(seconds) = value.parse() {
+        return Some(Duration::from_secs(seconds));
+    }
+    let until = chrono::DateTime::parse_from_rfc2822(value).ok()?;
+    Some((until.to_utc() - chrono::Utc::now()).to_std().unwrap_or_default())
+}
+
 /// Send once. Any status but 200 is an `HttpError`.
 async fn send(
     method: Method,
@@ -84,8 +93,7 @@ async fn send(
     let retry_after = response
         .headers()
         .get("retry-after")
-        .and_then(|v| v.to_str().ok()?.trim().parse().ok())
-        .map(Duration::from_secs);
+        .and_then(|v| parse_retry_after(v.to_str().ok()?.trim()));
     let body = response.text().await.unwrap_or_default();
     let error = HttpError {
         status,
@@ -348,6 +356,22 @@ mod tests {
             assert!(is_rate_limited(&error) && error.to_string().contains("retry after 120 s"), "{error}");
             assert_eq!(server.count(), 1);
         }
+    }
+
+    #[tokio::test]
+    async fn retry_after_can_be_a_date() {
+        let header = |seconds| {
+            let until = chrono::Utc::now() + chrono::Duration::seconds(seconds);
+            format!("Retry-After: {}\r\n", until.format("%a, %d %b %Y %H:%M:%S GMT"))
+        };
+        let server = serve(vec![reply(429, &header(120), "")]);
+        let error = rest_get(&server.url, "/x", vec![], None, None).await.unwrap_err();
+        let wait = error.downcast_ref::<HttpError>().unwrap().retry_after.unwrap();
+        assert!((100..=120).contains(&wait.as_secs()), "{wait:?}");
+        assert_eq!(server.count(), 1);
+        let server = serve(vec![reply(429, &header(-120), ""), reply(200, "", "done")]);
+        assert_eq!(rest_get(&server.url, "/x", vec![], None, None).await.unwrap(), "done");
+        assert_eq!(parse_retry_after("soon"), None);
     }
 
     #[tokio::test]

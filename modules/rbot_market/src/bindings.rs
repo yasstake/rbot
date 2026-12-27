@@ -272,9 +272,10 @@ macro_rules! python_market {
 
             /// Download the trades of the last `ndays` days: recent ones and public daily files.
             ///
-            /// Returns the daily files it tried, newest first, as dicts with `date`, `status`
-            /// (`downloaded`, `missing`, `failed` or `skipped`), `records` and `error`. Days
-            /// already stored are left out. A `UserWarning` names the days that could not
+            /// Returns the daily files it tried, newest first, as dicts. `date` and `status`
+            /// (`downloaded`, `missing`, `failed` or `skipped`) are always there, `records` only
+            /// if `downloaded`, and `error` only if `missing` or `failed`. Days already stored
+            /// are left out. A `UserWarning` names the days that could not
             /// be downloaded. It is an error if files failed and none could be downloaded.
             #[pyo3(signature = (ndays, *, connect_ws=false, force=false, force_archive=false, force_recent=false, verbose=false))]
             fn download(

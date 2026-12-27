@@ -1,7 +1,7 @@
 use polars::prelude::IntoColumn;
 use std::{
     collections::HashMap,
-    fs::{File, OpenOptions},
+    fs::{File, OpenOptions, Permissions},
     io::{BufRead, BufReader, Write},
     path::{Path, PathBuf},
 };
@@ -268,10 +268,11 @@ impl Logger {
             // It may be the same file, so finish it before it is renamed.
             self.close_log()?;
         }
-        if let Some(kept) = Self::keep_old_log(&Self::log_path(path))? {
+        let old = Self::keep_old_log(&Self::log_path(path))?;
+        if let Some((kept, _)) = &old {
             println!("The previous log was kept as {}", kept.display());
         }
-        self.create_log(path)
+        self.create_log(path, old.map(|(_, permissions)| permissions))
     }
 
     pub fn close_log(&mut self) -> Result<(), std::io::Error> {
@@ -288,7 +289,7 @@ impl Logger {
     pub fn dump(&mut self, path: &str) -> Result<(), std::io::Error> {
         log::debug!("save({})", path);
 
-        self.create_log(path)?;
+        self.create_log(path, None)?;
 
         self.save_log_records(&self.order.clone())?;
 
@@ -410,8 +411,9 @@ impl Logger {
 }
 
 impl Logger {
-    /// Create `path`, replacing a file that is there.
-    fn create_log(&mut self, path: &str) -> Result<(), std::io::Error> {
+    /// Create `path`, replacing a file that is there. `permissions` are those of the log it
+    /// follows, so that a private log stays private.
+    fn create_log(&mut self, path: &str, permissions: Option<Permissions>) -> Result<(), std::io::Error> {
         if self.log_file.is_some() {
             log::debug!("close log file {:?}", self.log_file);
             self.close_log()?;
@@ -419,21 +421,32 @@ impl Logger {
 
         let log_file = Logger::log_path(path);
 
-        self.log_file = Some(
-            OpenOptions::new()
-                .write(true)
-                .truncate(true)
-                .create(true)
-                .open(log_file)?,
-        );
+        let mut options = OpenOptions::new();
+        options.write(true).truncate(true).create(true);
+        #[cfg(unix)]
+        if let Some(permissions) = &permissions {
+            use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+            // From the start, so that nobody can open the file in between.
+            options.mode(permissions.mode() & 0o777);
+        }
+        let file = options.open(log_file)?;
+        // The umask may have taken away more than the old log lacked.
+        #[cfg(unix)]
+        if let Some(permissions) = permissions {
+            file.set_permissions(permissions)?;
+        }
+        #[cfg(not(unix))]
+        let _ = permissions;
+        self.log_file = Some(file);
 
         log::debug!("open log file success. {:?}", self.log_file);
 
         Ok(())
     }
 
-    /// Move a log out of the way of a new one. Returns its new name.
-    fn keep_old_log(path: &str) -> Result<Option<PathBuf>, std::io::Error> {
+    /// Move a log out of the way of a new one. Returns its new name and its
+    /// permissions.
+    fn keep_old_log(path: &str) -> Result<Option<(PathBuf, Permissions)>, std::io::Error> {
         let path = Path::new(path);
         let old = match path.metadata() {
             Ok(old) => old,
@@ -452,7 +465,7 @@ impl Logger {
             serial += 1;
         }
         std::fs::rename(path, &kept)?;
-        Ok(Some(kept))
+        Ok(Some((kept, old.permissions())))
     }
 
     pub fn profit_to_df(records: Vec<SingleLogRecord>) -> DataFrame {
@@ -997,6 +1010,25 @@ mod logger_tests {
         assert!(logger.user_indicator.len() == l.user_indicator.len());
         println!("{:?}", logger.__repr__());
 
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_new_log_is_as_private_as_the_previous_one() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("bot.log");
+        // 0666 also needs more than the usual umask gives.
+        for mode in [0o600, 0o666] {
+            std::fs::write(&path, "old").unwrap();
+            std::fs::set_permissions(&path, Permissions::from_mode(mode)).unwrap();
+            Logger::new(true).open_log(path.to_str().unwrap()).unwrap();
+            let modes: Vec<u32> = std::fs::read_dir(dir.path()).unwrap()
+                .map(|entry| entry.unwrap().metadata().unwrap().permissions().mode() & 0o777).collect();
+            assert!(modes.contains(&mode));
+            assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, mode);
+            assert_eq!(std::fs::metadata(&path).unwrap().len(), 0);
+        }
     }
 
     #[test]
