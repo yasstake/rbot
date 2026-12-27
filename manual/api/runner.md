@@ -98,20 +98,8 @@ real_run(*, exchange, market, agent, log_memory=False, execute_time=0, verbose=F
 
 ## start_proxy
 
-受け取った配信を、同じ PC の中のほかのプロセスに配ります。戻ってきません。複数の Agent を別々のプロセスで動かし、取引所への接続を1つにまとめたいときに使います。
+受け取った配信を、同じ PC の中のほかのプロセスに配ります。先に市場の配信を開いてください。Ctrl-C で止めるまで動き続けます。受け取る側では、`dry_run` に `client=True` を渡します。
 
-配信元のプロセス:
+> **0.5.1 までの版では、約定をボットに配りません。** 直した版はまだ公開していません。
 
-```python
-from rbot import Bitbank, Runner
-
-market = Bitbank(production=True).open_market("BTC/JPY")
-market.open_market_stream()
-Runner().start_proxy()
-```
-
-受け取る側では、`dry_run` か `real_run` に `client=True` を渡します。
-
-- LAN には流れません。配信先は `RBOT_MULTICAST_ADDR` と `RBOT_MULTICAST_PORT` で変えられます。
-- 受け取る側は、配信元が終わったことを検知できません。
-- `real_run(client=True)` でも、受け取る側のプロセスで市場と口座の配信を開いておく必要があります。
+目的、使い方、弱点は[配信モード](../streaming-mode.md)にあります。配信先は `RBOT_MULTICAST_ADDR` と `RBOT_MULTICAST_PORT` で変えられます。板は `127.0.0.1:8080` で配ります。この番号は変えられず、使用中ならエラーになり、何も配りません。
