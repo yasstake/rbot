@@ -1,11 +1,78 @@
-# Binance 現物の約定履歴を検査・再取得する
+# データの取得と保存
+
+[目次](README.md)
+
+rbot は、過去の約定を1日1ファイルの Parquet に、直近の約定を SQLite に保存します。どちらも手元のディスクにあり、API キーは要りません。
+
+## 取得する
+
+| 方法 | 向いている場面 |
+|---|---|
+| `rbot-ai sync` | 期間を日付で指定する。バックテストの準備はこれが基本 |
+| `market.download(日数)` | 直近の約定まで含めて、今日から何日分かを取る。`dry_run` と `real_run` は開始時に自動で行う |
+
+### 期間を指定する
+
+```sh
+rbot-ai sync '{"exchange":"bybit","symbol":"BTC/USDT:USDT","start":"2026-12-01","end":"2026-12-07"}'
+```
+
+- 日付は UTC で、`end` の日を含みます。取得済みの日は取り直しません。
+- 使えるのは Binance 現物、Bitbank 現物、Bybit の現物とリニア無期限です。
+- 今日を指定すると、終わった日までに切り詰めます。[詳しい動作と公開時刻の目安](ai-mcp.md#今日までを指定したとき)
+
+### 直近の日数を指定する
+
+```python
+from rbot import Bybit
+
+market = Bybit(production=True).open_market("BTC/USDT:USDT")
+days = market.download(3, verbose=True)
+for day in days:
+    print(day["date"], day["status"])
+```
+
+戻り値は、取得を試した日ごとの結果です（0.5.1 では `None`）。`status` は `downloaded`、`missing`（取引所にファイルがない）、`failed`、`skipped`（失敗が続いたので試していない）のどれかです。取れなかった日があると `UserWarning` でも知らせます。
+
+直近の約定を取引所が期間指定で配っていない場合は、1分足から仮の約定を作って埋めます。1分に4つの値しかないので、1分より短い足は粗くなります。
+
+## 読む
+
+```python
+trades = market.select_trades(start, end)       # 約定そのもの
+bars = market.ohlcv(start, end, 60)             # 60秒足
+bars_by_side = market.ohlcvv(start, end, 60)    # 買いと売りを分けた足
+prices = market.vap(start, end, 100)            # 価格100刻みの出来高
+```
+
+`start` と `end` は UTC のマイクロ秒です。結果は Polars の DataFrame です。引数と列は [Market](api/market.md) にあります。
+
+## 保存場所と容量
+
+```python
+from rbot import get_data_root
+
+print(get_data_root())
+```
+
+```sh
+rbot-ai get_storage_info
+```
+
+`get_storage_info` は、市場ごとの容量とディスクの空きを返します。Binance の BTC/USDT のように約定の多い市場は、1日で数十 MB になることがあります。
+
+場所を変えるには、環境変数 `RBOT_DB_ROOT` を**すべてのターミナルとアプリで同じ値に**設定します。違う値にすると「データがない」と表示されます。プログラムの中では、市場を開く前に `rbot.set_data_root("/path/to/folder")` を呼んでも変えられます。どちらの場合も、指定したフォルダーの中に `RUSTYBOT_DATA` ができます。
+
+**バックテストが読むのは、最新の日から途切れずに続いている範囲だけです。** 離れた期間を後から取得すると、古いほうは使われなくなります。間の日も取得してください。[詳しく](troubleshooting.md#保存したはずの日が読まれない)
+
+## Binance 現物の履歴を検査して直す
 
 `market.verify_data(start, end)` はローカルの日次 Parquet を検査します。ファイルの変更やネットワーク通信はありません。
 `market.repair_data(start, end)` は同じ検査を行い、欠損・異常がある日だけ Binance の公開アーカイブから再取得します。実注文、API キー、銘柄 JSON の更新は不要です。
 
 対象は Binance 現物の過去の日次アーカイブです。リアルタイム用 SQLite の書き換えや当日分の補完は行いません。Bybit と Bitbank では両メソッドを通信前に拒否します。
 
-## 使用例
+### 使用例
 
 時刻は UTC の Unix マイクロ秒で指定します。開始を含み、終了を含みません。日中の時刻を指定した場合も、その期間に重なるファイルを日単位で検査・交換します。終了には本日 UTC 0 時以前を指定してください。
 
@@ -48,7 +115,7 @@ report = market.repair_data(start, end, include_unverified=True)
 
 日付が飛んでいても古いファイルは削除しません。通常の再生に使える期間は最新日から連続した範囲です。間の欠損日を再取得すると、連続した期間が再計算されます。
 
-## 形式と取得範囲
+### 形式と取得範囲
 
 [Binance の公開ファイル仕様](https://github.com/binance/binance-public-data#data-information)に従い、現物 ZIP のミリ秒・マイクロ秒を内部のマイクロ秒にそろえます。先頭行が約定の場合も保持します。
 [historicalTrades](https://github.com/binance/binance-spot-api-docs/blob/master/rest-api.md#old-trade-lookup) で直近の履歴を補う経路では、約定 ID をさかのぼり、指定期間に含まれる約定だけを保存します。日次ファイルの再取得にはこの経路を使いません。

@@ -1,4 +1,8 @@
-# 実行記録、試行回数、AI による改良
+# 実行記録と Study
+
+[目次](README.md)
+
+> このページの機能は 0.5.1 より後の版で使える。[対象の版](README.md#対象の版)
 
 同じデータで設定を変えて何度も試し、一番良い結果だけを選ぶと、偶然の成績を実力と取り違えやすい。rbot は「何を、どのデータで、どの設定で、何通り目に試したか」を自動で残す。
 
@@ -21,7 +25,7 @@ session.run_info["result"]  # 結果
 | `markets` | 取引所、銘柄、手数料率、`market_order_price_slip`、使った日数、欠けた日、データの指紋 |
 | `fill_model` | `order_latency_ms`、`cap_to_trade_volume`、`max_price_age_sec`。実注文では None |
 | `settings`、`period` | 指定した期間、`evaluate_from`、バックテストで再生した期間（終わりは含まない） |
-| `environment` | rbot、Python、銘柄カタログの版、OS |
+| `environment` | rbot と Python の版、`catalog`（内蔵の銘柄カタログのハッシュ。手数料率や注文の刻みなどが同じ版かを確かめる）。OS や機種など PC の情報は残さない |
 | `result` | 状態、例外の型、損益、注文数、約定数、建玉、下の表の値、試行回数 `trials` |
 
 | `result` の値 | 意味 |
@@ -71,7 +75,7 @@ runs.compare_runs(base_id, candidate_id)
 
 ## Study: 探索と検証を分ける
 
-`rbot.Study` は保存済みの期間を3つに分ける。
+`rbot.Study` は保存済みの期間を3つに分ける。理由は[バックテストの考え方](backtest-concepts.md#期間を3つに分ける)にある。
 
 | 期間 | 使い方 |
 |---|---|

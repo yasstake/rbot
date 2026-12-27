@@ -1,4 +1,6 @@
-# 複数市場のフォワードテスト
+# 複数市場の模擬実行
+
+[目次](README.md)
 
 `Runner.dry_run_multi` は、[back_test_multi](multi-market-backtest.md) 用の Agent を、書き換えずにライブの相場と模擬注文で動かす。バックテストの結果が、実際の配信の遅れや途切れの中でも成り立つかを確かめる。
 

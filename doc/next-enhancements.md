@@ -7,8 +7,8 @@
 | 項目 | 確認結果 | 残っている制約 |
 |---|---|---|
 | 3社の共通化 | [機能宣言](adapter-capabilities.md)、[アダプター雛形・共通テスト](adapter-tests.md)を導入。PR #323までマージ済み | 新しい接続先の実データ検証は別途必要 |
-| 実注文 | [注文状態](order-lifecycle.md)、[再接続と板の同期](websocket-lifecycle.md)、数量・金額制約、通貨別手数料を実装 | 保留注文の記録はメモリ内。Bitbankは応答消失時に注文IDが分からない場合があり、切断中の手数料も注文照会だけでは復元できない |
-| 履歴 | [日次データの検査・修復](archive-repair.md)を実装 | 対象はBinance現物の過去日。ほかの取引所と当日データは対象外 |
+| 実注文 | [注文状態](../manual/real-orders.md)、[再接続と板の同期](websocket-lifecycle.md)、数量・金額制約、通貨別手数料を実装 | 保留注文の記録はメモリ内。Bitbankは応答消失時に注文IDが分からない場合があり、切断中の手数料も注文照会だけでは復元できない |
+| 履歴 | [日次データの検査・修復](../manual/data.md)を実装 | 対象はBinance現物の過去日。ほかの取引所と当日データは対象外 |
 | 銘柄 | [カタログ](market-catalog.md)の版管理を導入。[PR #324](https://github.com/yasstake/rbot/pull/324)で更新候補の差分表示を追加中 | 取得期限の判定と定期実行は別。調査時点で定期更新ワークフローはない |
 | 戦略開発 | [Runner](../modules/rbot_session/src/runner.rs)に単一市場のAgentと時計イベントがある | 確定足専用イベント、終了通知、複数市場の同期再生は次期対象。[Hyperliquid](../Cargo.toml)はビルド対象外 |
 

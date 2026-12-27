@@ -47,9 +47,10 @@ The local stdio server reads previously indexed archives. Use the CLI to downloa
 public data separately. Query individual trades, time bars, tick bars, volume
 bars and trade context. Strategy replay is opt-in. MCP provides no live order tools.
 
-- [MCP setup and data preparation](https://github.com/yasstake/rbot/blob/main/doc/ai-ticks.md)
-- [Market catalog](https://github.com/yasstake/rbot/blob/main/doc/market-catalog.md)
-- [Order lifecycle and recovery](https://github.com/yasstake/rbot/blob/main/doc/order-lifecycle.md)
+- [Manual (Japanese)](https://github.com/yasstake/rbot/blob/main/manual/README.md)
+- [MCP setup and data preparation](https://github.com/yasstake/rbot/blob/main/manual/ai-mcp.md)
+- [Market catalog](https://github.com/yasstake/rbot/blob/main/manual/markets.md)
+- [Order lifecycle and recovery](https://github.com/yasstake/rbot/blob/main/manual/real-orders.md)
 
 Backtests simulate fills and cannot guarantee future performance. The Python
 library also supports live trading, which can incur real losses. Order fills, cancels and
