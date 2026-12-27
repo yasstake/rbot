@@ -6,6 +6,27 @@ use crate::net::BroadcastMessage;
 
 type Deliver = Box<dyn Fn(&BroadcastMessage) -> bool + Send>;
 
+/// How a market stream of this process stands with its exchange. The best comes last.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, serde_derive::Serialize, serde_derive::Deserialize)]
+pub enum FeedState {
+    /// It will not come back by itself.
+    Ended,
+    Reconnecting,
+    #[default]
+    Connected,
+}
+
+/// One market in one environment.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct FeedKey {
+    pub exchange: String,
+    pub category: String,
+    pub symbol: String,
+    pub production: bool,
+}
+
+type FeedProbe = Box<dyn Fn() -> FeedState + Send>;
+
 /// Hands public market data to the subscribers in this process.
 ///
 /// Each subscriber has its own unbounded queue, so a slow reader loses nothing and
@@ -14,6 +35,8 @@ type Deliver = Box<dyn Fn(&BroadcastMessage) -> bool + Send>;
 pub struct MarketHub {
     /// Each returns false once its receiver is gone.
     subscribers: Mutex<Vec<Deliver>>,
+    /// Every stream opened so far. One that ended stays, until the market is opened again.
+    feeds: Mutex<Vec<(FeedKey, FeedProbe)>>,
 }
 
 pub static MARKET_HUB: Lazy<MarketHub> = Lazy::new(MarketHub::new);
@@ -69,6 +92,23 @@ impl MarketHub {
         self.subscribers.lock().unwrap().push(deliver);
     }
 
+    /// `probe` tells the state of a new stream from now on, also when its market is gone.
+    pub fn add_feed(&self, key: FeedKey, probe: impl Fn() -> FeedState + Send + 'static) {
+        let mut feeds = self.feeds.lock().unwrap();
+        feeds.retain(|(old, probe)| *old != key || probe() != FeedState::Ended);
+        feeds.push((key, Box::new(probe)));
+    }
+
+    /// Of all markets opened in this process. If one has several streams, the best counts.
+    pub fn feeds(&self) -> std::collections::BTreeMap<FeedKey, FeedState> {
+        let mut result = std::collections::BTreeMap::new();
+        for (key, probe) in self.feeds.lock().unwrap().iter() {
+            let state = result.entry(key.clone()).or_insert(FeedState::Ended);
+            *state = probe().max(*state);
+        }
+        result
+    }
+
     pub fn publish(&self, message: BroadcastMessage) -> anyhow::Result<()> {
         self.subscribers.lock().unwrap().retain(|deliver| deliver(&message));
         Ok(())
@@ -112,6 +152,32 @@ mod test_market_hub {
         drop(rx);
         hub.publish(message("c", 0)).unwrap();
         assert!(hub.subscribers.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_market_is_as_good_as_its_best_stream() {
+        use std::sync::{atomic::{AtomicU8, Ordering}, Arc};
+        let hub = MarketHub::new();
+        let key = |symbol: &str| FeedKey { exchange: "a".into(), category: "b".into(), symbol: symbol.into(), production: true };
+        let open = |symbol: &str| {
+            let state = Arc::new(AtomicU8::new(2));
+            let probe = state.clone();
+            hub.add_feed(key(symbol), move || {
+                [FeedState::Ended, FeedState::Reconnecting, FeedState::Connected][probe.load(Ordering::SeqCst) as usize]
+            });
+            move |value| state.store(value, Ordering::SeqCst)
+        };
+        let states = || hub.feeds().into_values().collect::<Vec<_>>();
+        let (first, second) = (open("c"), open("c"));
+        let _other = open("d");
+        for (one, two, expected) in [(2, 0, FeedState::Connected), (0, 1, FeedState::Reconnecting), (0, 0, FeedState::Ended)] {
+            first(one);
+            second(two);
+            assert_eq!(states(), [expected, FeedState::Connected]);
+        }
+        let _again = open("c");
+        assert_eq!(states(), [FeedState::Connected; 2]);
+        assert_eq!(hub.feeds.lock().unwrap().len(), 2, "ended streams are forgotten");
     }
 
     /// A burst used to overflow a shared buffer, which ended the subscription for good.

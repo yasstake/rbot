@@ -13,7 +13,7 @@ use super::{has_method, ExecuteMode, Session};
 
 use rbot_lib::{
     common::{
-        calc_class, date_time_string, flush_log, format_number, get_agent_message, microsec_to_sec,
+        calc_class, date_time_string, FeedState, flush_log, format_number, get_agent_message, microsec_to_sec,
          time_string, AccountCoins, MarketConfig, MarketMessage, MarketStream, MicroSec, Order, PyRunningBar, 
          Trade, FLOOR_SEC, MARKET_HUB, MICRO_SECOND, NOW, SEC
     },
@@ -417,8 +417,8 @@ impl Runner {
     /// Takes the same agent as `back_test`. Downloads recent trades first unless `no_download`.
     /// `execute_time` stops after that many seconds (0: no limit). `client` reads the market
     /// data from a process running `start_proxy` instead of the exchange. The run ends with an
-    /// error if that process gives no sign of life for `proxy_timeout` seconds (0: wait without
-    /// a limit, otherwise at least 3). `log_file` saves the session log, and an existing one is renamed, not overwritten. `record` and `note` are
+    /// error if that process, or its stream of the market, is gone for `proxy_timeout` seconds
+    /// (0: wait without a limit, otherwise at least 3). `log_file` saves the session log, and an existing one is renamed, not overwritten. `record` and `note` are
     /// those of `back_test`. Returns the `Session`.
     #[pyo3(signature = (*, exchange, market, agent, log_memory=false, execute_time=0, verbose=false, log_file=None, client=false, no_download=false, record=true, note=None, proxy_timeout=10))]
     pub fn dry_run(
@@ -556,7 +556,7 @@ impl Runner {
     /// example by another `start_proxy`, and then nothing is relayed.
     ///
     /// Receivers get a sign of life every second, also without trades, and are told when this ends.
-    /// It does not tell whether the exchange still sends data.
+    /// They are told too when the stream of their market reconnects or ends. Prints such changes.
     ///
     /// A receiver whose `production` differs from the relayed market ends with an error. Use the
     /// same version of rbot on both sides.
@@ -575,8 +575,31 @@ impl Runner {
             }
         };
 
-        let relay = || -> anyhow::Result<()> { loop {
+        let mut states = std::collections::BTreeMap::new();
+        let mut beat_feeds = || {
+            let feeds = MARKET_HUB.feeds();
+            for (key, state) in &feeds {
+                if states.get(key).unwrap_or(&FeedState::Connected) != state {
+                    let what = match state {
+                        FeedState::Connected => "is connected again",
+                        FeedState::Reconnecting => "lost its connection and reconnects",
+                        FeedState::Ended => "ended. Open the market again or restart this process",
+                    };
+                    println!("WARNING: the stream of {} {} {what}", key.exchange, key.symbol);
+                }
+                if let Err(e) = sender.send_message(&BroadcastMessage::feed_beat(source, key.clone(), *state)) {
+                    log::warn!("Failed to send the state of a stream: {e}");
+                }
+            }
+            states = feeds;
+        };
+        if MARKET_HUB.feeds().is_empty() {
+            println!("WARNING: no market stream is open. Call open_market_stream() before start_proxy()");
+        }
+
+        let mut relay = || -> anyhow::Result<()> { loop {
             beat(true);
+            beat_feeds();
             // Python threads and Ctrl-C get their turn, also while trades arrive without a pause.
             py.check_signals()?;
             anyhow::ensure!(boards.is_running(), "the order book server stopped");
@@ -1018,7 +1041,8 @@ impl Runner {
         // Trades from here on belong to a study's holdout.
         let closed_from = std::cell::Cell::new(None::<MicroSec>);
         let held_back = std::cell::Cell::new(false);
-        let proxy = self.proxy_status.take().map(|status| proxy_watch::ProxyWatch::new(status, self.proxy_timeout));
+        let proxy = self.proxy_status.take().map(|status| proxy_watch::ProxyWatch::new(
+            status, format!("{} {}", self.exchange_name, self.symbol), self.proxy_timeout));
         let receive = || -> anyhow::Result<Option<(u64, MarketMessage)>> {
             if backtest {
                 return match receiver.recv().map(|message| message.into().1) {

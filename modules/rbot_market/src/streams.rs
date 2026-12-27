@@ -1,5 +1,5 @@
 use rbot_lib::{
-    common::{MarketConfig, MarketMessage, MultiMarketMessage, MARKET_HUB},
+    common::{FeedState, MarketConfig, MarketMessage, MultiMarketMessage, MARKET_HUB},
     db::TradeSender,
     net::BroadcastMessage,
 };
@@ -114,6 +114,16 @@ impl ManagedStream {
         !self.task.is_finished()
     }
 
+    /// Tells the state from now on, also after this stream is dropped.
+    pub fn probe(&self) -> impl Fn() -> FeedState + Send + 'static {
+        let (ready, task) = (self.ready.clone(), self.task.abort_handle());
+        move || match (task.is_finished(), ready.load(Ordering::Acquire)) {
+            (true, _) => FeedState::Ended,
+            (false, true) => FeedState::Connected,
+            (false, false) => FeedState::Reconnecting,
+        }
+    }
+
     pub fn running(slot: &Option<Self>) -> anyhow::Result<bool> {
         match slot {
             Some(feed) if feed.ready() => Ok(true),
@@ -212,7 +222,14 @@ async fn a_reconnecting_stream_is_alive_and_a_crashed_one_is_not() {
     let offline = ManagedStream::start(connect, |_| async {}).await.unwrap();
     wait(|| !offline.ready()).await;
     assert!(offline.alive());
+    let probe = offline.probe();
+    assert_eq!(probe(), FeedState::Reconnecting);
+    drop(offline);
+    wait(|| probe() == FeedState::Ended).await;
     let crashed = ManagedStream::start(connect, |_| async { panic!("expected by this test") }).await.unwrap();
     wait(|| !crashed.alive()).await;
     assert!(!crashed.ready());
+    assert_eq!(crashed.probe()(), FeedState::Ended);
+    let online = ManagedStream::start(connect, |_| std::future::pending()).await.unwrap();
+    assert_eq!(online.probe()(), FeedState::Connected);
 }
