@@ -30,7 +30,7 @@ agent = Agent()
     mock.setattr("config", config()).unwrap();
     mock.setattr("production", production).unwrap();
     let agent = mock.getattr("agent").unwrap();
-    let result = Runner::new().dry_run(&mock, &mock, &agent, true, 1, false, None, true, true, false, None);
+    let result = Runner::new().dry_run(&mock, &mock, &agent, true, 1, false, None, true, true, false, None, 10);
     if production {
         // The proxy relays the test net.
         let error = result.unwrap_err().to_string();
@@ -102,6 +102,69 @@ def on_tick(session, side, price, size): read_board(session, f'proxy {int(price)
     }
 }
 
+/// A quiet market is no failure while beats arrive. Without them the run ends with an error.
+fn a_run_ends_when_its_proxy_is_gone(py: Python) {
+    let mock = PyModule::from_code(py, c"
+import time
+production = False
+ticks, delay = 0, 0
+def on_tick(session, side, price, size):
+    global ticks
+    ticks += 1
+    time.sleep(delay)
+", c"gone.py", c"proxy_gone").unwrap();
+    let config = config();
+    mock.setattr("config", config.clone()).unwrap();
+    let mut runner = Runner::new();
+    runner.update_market_info(&mock).unwrap();
+    runner.update_agent_info(&mock).unwrap();
+    runner.execute_mode = ExecuteMode::Dry;
+    runner.proxy_timeout = 2;
+    let run = |runner: &mut Runner, seconds: i64, trades: usize, beats: u64| {
+        runner.execute_time = seconds;
+        let receiver = runner.open_relay(&mock).unwrap();
+        let config = config.clone();
+        let proxy = std::thread::spawn(move || {
+            // The bot starts before its proxy, and waits longer than the timeout.
+            std::thread::sleep(Duration::from_secs(4));
+            let sender = UdpSender::open();
+            for side in [OrderSide::Buy, OrderSide::Sell].into_iter().cycle().take(trades) {
+                sender.send_message(&BroadcastMessage {
+                    exchange: config.exchange_name.clone(),
+                    category: config.trade_category.clone(),
+                    symbol: config.trade_symbol.clone(),
+                    production: Some(false),
+                    source: 1,
+                    msg: MarketMessage::Trade(Trade::new(NOW(), side, dec!(100), dec!(1), LogStatus::UnFix, "1")),
+                }).unwrap();
+            }
+            for _ in 0..beats {
+                sender.send_message(&BroadcastMessage::beat(1, true)).unwrap();
+                std::thread::sleep(Duration::from_millis(500));
+            }
+        });
+        let start = Instant::now();
+        let result = runner.run(&mock, &mock, &receiver, &mock, true, true, None, &mut |_, _| {});
+        let elapsed = start.elapsed();
+        proxy.join().unwrap();
+        (result.map(|_| ()), elapsed)
+    };
+    // Longer than the timeout, and ended by execute_time although beats go on.
+    let (result, elapsed) = run(&mut runner, 4, 2, 14);
+    result.unwrap();
+    assert!(elapsed < Duration::from_secs(11), "{elapsed:?}");
+    let (result, elapsed) = run(&mut runner, 0, 2, 1);
+    assert!(result.unwrap_err().to_string().contains("start_proxy is gone"));
+    assert!(elapsed < Duration::from_secs(10), "{elapsed:?}");
+
+    // An agent that is far behind must not go on with the old trades in the queue.
+    mock.setattr("delay", 0.5).unwrap();
+    let (result, elapsed) = run(&mut runner, 0, 42, 1);
+    let ticks: i64 = mock.getattr("ticks").unwrap().extract().unwrap();
+    assert!(ticks < 15, "{ticks} ticks in {elapsed:?}");
+    assert!(result.unwrap_err().to_string().contains("start_proxy is gone"));
+}
+
 /// One test, because the order books have a fixed port. Fails if another program has it.
 #[test]
 fn a_proxy_feeds_another_process_until_ctrl_c() {
@@ -127,6 +190,9 @@ fn a_proxy_feeds_another_process_until_ctrl_c() {
         snapshot.insert_ask(&(dec!(101), dec!(5)));
         book.update(&snapshot);
         boards_follow_the_trade_that_the_agent_handles(py);
+        a_run_ends_when_its_proxy_is_gone(py);
+        // Sees the beats of any proxy.
+        let (_channel, status) = UdpReceiver::open_channel("NONE", "", "", "", false).unwrap();
         std::thread::spawn(move || for side in [OrderSide::Buy, OrderSide::Sell].into_iter().cycle() {
             let trade = Trade::new(NOW(), side, dec!(100), dec!(1), LogStatus::UnFix, "1");
             MARKET_HUB.publish(BroadcastMessage {
@@ -143,6 +209,7 @@ fn a_proxy_feeds_another_process_until_ctrl_c() {
 
         py.run(c"import signal; signal.signal(signal.SIGINT, signal.default_int_handler)", None, None).unwrap();
         let name = "runner::proxy_tests::a_proxy_feeds_another_process_until_ctrl_c";
+        let watched = status.clone();
         let other = std::thread::spawn(move || {
             let start = |production: &str| std::process::Command::new(std::env::current_exe().unwrap())
                 .args(["--exact", name, "--nocapture"]).env(CLIENT, production)
@@ -156,6 +223,7 @@ fn a_proxy_feeds_another_process_until_ctrl_c() {
                 let _ = child.kill(); // without trades it waits forever
                 child.wait_with_output().unwrap()
             });
+            assert!(watched.seen() && !watched.ended() && watched.silent() < 3, "{watched:?}");
             // Needs the GIL, which the proxy must let go. On Windows os.kill would end the process.
             Python::attach(|py| py.run(c"import signal; signal.raise_signal(signal.SIGINT)", None, None)).unwrap();
             outputs
@@ -167,6 +235,8 @@ fn a_proxy_feeds_another_process_until_ctrl_c() {
             assert!(output.status.success(), "{}\n{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
         }
         assert!(interrupted, "{error}");
+        std::thread::sleep(Duration::from_millis(200));
+        assert!(status.ended(), "{status:?}");
         std::net::TcpListener::bind(BOARD_ADDRESS).expect("the order book server ended with the proxy");
     });
 }

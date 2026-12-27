@@ -17,13 +17,14 @@ use rbot_lib::{
          time_string, AccountCoins, MarketConfig, MarketMessage, MarketStream, MicroSec, Order, PyRunningBar, 
          Trade, FLOOR_SEC, MARKET_HUB, MICRO_SECOND, NOW, SEC
     },
-    net::{BroadcastMessage, UdpReceiver, UdpSender},
+    net::{BroadcastMessage, ProxyStatus, UdpReceiver, UdpSender},
 };
 
 use rbot_server::{BoardServer, BOARD_ADDRESS};
 
 mod missing;
 mod multi;
+mod proxy_watch;
 mod record;
 pub use record::{describe_agent, mask_secrets};
 
@@ -113,6 +114,10 @@ pub struct Runner {
     record: record::Record,
     /// The `start_proxy` that sent the message in progress, 0 if it is from this process.
     message_source: u64,
+    /// Seconds without a sign of `start_proxy` until the run ends, 0: no limit.
+    proxy_timeout: u64,
+    /// Of the relay that the next run reads.
+    proxy_status: Option<std::sync::Arc<ProxyStatus>>,
 }
 
 #[pymethods]
@@ -152,6 +157,8 @@ impl Runner {
             feed_stats: Default::default(),
             record: Default::default(),
             message_source: 0,
+            proxy_timeout: 10,
+            proxy_status: None,
         }
     }
 
@@ -409,10 +416,11 @@ impl Runner {
     ///
     /// Takes the same agent as `back_test`. Downloads recent trades first unless `no_download`.
     /// `execute_time` stops after that many seconds (0: no limit). `client` reads the market
-    /// data from a process running `start_proxy` instead of the exchange. `log_file` saves the
-    /// session log, and an existing one is renamed, not overwritten. `record` and `note` are
+    /// data from a process running `start_proxy` instead of the exchange. The run ends with an
+    /// error if that process gives no sign of life for `proxy_timeout` seconds (0: wait without
+    /// a limit, otherwise at least 3). `log_file` saves the session log, and an existing one is renamed, not overwritten. `record` and `note` are
     /// those of `back_test`. Returns the `Session`.
-    #[pyo3(signature = (*, exchange, market, agent, log_memory=false, execute_time=0, verbose=false, log_file=None, client=false, no_download=false, record=true, note=None))]
+    #[pyo3(signature = (*, exchange, market, agent, log_memory=false, execute_time=0, verbose=false, log_file=None, client=false, no_download=false, record=true, note=None, proxy_timeout=10))]
     pub fn dry_run(
         &mut self,
         exchange: &Bound<PyAny>,
@@ -426,7 +434,9 @@ impl Runner {
         no_download: bool,
         record: bool,
         note: Option<String>,
+        proxy_timeout: u64,
     ) -> anyhow::Result<Py<Session>> {
+        self.set_proxy_timeout(proxy_timeout)?;
         self.record = record::Record::new(record, note);
         self.execute_time = execute_time;
         self.verbose = verbose;
@@ -477,7 +487,7 @@ impl Runner {
     /// Orders are refused until `exchange.enable_order_with_my_own_risk` is set to True.
     /// Orders use real money, so check the agent with `back_test` and `dry_run` first.
     /// Arguments are the same as for `dry_run`. Returns the `Session`.
-    #[pyo3(signature = (*,exchange,  market, agent, log_memory=false, execute_time=0, verbose=false, log_file=None, client=false, no_download=false, record=true, note=None))]
+    #[pyo3(signature = (*,exchange,  market, agent, log_memory=false, execute_time=0, verbose=false, log_file=None, client=false, no_download=false, record=true, note=None, proxy_timeout=10))]
     pub fn real_run(
         &mut self,
         exchange: &Bound<PyAny>,
@@ -491,7 +501,9 @@ impl Runner {
         no_download: bool,
         record: bool,
         note: Option<String>,
+        proxy_timeout: u64,
     ) -> anyhow::Result<Py<Session>> {
+        self.set_proxy_timeout(proxy_timeout)?;
         self.record = record::Record::new(record, note);
         self.update_market_info(market)?;
         self.update_agent_info(agent)?;
@@ -543,6 +555,9 @@ impl Runner {
     /// Order books are served on 127.0.0.1:8080. It is an error if that port is taken, for
     /// example by another `start_proxy`, and then nothing is relayed.
     ///
+    /// Receivers get a sign of life every second, also without trades, and are told when this ends.
+    /// It does not tell whether the exchange still sends data.
+    ///
     /// A receiver whose `production` differs from the relayed market ends with an error. Use the
     /// same version of rbot on both sides.
     pub fn start_proxy(&mut self, py: Python) -> anyhow::Result<()> {
@@ -554,8 +569,14 @@ impl Runner {
         let boards = BoardServer::start(BOARD_ADDRESS, source)?;
         let receiver = MARKET_HUB.subscribe_all()?;
         let sender = UdpSender::open();
+        let beat = |running| {
+            if let Err(e) = sender.send_message(&BroadcastMessage::beat(source, running)) {
+                log::warn!("Failed to send a sign of life: {e}");
+            }
+        };
 
-        loop {
+        let relay = || -> anyhow::Result<()> { loop {
+            beat(true);
             // Python threads and Ctrl-C get their turn, also while trades arrive without a pause.
             py.check_signals()?;
             anyhow::ensure!(boards.is_running(), "the order book server stopped");
@@ -575,7 +596,11 @@ impl Runner {
                 }
                 Ok(())
             })?;
-        }
+        } };
+        let result = relay();
+        // While `boards` still holds the port, so that it cannot follow the first beat of a new proxy.
+        beat(false);
+        result
     }
 }
 
@@ -585,10 +610,20 @@ const MAX_WARMUP_STEPS: i64 = 500;
 const STREAM_CHECK: Duration = Duration::from_secs(1);
 
 impl Runner {
+    fn set_proxy_timeout(&mut self, seconds: u64) -> anyhow::Result<()> {
+        // Beats come once per second, and one may get lost.
+        anyhow::ensure!(seconds == 0 || 3 <= seconds, "proxy_timeout must be 0 (no limit) or at least 3 seconds");
+        self.proxy_timeout = seconds;
+        Ok(())
+    }
+
     /// The trades that `start_proxy` sends from another process.
     fn open_relay(&mut self, exchange: &Bound<PyAny>) -> anyhow::Result<Receiver<BroadcastMessage>> {
         let production = exchange.getattr("production")?.extract()?;
-        UdpReceiver::open_channel(&self.exchange_name, &self.category, &self.symbol, &self.agent_id, production)
+        let (receiver, status) = UdpReceiver::open_channel(&self.exchange_name, &self.category, &self.symbol,
+            &self.agent_id, production)?;
+        self.proxy_status = Some(status);
+        Ok(receiver)
     }
 
     pub fn agent_id(&self) -> String {
@@ -837,7 +872,7 @@ impl Runner {
         if self.message_source != 0 {
             let old = std::mem::replace(&mut session.relay_source, self.message_source);
             if old != 0 && old != self.message_source {
-                log::warn!("another start_proxy relays the market now. Trades in between are missing");
+                println!("WARNING: another start_proxy relays the market now. Trades in between are missing");
             }
         }
         session.on_message(message)
@@ -983,6 +1018,7 @@ impl Runner {
         // Trades from here on belong to a study's holdout.
         let closed_from = std::cell::Cell::new(None::<MicroSec>);
         let held_back = std::cell::Cell::new(false);
+        let proxy = self.proxy_status.take().map(|status| proxy_watch::ProxyWatch::new(status, self.proxy_timeout));
         let receive = || -> anyhow::Result<Option<(u64, MarketMessage)>> {
             if backtest {
                 return match receiver.recv().map(|message| message.into().1) {
@@ -1007,6 +1043,9 @@ impl Runner {
                             anyhow::bail!("stream ended and will not reconnect: {property} is not true");
                         }
                     }
+                    if let Some(proxy) = &proxy {
+                        proxy.check()?;
+                    }
                 }
                 // Without trades only the local clock can tell that execute_time is over.
                 if idle && 0 < execute_time && started.get().is_some_and(|start: Instant|
@@ -1014,8 +1053,10 @@ impl Runner {
                 {
                     return Ok(None);
                 }
+                // Until the next check is due, however often private events come.
+                let wait = STREAM_CHECK.saturating_sub(checked.get().elapsed());
                 let event = match &private {
-                    None => receiver.recv_timeout(STREAM_CHECK).map(M::into),
+                    None => receiver.recv_timeout(wait).map(M::into),
                     Some(feed) => crossbeam_channel::select! {
                         recv(feed.receiver) -> event => event.map(|message| (0, message)).map_err(|_| RecvTimeoutError::Disconnected),
                         recv(receiver) -> event => match event.map(M::into) {
@@ -1023,7 +1064,7 @@ impl Runner {
                             Ok((_, MarketMessage::Order(_) | MarketMessage::Fee(_) | MarketMessage::Account(_))) => continue,
                             public => public.map_err(|_| RecvTimeoutError::Disconnected),
                         },
-                        default(STREAM_CHECK) => Err(RecvTimeoutError::Timeout),
+                        default(wait) => Err(RecvTimeoutError::Timeout),
                     },
                 };
                 match event {

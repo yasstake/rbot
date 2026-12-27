@@ -73,6 +73,7 @@ print(len(days), time_string(min(days)), time_string(max(days)))
 |---|---|
 | `stream ended and will not reconnect` | 配信が終わり、再接続できない。ネットワークを確かめて、始め直す |
 | `start_proxy relays ...` | 配信元と `production` が違う。`unknown environment` なら rbot の版が違う。[両方をそろえる](streaming-mode.md#2-ボットを動かす) |
+| `start_proxy is gone` | 配信元が止まり、`proxy_timeout` 秒たっても戻らない。配信元を起動してから始め直す。[詳しく](streaming-mode.md#配信元が止まったとき) |
 | `... is from another start_proxy than the trades` | 配信元が起動し直された。新しい配信元の約定に進めば読める。[詳しく](streaming-mode.md#知っておくべき弱点) |
 | 遅れの中央値が負という警告 | PC の時計が遅れている。時刻を合わせる |
 | `Order feature is disabled` | 注文の許可がない。`exchange.enable_order_with_my_own_risk = True` は[実取引の説明](07-real-run.md)を読んでから |
