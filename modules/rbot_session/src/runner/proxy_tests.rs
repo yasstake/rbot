@@ -83,8 +83,8 @@ fn a_proxy_feeds_another_process_until_ctrl_c() {
             }
             let _ = child.kill(); // without trades it waits forever
             let output = child.wait_with_output().unwrap();
-            // Needs the GIL, which the proxy must let go.
-            Python::attach(|py| py.run(c"import os, signal; os.kill(os.getpid(), signal.SIGINT)", None, None)).unwrap();
+            // Needs the GIL, which the proxy must let go. On Windows os.kill would end the process.
+            Python::attach(|py| py.run(c"import signal; signal.raise_signal(signal.SIGINT)", None, None)).unwrap();
             output
         });
         let error = Runner::new().start_proxy(py).unwrap_err();
