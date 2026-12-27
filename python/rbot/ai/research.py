@@ -9,9 +9,9 @@ import sys
 import tempfile
 from decimal import Decimal
 from pathlib import Path
-from typing import Any, Dict
+from typing import Any, Dict, Optional
 
-from rbot import get_data_root, MarketCatalog
+from rbot import get_data_root, MarketCatalog, runs
 from . import VENUES, arbitrage, page
 from .history import get_data_coverage, periods, shift
 
@@ -99,13 +99,19 @@ def evaluate_strategy_plan(plan: Dict[str, Any]) -> Dict[str, Any]:
     stop = shift(plan["end"],1)
     with sqlite3.connect(database()) as db:
         db.execute("CREATE TABLE IF NOT EXISTS runs(id TEXT PRIMARY KEY,symbol TEXT,start TEXT,end TEXT,report TEXT)")
+        db.execute("CREATE TABLE IF NOT EXISTS failures(id TEXT,symbol TEXT,start TEXT,end TEXT,reason TEXT,plan TEXT)")
         db.execute("BEGIN IMMEDIATE")
         saved = db.execute("SELECT report FROM runs WHERE id=?",(run,)).fetchone()
         if saved:
-            return summary(json.loads(saved[0]))
+            return dict(summary(json.loads(saved[0])),trials=trials(db,symbol,swapped,plan,stop,venue))
         reused = db.execute("SELECT 1 FROM runs WHERE symbol IN (?,?) AND start<? AND end>? "
                             "AND coalesce(json_extract(report, '$.plan.exchange'), 'binance')=?",
                             (symbol,swapped,stop,plan["split"],venue)).fetchone()
+        def failed(reason):
+            # Failures count as tries nowhere, but hiding them would hide that the idea was tried.
+            db.execute("INSERT INTO failures VALUES(?,?,?,?,?,?)",(run,symbol,plan["start"],stop,reason,raw))
+            return dict(schema_version=1,status="inconclusive",reason=reason,
+                        trials=trials(db,symbol,swapped,plan,stop,venue))
         if db.execute("SELECT count(*) FROM runs").fetchone()[0] >= 100:
             return dict(schema_version=1,status="inconclusive",reason="RUN_LIMIT")
         with tempfile.TemporaryDirectory() as tmp:
@@ -118,10 +124,10 @@ def evaluate_strategy_plan(plan: Dict[str, Any]) -> Dict[str, Any]:
                 proc = subprocess.run([sys.executable,"-I","-m","rbot.ai.worker"],input=raw,
                                       cwd=tmp,env=env,capture_output=True,text=True,timeout=720 if extended else 180)
             except subprocess.TimeoutExpired:
-                return dict(schema_version=1,status="inconclusive",reason="TIME_LIMIT")
+                return failed("TIME_LIMIT")
             if proc.returncode:
                 known = re.search(r"^ValueError: (FILL_LIMIT|INSUFFICIENT_SIMULATED_CAPITAL)$",proc.stderr,re.M)
-                return dict(schema_version=1,status="inconclusive",reason=known[1] if known else "REPLAY_FAILED")
+                return failed(known[1] if known else "REPLAY_FAILED")
             results = json.loads(proc.stdout.splitlines()[-1])
         a,b = (results["evaluate"][k] for k in ("base","candidate"))
         if reused:
@@ -147,7 +153,17 @@ def evaluate_strategy_plan(plan: Dict[str, Any]) -> Dict[str, Any]:
                       model=arbitrage.MODEL if pair else "simulated prints, capped by tick size; no book or queue")
         db.execute("INSERT INTO runs VALUES(?,?,?,?,?)",
                    (run,symbol,plan["start"],stop,json.dumps(report)))
-    return summary(report)
+        tried = trials(db,symbol,swapped,plan,stop,venue)
+    return dict(summary(report),trials=tried)
+
+
+def trials(db,symbol,swapped,plan,stop,venue):
+    """Built-in plans that were evaluated on the same market and an overlapping period."""
+    count = db.execute("SELECT count(*) FROM runs WHERE symbol IN (?,?) AND start<? AND end>? AND "
+                       "coalesce(json_extract(report, '$.plan.exchange'), 'binance')=?",
+                       (symbol,swapped,stop,plan["start"],venue)).fetchone()[0]
+    return dict(evaluated_plans=count,meaning="The more plans were tried on the same data, the more likely "
+                "the best result is luck. Tell the user this number.")
 
 
 def summary(report):
@@ -173,9 +189,20 @@ def read_run(run_id):
     raise ValueError("NOT_FOUND")
 
 
-def list_runs(offset: int=0,limit: int=50) -> Dict[str, Any]:
-    """List local AI research runs only. No live account data."""
+def list_runs(offset: int=0,limit: int=50,source: str="built_in") -> Dict[str, Any]:
+    """List saved runs, newest first. source "built_in": the built-in strategies. source "runner":
+    back tests, dry runs and real runs of the user's own strategies, with their parameters, results and
+    `trials`, the number of settings tried on the same data. Always tell the user that number together
+    with a result. Amounts are in quote_currency, end day included. No API keys or account data."""
     page([],offset,limit)
+    if source == "runner":
+        # get_run and rbot.runs in Python have the daily values and everything else.
+        result = page(runs.list_runs(offset,limit+1),0,limit)
+        if result["next_offset"]:
+            result["next_offset"] += offset
+        return dict(result,source=source)
+    if source != "built_in":
+        raise ValueError("UNKNOWN_SOURCE")
     if not database().exists():
         return page([],offset,limit)
     with sqlite3.connect(database().as_uri()+"?mode=ro",uri=True) as db:
@@ -187,12 +214,28 @@ def list_runs(offset: int=0,limit: int=50) -> Dict[str, Any]:
         for i,s,a,b,e,legs in rows],0,limit)
     if result["next_offset"]:
         result["next_offset"] += offset
+    with sqlite3.connect(database().as_uri()+"?mode=ro",uri=True) as db:
+        if db.execute("SELECT 1 FROM sqlite_master WHERE name='failures'").fetchone():
+            result["failed_attempts"] = [dict(symbol=s,start=a,end=shift(b,-1),reason=r) for s,a,b,r in db.execute(
+                "SELECT symbol,start,end,reason FROM failures ORDER BY rowid DESC LIMIT 20")]
     return result
+
+
+def get_study(name: Optional[str]=None) -> Dict[str, Any]:
+    """State of a strategy search with rbot.Study: every setting that was tried, which candidates pass,
+    what luck alone would give after that many tries, and next_step. Without a name: list the studies.
+    See get_capabilities topic improve_strategy."""
+    from rbot import study
+    if name is None:
+        return dict(schema_version=1,items=study.list_studies())
+    result = study.report(name)
+    hidden = max(0,len(result["candidates"])-50)
+    return dict(result,schema_version=1,candidates=result["candidates"][:50],candidates_not_shown=hidden)
 
 
 def trace_order(run_id: str,order_id: str,variant: str="candidate",period: str="evaluate",
                 offset: int=0,limit: int=50) -> Dict[str, Any]:
-    """Follow a simulated order (1-based ID) to actual trade IDs and cash changes."""
+    """Built-in strategies only: follow a simulated order (1-based ID) to actual trade IDs and cash changes."""
     report = read_run(run_id)
     if variant not in ("candidate","base") or period not in ("explore","evaluate"):
         raise ValueError("NOT_FOUND")
@@ -206,7 +249,14 @@ def trace_order(run_id: str,order_id: str,variant: str="candidate",period: str="
 
 
 def compare_runs(base_run_id: str,candidate_run_id: str) -> Dict[str, Any]:
-    """Compare evaluation candidates on the same data, split and capital."""
+    """Compare two runs on the same data. Built-in strategies: also the same split and capital. For runs
+    of source "runner": differing parameters, results of the candidate minus the base, and trials_now,
+    the number of settings tried on the data. Tell the user that number."""
+    ids = [len(i) == 32 for i in (base_run_id,candidate_run_id)]
+    if all(ids):
+        return dict(runs.compare_runs(base_run_id,candidate_run_id),schema_version=1)
+    if any(ids):
+        return dict(schema_version=1,status="INCOMPARABLE",fields=["source"])
     a,b = read_run(base_run_id),read_run(candidate_run_id)
     def data(plan):
         return [(leg.get("exchange","binance"),leg["symbol"],leg["dataset_id"]) for leg in plan.get("legs",[plan])]

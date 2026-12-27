@@ -1,0 +1,405 @@
+"""Records of runs, trial counts, and studies, with synthetic archives. No network access."""
+import contextlib
+import io
+import json
+import os
+import re
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import unittest
+import warnings
+from datetime import datetime, timezone
+from decimal import Decimal
+from pathlib import Path
+
+import rbot
+from rbot import Hyperliquid, Logger, Runner, Study, runs, set_data_root, study
+
+SEC = 1_000_000
+DAY = 86400 * SEC
+DAYS = 14
+START = (int(datetime.now(timezone.utc).timestamp() * 1e6) // DAY - DAYS - 2) * DAY
+END = START + DAYS * DAY
+
+
+def price(day, hour):
+    """Low in even hours, high in odd ones. The swing differs by day."""
+    return 100 if hour % 2 == 0 else 110 + day % 3
+
+
+class Swing:
+    """Buys low and sells high. `flip` does the opposite and loses."""
+
+    def __init__(self, low=101, size=1, flip=False, crash=False):
+        self.params = dict(low=low, size=size, flip=flip)
+        self.crash = crash
+        self.updates = []
+
+    def on_tick(self, session, side, price, size):
+        if self.crash:
+            raise KeyError("AKfake")
+        if side == "Buy":
+            return  # the price just changed, and the bid is still the old one
+        cheap = (price < self.params["low"]) != self.params["flip"]
+        if cheap and session.position <= 0:
+            session.market_order("Buy", self.params["size"])
+        elif not cheap and session.position > 0:
+            session.market_order("Sell", self.params["size"])
+
+    def on_update(self, session, order):
+        self.updates.append((order.update_time, str(order.status), str(order.order_side), Decimal(str(order.execute_price))))
+
+
+class Swings:
+    """The same for back_test_multi."""
+
+    def __init__(self):
+        self.params = dict(low=101)
+
+    def on_tick(self, sessions, name, side, price, size):
+        session = sessions[name]
+        if side == "Buy":
+            return
+        if price < 101 and session.position <= 0:
+            session.market_order("Buy", 1)
+        elif price >= 101 and session.position > 0:
+            session.market_order("Sell", 1)
+
+
+def quiet():
+    return contextlib.redirect_stderr(io.StringIO())
+
+
+class RunsTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        directory = tempfile.TemporaryDirectory(**(
+            dict(ignore_cleanup_errors=True) if os.name == "nt" and sys.version_info >= (3, 10) else {}))
+        cls.addClassCleanup(directory.cleanup)
+        cls.root = Path(directory.name)
+        set_data_root(str(cls.root))
+        fills = cls.root / "node_fills_by_block"
+        for day in range(DAYS):
+            folder = fills / str(day)
+            folder.mkdir(parents=True)
+            for hour in range(24):
+                lines = []
+                for i in range(12):
+                    time = (START + day * DAY + (hour * 3600 + i * 300) * SEC) // 1000
+                    events = []
+                    for n, coin in enumerate(("SOL", "ETH")):
+                        tid = day * 1000 + hour * 12 + i + n * 1_000_000
+                        fill = dict(coin=coin, px=str(price(day, hour)), sz="5", side="BA"[i % 2], time=time + n,
+                                    tid=tid, crossed=True, oid=tid)
+                        events += [["0xt", fill], ["0xm", dict(fill, crossed=False)]]
+                    lines.append(json.dumps(dict(local_time="", block_time="", block_number=i, events=events)))
+                (folder / str(hour)).write_text("\n".join(lines))
+        cls.exchange = Hyperliquid()
+        cls.sol = cls.exchange.open_market("SOL/USDC:USDC")
+        cls.eth = cls.exchange.open_market("ETH/USDC:USDC")
+        for market in (cls.sol, cls.eth):
+            assert {r["status"] for r in market.import_node_fills(str(fills))} == {"archived"}
+
+    def setUp(self):
+        if runs.path().exists():
+            runs.path().unlink()
+
+    def back_test(self, agent, days=(0, 2), **kwargs):
+        with quiet():
+            return Runner().back_test(exchange=self.exchange, market=self.sol, agent=agent,
+                                      start_time=START + days[0] * DAY, end_time=START + days[1] * DAY - 1, **kwargs)
+
+    def new_study(self, name="s", **kwargs):
+        return Study(name, **dict(dict(
+            exchange=self.exchange, market=self.sol, start=START, evaluate_from=START + 6 * DAY,
+            holdout_from=START + 11 * DAY, end=END - DAY), **kwargs))
+
+    def approved(self, s, **kwargs):
+        p = s.propose(**dict(dict(change="c", reason="r", tries=5, code=True,
+                                  params=dict(low=dict(min=100, max=105), size=[1], flip=[True, False])), **kwargs))
+        s.approve(p["id"], "yes")
+        return p["id"]
+
+    def test_the_log_and_the_history_tell_what_ran(self):
+        log = str(self.root / "one.log")
+        session = self.back_test(Swing(), log_file=log, note="first", evaluate_from=START + DAY)
+        info = session.run_info
+        self.assertEqual((info["mode"], info["note"], info["agent"]["name"]), ("back_test", "first", "Swing"))
+        self.assertEqual(info["agent"]["params"], dict(low=101, size=1, flip=False))
+        self.assertEqual(info["agent"]["file"], "test_runs.py")
+        self.assertEqual(len(info["agent"]["git"]["commit"]) if info["agent"]["git"] else 40, 40)
+        self.assertEqual(info["period"], [START, START + 2 * DAY])
+        market, = info["markets"]
+        self.assertEqual((market["data"]["days"], market["data"]["missing_days"]), (2, []))
+        self.assertEqual(len(market["data"]["fingerprint"]), 64)
+        self.assertEqual(market["maker_fee"], str(self.sol.config.maker_fee))
+        result = info["result"]
+        self.assertEqual((result["status"], result["error"]), ("completed", None))
+        self.assertEqual(Decimal(result["total_profit"]), session.total_profit)
+        self.assertEqual(result["trials"], dict(strategy=1, market=1, evaluate=1))
+        saved = Logger()
+        saved.restore(log)
+        self.assertEqual(saved.run_info, info)
+        self.assertEqual(session.log.run_info, info)
+        kept = runs.get_run(info["run_id"])
+        self.assertEqual(kept["result"]["markets"]["SOL/USDC:USDC"]["daily"], result["daily"])
+        self.assertEqual(runs.list_runs()[0]["run_id"], info["run_id"])
+
+    def test_the_valued_profit_matches_the_fills(self):
+        agent = Swing()
+        session = self.back_test(agent, days=(0, 3), evaluate_from=START + DAY)
+        result, fee = session.run_info["result"], self.sol.config.taker_fee
+        cash = position = peak = worst = Decimal(0)
+        fills = [(t, s, p) for t, status, s, p in agent.updates if status == "Filled"]
+        self.assertEqual(result["fills"], len(fills))
+        self.assertGreater(len(fills), 60)
+        by_day = {}
+        # Fills happen at trades, and the price changes with the hour, so every trade is checked.
+        for step in range(3 * 288):
+            now = START + step * 300 * SEC
+            for time, side, at in fills:
+                if time == now:
+                    sign = 1 if side == "Buy" else -1
+                    cash -= at * sign + at * fee
+                    position += sign
+            equity = cash + position * price(step // 288, step // 12 % 24)
+            peak = max(peak, equity)
+            worst = max(worst, peak - equity)
+            by_day[step // 288] = equity
+        self.assertEqual(Decimal(result["marked_profit"]), equity)
+        self.assertEqual(Decimal(result["max_drawdown"]), worst)
+        self.assertEqual([Decimal(row[1]) for row in result["daily"]], list(by_day.values()))
+        parts = result["periods"]
+        self.assertEqual(Decimal(parts["explore"]["marked_profit"]), by_day[0])
+        for key in ("marked_profit", "total_profit", "profit", "orders", "fills"):
+            total = sum(Decimal(str(parts[part][key])) for part in ("explore", "evaluate"))
+            self.assertEqual(total, Decimal(str(result[key])), key)
+        # Splitting the report changes no order.
+        other = Swing()
+        self.back_test(other, days=(0, 3), record=False)
+        self.assertEqual(agent.updates, other.updates)
+
+    def test_a_failed_run_keeps_its_status_but_not_the_message(self):
+        log = str(self.root / "failed.log")
+        with self.assertRaises(KeyError):
+            self.back_test(Swing(crash=True), log_file=log)
+        saved = Logger()
+        saved.restore(log)
+        self.assertEqual((saved.run_info["result"]["status"], saved.run_info["result"]["error"]), ("failed", "KeyError"))
+        self.assertEqual((runs.list_runs()[0]["status"], runs.list_runs()[0]["error"]), ("failed", "KeyError"))
+        self.assertNotIn(b"AKfake", Path(log).read_bytes() + runs.path().read_bytes())
+
+        class Stop(Swing):
+            def on_tick(self, *args):
+                raise KeyboardInterrupt
+        with self.assertRaises(KeyboardInterrupt):
+            self.back_test(Stop())
+        self.assertEqual(runs.list_runs()[0]["status"], "interrupted")
+
+    def test_settings_are_counted_once(self):
+        def trials(*args, **kwargs):
+            return self.back_test(*args, **kwargs).run_info["result"]["trials"]
+        self.assertEqual(trials(Swing())["strategy"], 1)
+        self.assertEqual(trials(Swing(), days=(1, 3))["strategy"], 1)  # the same setting again
+        self.assertEqual(trials(Swing(low=102))["strategy"], 2)
+        with self.assertRaises(KeyError):
+            self.back_test(Swing(low=103, crash=True))  # showed no result
+        self.assertIsNone(trials(Swing(low=104), record=False))
+        Renamed = type("Renamed", (Swing,), {"extra": 1})
+        renamed = Renamed()
+        self.assertEqual(trials(renamed), dict(strategy=1, market=3, evaluate=None))
+        self.assertEqual(trials(Swing(), days=(5, 6))["market"], 1)  # other data
+        a, b = (r["run_id"] for r in runs.list_runs(agent="Swing")[-1:] + runs.list_runs(agent="Swing")[-3:-2])
+        compared = runs.compare_runs(a, b)
+        self.assertEqual((compared["not_comparable"], compared["params"]), ([], dict(low=[101, 102])))
+        self.assertEqual(compared["candidate_minus_base"]["SOL/USDC:USDC"]["orders"], "0")
+        self.assertIn("period", runs.compare_runs(a, runs.list_runs()[0]["run_id"])["not_comparable"])
+
+    def test_several_processes_write_at_once(self):
+        code = ("from rbot import runs, set_data_root; import json, sys; set_data_root(sys.argv[1])\n"
+                "for i in range(20):\n"
+                "    run = '%s-%d' % (sys.argv[2], i)\n"
+                "    runs.start(json.dumps(dict(run_id=run, started_at='', mode='back_test', period=[1, 2], note=None,\n"
+                "        agent=dict(name='a', params=dict(i=run)), fill_model=None, settings=dict(evaluate_from=None),\n"
+                "        markets=[dict(exchange='x', production=True, category='c', symbol='s', maker_fee='0',\n"
+                "                      taker_fee='0', market_order_price_slip='0')])))\n"
+                "    runs.finish(run, json.dumps(dict(status='completed')))\n")
+        jobs = [subprocess.Popen([sys.executable, "-I", "-c", code, str(self.root), str(n)], stderr=subprocess.PIPE)
+                for n in range(4)]
+        for job in jobs:
+            self.assertEqual((job.communicate()[1], job.returncode)[1], 0)
+        with sqlite3.connect(str(runs.path())) as db:
+            self.assertEqual(db.execute("SELECT count(*), count(DISTINCT config) FROM runs WHERE status='completed'")
+                             .fetchone(), (80, 80))
+
+    def test_a_broken_history_does_not_change_the_run(self):
+        good = Swing()
+        self.back_test(good)
+        runs.path().write_bytes(b"no database" * 100)
+        bad = Swing()
+        self.assertIsNone(self.back_test(bad).run_info["result"].get("trials"))
+        self.assertEqual(good.updates, bad.updates)
+
+    def test_every_market_has_its_own_record(self):
+        markets = {"SOL": (self.exchange, self.sol), "ETH": (self.exchange, self.eth)}
+        with quiet():
+            sessions = Runner().back_test_multi(markets=markets, agent=Swings(), start_time=START,
+                                                end_time=START + 2 * DAY, log_file=str(self.root / "multi.log"),
+                                                evaluate_from=START + DAY, order_latency_ms=250)
+        for name, session in sessions.items():
+            saved = Logger()
+            saved.restore(str(self.root / ("multi-%s.log" % name)))
+            info = saved.run_info
+            self.assertEqual(info, session.run_info)
+            self.assertEqual((info["market"], len(info["markets"])), (name, 2))
+            self.assertEqual(info["fill_model"]["order_latency_ms"], 250)
+            self.assertEqual(Decimal(info["result"]["total_profit"]), session.total_profit)
+            self.assertGreater(info["result"]["periods"]["evaluate"]["fills"], 0)
+        self.assertEqual(len(runs.list_runs()), 1)
+        self.assertEqual(set(runs.list_runs()[0]["markets"]), {"SOL", "ETH"})
+
+    def test_a_study_needs_approval_and_stays_in_scope(self):
+        s = self.new_study()
+        with quiet():
+            with self.assertRaisesRegex(PermissionError, "no approved proposal"):
+                s.run(Swing())
+            proposal = s.propose("lower the limit", "it buys too late", 2, params=dict(low=[101, 102], size=[1], flip=[False]),
+                                 code=True)
+            self.assertIn("lower the limit", proposal["text"])
+            with self.assertRaises(PermissionError):
+                s.run(Swing())  # proposed only
+            with self.assertRaisesRegex(ValueError, "quote"):
+                s.approve(proposal["id"], " ")
+            s.approve(proposal["id"], "yes, try it")
+            with self.assertRaisesRegex(PermissionError, "low=103"):
+                s.run(Swing(low=103))
+            self.assertEqual(runs.list_runs(), [])
+            s.run(Swing())
+            s.run(Swing())  # a repeat uses no try
+            s.run(Swing(low=102))
+            narrow = s.propose("higher limits", "r", 2, params=dict(low=dict(min=103, max=104)))
+            with self.assertRaisesRegex(PermissionError, "tries are used"):
+                s.run(Swing(low=103))
+            s.approve(narrow["id"], "ok")
+
+            class Other(Swing):
+                def on_tick(self, *args):
+                    super().on_tick(*args)
+            with self.assertRaisesRegex(PermissionError, "the code is new"):
+                s.run(Other(low=103))
+            with self.assertRaisesRegex(PermissionError, "size=2"):
+                s.run(Swing(low=103, size=2))
+            s.run(Swing(low=103))
+            s.reject(narrow["id"], "stop")
+            with self.assertRaises(PermissionError):
+                s.run(Swing(low=104))
+        report = s.report()
+        self.assertEqual([(p["state"], p["used"], p["user_words"]) for p in report["proposals"]],
+                         [("approved", 2, "yes, try it"), ("rejected", 1, "stop")])
+        self.assertEqual((report["trials"], len(report["candidates"])), (3, 3))
+
+    def test_a_study_from_the_first_try_to_the_holdout(self):
+        s = self.new_study()
+        self.approved(s)
+        with quiet():
+            bad = s.run(Swing(flip=True))
+            self.assertFalse(bad["passes"] or bad["checks"]["explore_profit"])
+            self.assertIn("No candidate passes", bad["next_step"])
+            good = s.run(Swing(), note="buy low")
+            self.assertTrue(good["passes"], good)
+            self.assertEqual((good["explore"]["days"], good["evaluate"]["days"], good["trials"]), (6, 5, 2))
+            self.assertIn("final()", good["next_step"])
+            # Nobody else may look at the holdout, recorded or not.
+            for record in (True, False):
+                with self.assertRaisesRegex(ValueError, "holds back"):
+                    self.back_test(Swing(), days=(10, 12), record=record)
+            self.back_test(Swing(), days=(9, 11))
+            for agent, words, error in ((Swing(), "", PermissionError), (Swing(low=105), "yes", ValueError),
+                                        (Swing(flip=True), "yes", ValueError)):
+                with self.assertRaises(error):
+                    s.final(agent, words)
+            final = s.final(Swing(), "yes, open it")
+            self.assertTrue(final["held_up"])
+            self.assertEqual(final["days"], 3)
+            self.assertEqual(s.final(Swing(), "again")["profit"], final["profit"])
+            s.run(Swing(low=102))
+            with self.assertRaisesRegex(ValueError, "another candidate"):
+                s.final(Swing(low=102), "yes")
+        report = s.report()
+        self.assertIn("dry_run", report["next_step"])
+        self.assertEqual((report["holdout"]["state"], report["holdout"]["settings_that_saw_it"]), ("used", 1))
+        json.dumps(report, allow_nan=False)
+        with self.assertRaisesRegex(ValueError, "exists with another"):
+            self.new_study(max_trials=500)
+        self.assertEqual(self.new_study().report(), report)
+
+    def test_a_study_ends_and_can_be_given_up(self):
+        s = self.new_study(max_trials=2, require_approval=False)
+        with quiet():
+            s.run(Swing(flip=True))
+            last = s.run(Swing(flip=True, low=102))
+            self.assertIn("did not work", last["next_step"])
+            with self.assertRaisesRegex(ValueError, "tries of study"):
+                s.run(Swing(flip=True, low=103))
+            study.release("s")
+            self.back_test(Swing(), days=(10, 12))
+            with self.assertRaises(ValueError):
+                study.release("s")
+        with self.assertRaisesRegex(ValueError, "lacks"):
+            self.new_study("early", start=START - DAY)
+        self.assertEqual(study.luck(1, 30), 0)
+        self.assertAlmostEqual(study.luck(100, 100), 0.2531, 3)  # expected maximum of 100 normal values: 2.5
+
+    def test_a_study_on_two_markets(self):
+        markets = {"SOL": (self.exchange, self.sol), "ETH": (self.exchange, self.eth)}
+        s = self.new_study(exchange=None, market=None, markets=markets, order_latency_ms=0, require_approval=False)
+        with quiet():
+            row = s.run(Swings())
+        self.assertTrue(row["passes"], row)
+        info = runs.get_run(row["run_ids"][0])
+        total = sum(Decimal(m["marked_profit"]) for m in info["result"]["markets"].values())
+        self.assertEqual(Decimal(row["explore"]["profit"]) + Decimal(row["evaluate"]["profit"]), total)
+
+    def test_ai_tools_read_the_same_history(self):
+        from rbot.ai.capabilities import get_capabilities
+        from rbot.ai.research import compare_runs, get_study, list_runs
+        self.assertEqual(list_runs(source="runner")["items"], [])
+        self.assertEqual(get_study(), dict(schema_version=1, items=[]))
+        s = self.new_study()
+        self.approved(s)
+        with quiet():
+            s.run(Swing())
+            s.run(Swing(low=102))
+        items = list_runs(source="runner", limit=1)
+        self.assertEqual((items["next_offset"], items["items"][0]["trials"]["market"]), (1, 2))
+        ids = [r["run_id"] for r in list_runs(source="runner")["items"]]
+        self.assertEqual(compare_runs(ids[1], ids[0])["trials_now"]["candidate"]["market"], 2)
+        self.assertEqual(compare_runs(ids[0], "f" * 64)["status"], "INCOMPARABLE")
+        self.assertEqual(get_study("s")["trials"], 2)
+        self.assertEqual(get_study()["items"][0]["name"], "s")
+        topic = get_capabilities("improve_strategy")
+        self.assertIn("Never approve for the user", " ".join(topic["steps"]))
+        compile(topic["example"], "example_study.py", "exec")
+
+    def test_the_example_strategy_decides_on_a_thin_market(self):
+        # One trade in five minutes: most minutes have no bar. The price changes every hour.
+        from rbot.ai.capabilities import get_capabilities
+        source = get_capabilities("improve_strategy")["example"]
+        example = {}
+        exec(re.search(r"class BreakoutAgent:.*?(?=\ndef main)", source, re.S).group(), example)
+        orders = []
+
+        class Watched(example["BreakoutAgent"]):
+            def on_update(self, session, order):
+                orders.append((order.create_time - START) / (60 * SEC))
+
+        self.back_test(Watched(dict(bars=30, size="1")), days=(0, 1))
+        self.assertEqual(len(orders), 23)  # at every change of the price
+        self.assertGreaterEqual(orders[0], 30)
+
+
+if __name__ == "__main__":
+    warnings.simplefilter("error", ResourceWarning)
+    unittest.main()

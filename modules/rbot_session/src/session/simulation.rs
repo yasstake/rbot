@@ -50,7 +50,22 @@ impl Session {
 
     /// Move the clock without a trade of this market, e.g. when another market traded.
     pub(crate) fn advance_time(&mut self, now: MicroSec) {
+        self.reach(now);
         self.current_timestamp = self.current_timestamp.max(now);
+    }
+
+    /// The rules that decide simulated fills. Null when the exchange decides.
+    pub(crate) fn describe_fills(&self) -> serde_json::Value {
+        if self.execute_mode == ExecuteMode::Real {
+            return serde_json::Value::Null;
+        }
+        let (latency, cap, age) = self.simulation.as_ref()
+            .map_or((0, false, 0), |s| (s.latency, s.cap_to_trade_volume, s.max_price_age));
+        serde_json::json!({
+            "order_latency_ms": latency / 1000,
+            "cap_to_trade_volume": cap,
+            "max_price_age_sec": age as f64 / 1e6,
+        })
     }
 
     pub(super) fn delays_fills(&self) -> bool {

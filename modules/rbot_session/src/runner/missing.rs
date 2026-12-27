@@ -61,12 +61,13 @@ pub(super) fn how_to_download(market: &Bound<PyAny>, days: &[MicroSec]) -> anyho
         rbot_lib::db::get_data_root(), config.unified_symbol))
 }
 
-/// `back_test` replays what is stored. Warn when that is less than the user asked for.
+/// `back_test` replays what is stored. Warn when that is less than the user asked for, and
+/// return the days that are missing.
 pub(super) fn check_period(market: &Bound<PyAny>, start: MicroSec, end: MicroSec, execute_time: i64)
-    -> anyhow::Result<()>
+    -> anyhow::Result<Vec<MicroSec>>
 {
     if !market.hasattr("archive_dates")? {
-        return Ok(());
+        return Ok(vec![]);
     }
     let held: Vec<MicroSec> = match market.call_method1("archive_dates", (0, 0)) {
         Ok(days) => days.extract()?,
@@ -98,5 +99,5 @@ pub(super) fn check_period(market: &Bound<PyAny>, start: MicroSec, end: MicroSec
         PyErr::warn(market.py(), &market.py().get_type::<pyo3::exceptions::PyUserWarning>(),
             &std::ffi::CString::new(text)?, 1)?;
     }
-    Ok(())
+    Ok(missing)
 }

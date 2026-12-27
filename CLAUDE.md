@@ -93,6 +93,9 @@ pytest -v test/
 - **Runner**: Orchestrates session execution across different modes (back test / dry run / real run)
 - **Multi-market back test**: `Runner.back_test_multi` (`modules/rbot_session/src/runner/multi.rs`, fill model in `session/simulation.rs`, see `doc/multi-market-backtest.md`). Agents get a dict of sessions. A `Session` without a `Simulation` must keep the `back_test` behaviour
 - **Multi-market dry run**: `Runner.dry_run_multi` (`runner/multi/live.rs`, see `doc/multi-market-dry-run.md`) feeds live trades from `MARKET_HUB.subscribe_markets` to the same callbacks and fill model as `back_test_multi` (`multi_trade` / `multi_clock` in `multi.rs`). Change shared behaviour there, not in one of the two sources. No real orders
+- **Run records** (`doc/run-records.md`): `runner/record.rs` writes `meta` (first line) and `result` (last line) to the log of every session, in all run modes. `runner/run_info.py` (embedded) describes the agent: never record secrets, source text or exception messages there. `session/performance.rs` values open positions and must only measure. Never add a new `LogMessage` variant, because older versions cannot read such logs; add a field to `LogRecord`
+- **Run history** (`python/rbot/runs.py`): owns `runs.sqlite` in the data root and counts tried settings. `Runner` calls `check_holdout`, `start` and `finish`. A failure there is a warning, except for a locked holdout. Pass `record=False` for runs that are not the user's (`worker.py`)
+- **Study** (`python/rbot/study.py`): explore / evaluate / locked holdout, proposals the user must approve, and the try limit. The AI may propose freely, but `run` and `final` need the user's yes. Keep the steps in `capabilities.py` (`IMPROVE_STRATEGY`) and `example_study.py` in line with it
 - **UDP relay**: `Runner.start_proxy` multicasts live data to `client=True` processes on the loopback interface only (`modules/rbot_lib/src/net/udp.rs`)
 - **Logger**: Stores execution results in Polars DataFrames for analysis
 
@@ -140,7 +143,7 @@ Each market directory contains the files below;
 - Exchange-specific tests in subdirectories (`binance_test/`, `bybit_test/`, etc.)
 - Integration tests in `test/00_suite/`
 - Tests of live runs publish to `MARKET_HUB` without a network and take `one_at_a_time()` (`runner.rs`), because they depend on time
-- Offline Python checks run by CI in `test/offline/` (wheel, recovery, multi-market back test, AI/MCP, new-exchange template)
+- Offline Python checks run by CI in `test/offline/` (wheel, recovery, multi-market back test, run records and studies, AI/MCP, new-exchange template)
 - CI (`.github/workflows/offline-tests.yml`) runs `cargo test --workspace` and `cargo clippy --workspace --all-targets` (clippy errors fail, warnings pass)
 - Manual testing notebooks in `test/manual/`
 

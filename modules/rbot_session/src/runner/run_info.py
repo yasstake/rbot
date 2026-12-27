@@ -1,0 +1,268 @@
+"""Describe an agent and its environment as JSON for the log of a run.
+
+Runs before every run, so nothing here may change the agent, and what cannot be read is None
+instead of a guess. Values that look like secrets are masked.
+"""
+import dataclasses
+import hashlib
+import json
+import math
+import numbers
+import os
+import platform
+import re
+import subprocess
+import sys
+import time
+import types
+import uuid
+from decimal import Decimal
+from enum import Enum
+
+MAX_TEXT = 200
+MAX_ITEMS = 100
+MAX_DEPTH = 4
+MASK = "***"
+SECRET_NAME = re.compile(r"key|secret|token|passw|passphrase|credential|private|auth|mnemonic|seed_?phrase", re.I)
+CALLBACKS = ("on_init", "on_clock", "on_tick", "on_update", "on_account_update", "on_backtest_trade")
+_git_seen = {}
+
+
+class Unrecorded(Exception):
+    """The value is no plain setting, such as a model or a data frame."""
+
+
+def secret_values():
+    """API keys of this process. A setting may hold one under a harmless name."""
+    return {v for k, v in os.environ.items() if SECRET_NAME.search(k) and 8 <= len(v)}
+
+
+def plain(value, secrets, depth=0):
+    if value is None or isinstance(value, bool):
+        return value
+    if isinstance(value, Enum):
+        return plain(value.value, secrets, depth)
+    if isinstance(value, str):
+        if any(secret in value for secret in secrets):
+            return MASK
+        return value.encode("utf-8", "replace").decode()[:MAX_TEXT]
+    if isinstance(value, Decimal):
+        return str(value)
+    if isinstance(value, numbers.Integral):
+        value = int(value)
+        return value if abs(value) < 2 ** 63 else str(value)
+    if isinstance(value, numbers.Real):
+        value = float(value)
+        return value if math.isfinite(value) else str(value)
+    if MAX_DEPTH <= depth:
+        raise Unrecorded
+    if dataclasses.is_dataclass(value) and not isinstance(value, type):
+        value = {f.name: getattr(value, f.name) for f in dataclasses.fields(value)}
+    if isinstance(value, dict) and len(value) <= MAX_ITEMS:
+        return {str(k)[:MAX_TEXT]: MASK if SECRET_NAME.search(str(k)) else plain(v, secrets, depth + 1)
+                for k, v in value.items()}
+    if isinstance(value, (list, tuple)) and len(value) <= MAX_ITEMS:
+        return [plain(v, secrets, depth + 1) for v in value]
+    raise Unrecorded
+
+
+def attributes(agent):
+    """Public attributes of the agent that hold data, with the defaults of its classes."""
+    found = {}
+    if not isinstance(agent, types.ModuleType):
+        for cls in reversed(type(agent).__mro__[:-1]):
+            found.update(vars(cls))
+    found.update(getattr(agent, "__dict__", {}))
+    skip = (type, types.ModuleType, property, staticmethod, classmethod, types.MemberDescriptorType,
+            types.GetSetDescriptorType)
+    return {k: v for k, v in found.items()
+            if not k.startswith("_") and k != "params" and not callable(v) and not isinstance(v, skip)}
+
+
+def parameters(agent):
+    secrets = secret_values()
+    declared = getattr(agent, "params", None)
+    source = "attributes"
+    if declared is not None and not callable(declared):
+        source = "params"
+        if dataclasses.is_dataclass(declared):
+            declared = {f.name: getattr(declared, f.name) for f in dataclasses.fields(declared)}
+        elif not isinstance(declared, dict):
+            declared = {k: v for k, v in getattr(declared, "__dict__", {}).items() if not k.startswith("_")}
+    else:
+        declared = attributes(agent)
+    values, unrecorded = {}, []
+    for name, value in declared.items():
+        name = str(name)[:MAX_TEXT]
+        if SECRET_NAME.search(name):
+            values[name] = MASK
+            continue
+        try:
+            values[name] = plain(value, secrets)
+        except Exception:
+            unrecorded.append(name)
+    return dict(params=values, params_from=source, params_unrecorded=sorted(unrecorded))
+
+
+def class_functions(cls):
+    """Python functions of a class with their names, those of its base classes included."""
+    found = []
+    for base in cls.__mro__[:-1]:
+        for name, value in vars(base).items():
+            members = (value.fget, value.fset) if isinstance(value, property) else (value,)
+            for member in members:
+                member = getattr(member, "__func__", member)
+                if isinstance(member, types.FunctionType):
+                    found.append((base.__qualname__ + "." + name, member))
+    return found
+
+
+def functions(agent):
+    found = [] if isinstance(agent, types.ModuleType) else class_functions(type(agent))
+    for name in CALLBACKS:  # a module, or callbacks set on the object itself
+        member = getattr(agent, "__dict__", {}).get(name)
+        member = getattr(member, "__func__", member)
+        if isinstance(member, types.FunctionType):
+            found.append((name, member))
+    return found
+
+
+def constant(value):
+    if isinstance(value, types.CodeType):
+        return code(value)
+    if isinstance(value, tuple):
+        return [constant(v) for v in value]
+    if isinstance(value, frozenset):  # its order differs between processes
+        return sorted(repr(v) for v in value)
+    return repr(value)
+
+
+def code(c):
+    return [c.co_code.hex(), [constant(v) for v in c.co_consts], c.co_names, c.co_varnames]
+
+
+def setting(name, value):
+    if SECRET_NAME.search(name):
+        return MASK
+    try:
+        return plain(value, secret_values())
+    except Exception:
+        return type(value).__name__
+
+
+def installed(path):
+    """Library code, which the strategy uses but does not consist of."""
+    path = os.path.abspath(path)
+    return "site-packages" in path or any(path.startswith(os.path.join(root, ""))
+                                          for root in {sys.prefix, sys.base_prefix, sys.exec_prefix})
+
+
+def names(c):
+    """Global names a code object may use, those of its nested functions included."""
+    found = set(c.co_names)
+    for value in c.co_consts:
+        if isinstance(value, types.CodeType):
+            found |= names(value)
+    return found
+
+
+def loaded_code(agent, found):
+    """Hash of the code that runs: the callbacks, and the helpers and module constants they use.
+    Works in a notebook too. Comments and formatting do not change it, another Python version does."""
+    if not found:
+        return None
+    # Class attributes too, because declared params need not contain them.
+    parts = {} if isinstance(agent, types.ModuleType) else {
+        base.__qualname__ + "." + k: setting(k, v) for base in type(agent).__mro__[:-1]
+        for k, v in vars(base).items() if not k.startswith("__") and not callable(v)
+        and not isinstance(v, (property, staticmethod, classmethod, types.MemberDescriptorType, types.GetSetDescriptorType))}
+    todo, seen = list(found), set()
+    while todo and len(seen) < 2000:
+        name, function = todo.pop()
+        if (name, id(function)) in seen:
+            continue
+        seen.add((name, id(function)))
+        cells = [c.cell_contents for c in function.__closure__ or () if c != types.CellType()]
+        parts[name] = [code(function.__code__),
+                       [setting("", v) for v in (function.__defaults__ or (), function.__kwdefaults__, cells)]]
+        for used in sorted(names(function.__code__)):
+            if used not in function.__globals__:
+                continue
+            value = function.__globals__[used]
+            where = "%s:%s" % (function.__module__, used)
+            if isinstance(value, types.FunctionType):
+                if not installed(value.__code__.co_filename):
+                    todo.append((value.__module__ + ":" + value.__qualname__, value))
+            elif isinstance(value, type):
+                todo += [(value.__module__ + ":" + n, f) for n, f in class_functions(value)
+                         if not installed(f.__code__.co_filename)]
+            elif isinstance(value, types.ModuleType):
+                path = getattr(value, "__file__", None)
+                if path and not installed(path):
+                    parts[where] = file_hash(path)
+            elif not callable(value):
+                parts[where] = setting(used, value)
+    return hashlib.sha256(json.dumps(parts, sort_keys=True).encode()).hexdigest()
+
+
+def file_hash(path):
+    try:
+        with open(path, "rb") as file:
+            return hashlib.sha256(file.read()).hexdigest()
+    except (OSError, TypeError, ValueError):
+        return None
+
+
+def git(folder, *args):
+    flags = dict(creationflags=subprocess.CREATE_NO_WINDOW) if os.name == "nt" else {}
+    env = dict(os.environ, GIT_OPTIONAL_LOCKS="0")
+    return subprocess.run(["git", "-C", folder, *args], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                          stderr=subprocess.DEVNULL, env=env, timeout=2, **flags)
+
+
+def git_state(path, digest):
+    """Commit of the strategy file, and whether anything differs from it."""
+    if path is None:
+        return None
+    seen = _git_seen.get((path, digest))
+    if seen and time.monotonic() - seen[0] < 60:  # many runs in a row
+        return seen[1]
+    state = None
+    try:
+        folder, name = os.path.split(path)
+        head = git(folder, "rev-parse", "HEAD")
+        if head.returncode == 0:
+            changed = git(folder, "status", "--porcelain", "--untracked-files=no")
+            tracked = git(folder, "ls-files", "--error-unmatch", "--", name)
+            state = dict(commit=head.stdout.decode().strip(), file_tracked=tracked.returncode == 0,
+                         uncommitted_changes=bool(changed.stdout.strip()) if changed.returncode == 0 else None)
+    except (OSError, subprocess.SubprocessError):
+        pass
+    _git_seen[path, digest] = (time.monotonic(), state)
+    return state
+
+
+def describe_agent(agent):
+    module = agent if isinstance(agent, types.ModuleType) else sys.modules.get(type(agent).__module__)
+    found = functions(agent)
+    path = getattr(module, "__file__", None)
+    path = os.path.abspath(path) if isinstance(path, str) else None
+    digest = file_hash(path) if path else None
+    if digest is None:
+        path = None  # a notebook, or code without a file
+    name = module.__name__ if module is agent else type(agent).__name__
+    return dict(name=name, file=os.path.basename(path) if path else None, file_sha256=digest,
+                code_sha256=loaded_code(agent, found), git=git_state(path, digest), **parameters(agent))
+
+
+def describe(agent):
+    try:
+        about = describe_agent(agent)
+    except Exception as error:  # a strange agent must not stop its run
+        about = dict(name=type(agent).__name__, unreadable=type(error).__name__)
+    rbot = sys.modules.get("rbot")
+    return json.dumps(dict(
+        run_id=uuid.uuid4().hex,
+        agent=about,
+        environment=dict(rbot=getattr(rbot, "__version__", None), python=platform.python_version(),
+                         os=sys.platform, machine=platform.machine())), allow_nan=False)

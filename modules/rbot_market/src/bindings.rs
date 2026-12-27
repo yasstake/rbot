@@ -353,6 +353,11 @@ macro_rules! python_market {
                 MarketImpl::archive_dates(self, time_from, time_to)
             }
 
+            /// Identifies the archive files between the two times by name, size and file end.
+            fn archive_fingerprint(&mut self, time_from: MicroSec, time_to: MicroSec) -> anyhow::Result<String> {
+                MarketImpl::archive_fingerprint(self, time_from, time_to)
+            }
+
             fn open_backtest_channel(
                 &mut self,
                 time_from: MicroSec,

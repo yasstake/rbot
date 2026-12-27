@@ -76,6 +76,12 @@ class Local(unittest.TestCase):
         self.assertIsNone(compare_runs(run,run)["first_order_difference"])
         capped = evaluate_strategy_plan(dict(plan,max_buy_pct=33))
         self.assertEqual(capped["results"]["evaluate"]["candidate"]["order_count"],0)
+        self.assertEqual(capped["trials"]["evaluated_plans"],3)
+        # A failed run shows no result and is no try, but it stays visible.
+        failed = evaluate_strategy_plan(dict(plan,capital="1"))
+        self.assertEqual((failed["reason"],failed["trials"]["evaluated_plans"]),("INSUFFICIENT_SIMULATED_CAPITAL",3))
+        self.assertEqual([r["reason"] for r in list_runs()["failed_attempts"]],["INSUFFICIENT_SIMULATED_CAPITAL"])
+        self.assertEqual(list_runs(source="runner")["items"],[])  # built-in runs are not counted twice
 
     def test_two_venues(self):
         from decimal import Decimal
@@ -885,7 +891,7 @@ class Local(unittest.TestCase):
         for venue in ("bitbank", "binance"):
             folder, name = archive("BTC/JPY", venue)
             folder.mkdir(parents=True)
-            for day in range(2):
+            for day in range(3):
                 # Every 30 s. Bitbank is 0.5% higher during minutes 30-34 of every hour.
                 rows = range(2880)
                 prices = [15_000_000.*(1.005 if venue == "bitbank" and i//2 % 60 in range(30, 35) else 1)
@@ -914,8 +920,17 @@ class Local(unittest.TestCase):
         agent.on_tick(book, "bitbank", "Buy", 101., 1.)
         self.assertEqual((len(sent), agent.side), (4, 1))
         self.assertIsInstance(SIZE, Decimal)
-        self.assertEqual(set(EXAMPLES), {"single_market_backtest", "multi_market_backtest"})
-        for topic in EXAMPLES:
+        self.assertEqual(set(EXAMPLES), {"single_market_backtest", "multi_market_backtest", "improve_strategy"})
+        path = os.path.join(self.tmp.name, "study.py")
+        with open(path, "w", encoding="utf-8") as file:
+            file.write(get_capabilities("improve_strategy")["example"])
+        for words, expected in (([], "Tries: up to 1"), (["yes, go ahead"], '"trials": 1')):
+            done = subprocess.run([sys.executable, "-I", path, "2025-01-03", "2025-01-04", "2025-01-05", "2025-01-05",
+                                   *words], timeout=120, capture_output=True, text=True,
+                                  env=dict(os.environ, RBOT_DB_ROOT=self.tmp.name))
+            self.assertEqual(done.returncode, 0, done.stderr)
+            self.assertIn(expected, done.stdout)
+        for topic in ("single_market_backtest", "multi_market_backtest"):
             with self.subTest(topic=topic):
                 # Run the text an AI receives, as a script of its own.
                 path = os.path.join(self.tmp.name, topic + ".py")

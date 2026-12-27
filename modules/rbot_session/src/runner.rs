@@ -24,6 +24,8 @@ use rbot_server::start_board_server;
 
 mod missing;
 mod multi;
+mod record;
+pub use record::describe_agent;
 
 /// Live runs in tests depend on time, and `run` keeps the GIL while it waits.
 #[cfg(test)]
@@ -84,6 +86,7 @@ pub struct Runner {
     symbol: String,
 
     feed_stats: std::collections::BTreeMap<String, multi::FeedStats>,
+    record: record::Record,
 }
 
 #[pymethods]
@@ -121,6 +124,7 @@ impl Runner {
             category: "".to_string(),
             symbol: "".to_string(),
             feed_stats: Default::default(),
+            record: Default::default(),
         }
     }
 
@@ -167,7 +171,17 @@ impl Runner {
     ///
     /// `execute_time` stops after that many seconds of data (0: no limit). `log_file` saves the
     /// session log, and an existing one is renamed, not overwritten. `catalog_version` fails if the embedded market catalog is another one.
-    #[pyo3(signature = (*, exchange, market, agent, start_time=0, end_time=0, execute_time=0, verbose=false, log_memory=true, log_file=None, catalog_version=None))]
+    ///
+    /// `session.run_info` tells what ran: code hash and parameters of the agent (`agent.params`,
+    /// or its public number, text and bool attributes), data, fill model and `result` with
+    /// `marked_profit` (open position valued at the last trade), `max_drawdown` and `daily`.
+    /// `evaluate_from` (UTC us) also reports the time before and after it apart in
+    /// `result["periods"]`. Choose settings with `explore` and use `evaluate` only to check them.
+    ///
+    /// Every run is kept in the data folder unless `record=False`, with your `note`, so that
+    /// `rbot.runs` can count how many settings were tried on the same data. The more were
+    /// tried, the more likely the best result is luck. `rbot.Study` manages such a search.
+    #[pyo3(signature = (*, exchange, market, agent, start_time=0, end_time=0, execute_time=0, verbose=false, log_memory=true, log_file=None, catalog_version=None, evaluate_from=0, record=true, note=None))]
     pub fn back_test(
         &mut self,
         exchange: &Bound<PyAny>,
@@ -180,6 +194,9 @@ impl Runner {
         log_memory: bool,
         log_file: Option<String>,
         catalog_version: Option<&str>,
+        evaluate_from: MicroSec,
+        record: bool,
+        note: Option<String>,
     ) -> anyhow::Result<Py<Session>> {
         if let Some(expected) = catalog_version {
             let actual = rbot_lib::common::catalog_version();
@@ -192,7 +209,11 @@ impl Runner {
         self.update_market_info(market)?;
         self.update_agent_info(agent)?;
         self.check_requirements(exchange, agent, false, true)?;
-        missing::check_period(market, start_time, end_time, execute_time)?;
+        self.record = record::Record::new(record, note);
+        self.record.set_period(start_time, end_time, evaluate_from)?;
+        let missing = missing::check_period(market, start_time, end_time, execute_time)?;
+        self.record.add_stored(market, start_time, end_time, missing);
+        self.record.whole_days(execute_time)?;
 
         let (start_time, end_time, receiver) =
             Self::open_backtest_receiver(market, start_time, end_time)?;
@@ -245,9 +266,12 @@ impl Runner {
     /// market whose last trade is older (0: off). See also `session.price_age_sec`.
     /// Set `order_latency_ms=0, cap_to_trade_volume=False` for the fills of `back_test`.
     ///
+    /// `log_file` saves one log for each market: "run.log" becomes "run-<name>.log". Each session
+    /// has its own `run_info`. See `back_test` for it and for `evaluate_from`, `record` and `note`.
+    ///
     /// Not reproduced: order book depth, queue position, market impact, rejected balances,
     /// transfers between exchanges, funding, borrowing and currency conversion.
-    #[pyo3(signature = (*, markets, agent, start_time, end_time, execute_time=0, verbose=false, log_memory=true, order_latency_ms=100, cap_to_trade_volume=true, max_price_age_sec=0.0, catalog_version=None))]
+    #[pyo3(signature = (*, markets, agent, start_time, end_time, execute_time=0, verbose=false, log_memory=true, order_latency_ms=100, cap_to_trade_volume=true, max_price_age_sec=0.0, catalog_version=None, log_file=None, evaluate_from=0, record=true, note=None))]
     #[allow(clippy::too_many_arguments)]
     pub fn back_test_multi(
         &mut self,
@@ -262,13 +286,19 @@ impl Runner {
         cap_to_trade_volume: bool,
         max_price_age_sec: f64,
         catalog_version: Option<&str>,
+        log_file: Option<String>,
+        evaluate_from: MicroSec,
+        record: bool,
+        note: Option<String>,
     ) -> anyhow::Result<Py<pyo3::types::PyDict>> {
         if let Some(expected) = catalog_version {
             let actual = rbot_lib::common::catalog_version();
             anyhow::ensure!(expected == actual, "catalog version mismatch (expected {expected}, embedded {actual})");
         }
         let simulation = multi::simulation(order_latency_ms, cap_to_trade_volume, max_price_age_sec)?;
-        self.run_multi(markets, agent, start_time, end_time, execute_time, verbose, log_memory, simulation)
+        self.record = record::Record::new(record, note);
+        self.record.set_period(start_time, end_time, evaluate_from)?;
+        self.run_multi(markets, agent, start_time, end_time, execute_time, verbose, log_memory, log_file, simulation)
     }
 
     /// Run one agent on several live markets with simulated orders. Needs a network connection.
@@ -293,8 +323,9 @@ impl Runner {
     /// - While a market is disconnected `session.stream_ready` is False and new orders raise
     ///   `ValueError`. Trades missed then cannot fill orders.
     ///
+    /// `log_file`, `record` and `note` are those of `back_test_multi`.
     /// `runner.feed_stats` then tells the delay, late trades and outages of each market.
-    #[pyo3(signature = (*, markets, agent, execute_time=0, order_latency_ms=100, cap_to_trade_volume=true, max_price_age_sec=0.0, clock_delay_ms=500, no_download=false, verbose=true, log_memory=true))]
+    #[pyo3(signature = (*, markets, agent, execute_time=0, order_latency_ms=100, cap_to_trade_volume=true, max_price_age_sec=0.0, clock_delay_ms=500, no_download=false, verbose=true, log_memory=true, log_file=None, record=true, note=None))]
     #[allow(clippy::too_many_arguments)]
     pub fn dry_run_multi(
         &mut self,
@@ -308,11 +339,15 @@ impl Runner {
         no_download: bool,
         verbose: bool,
         log_memory: bool,
+        log_file: Option<String>,
+        record: bool,
+        note: Option<String>,
     ) -> anyhow::Result<Py<pyo3::types::PyDict>> {
         anyhow::ensure!(0 <= execute_time, "execute_time must be 0 (no limit) or positive");
         anyhow::ensure!((0..=60_000).contains(&clock_delay_ms), "clock_delay_ms must be between 0 and 60000");
         let simulation = multi::simulation(order_latency_ms, cap_to_trade_volume, max_price_age_sec)?;
-        self.run_multi_live(markets, agent, execute_time, verbose, log_memory, no_download,
+        self.record = record::Record::new(record, note);
+        self.run_multi_live(markets, agent, execute_time, verbose, log_memory, log_file, no_download,
             clock_delay_ms * 1000, order_latency_ms * 1000, simulation)
     }
 
@@ -333,8 +368,9 @@ impl Runner {
     /// Takes the same agent as `back_test`. Downloads recent trades first unless `no_download`.
     /// `execute_time` stops after that many seconds (0: no limit). `client` reads the market
     /// data from a process running `start_proxy` instead of the exchange. `log_file` saves the
-    /// session log, and an existing one is renamed, not overwritten. Returns the `Session`.
-    #[pyo3(signature = (*, exchange, market, agent, log_memory=false, execute_time=0, verbose=false, log_file=None, client=false, no_download=false))]
+    /// session log, and an existing one is renamed, not overwritten. `record` and `note` are
+    /// those of `back_test`. Returns the `Session`.
+    #[pyo3(signature = (*, exchange, market, agent, log_memory=false, execute_time=0, verbose=false, log_file=None, client=false, no_download=false, record=true, note=None))]
     pub fn dry_run(
         &mut self,
         exchange: &Bound<PyAny>,
@@ -346,7 +382,10 @@ impl Runner {
         log_file: Option<String>,
         client: bool,
         no_download: bool,
+        record: bool,
+        note: Option<String>,
     ) -> anyhow::Result<Py<Session>> {
+        self.record = record::Record::new(record, note);
         self.execute_time = execute_time;
         self.verbose = verbose;
         self.execute_mode = ExecuteMode::Dry;
@@ -397,7 +436,7 @@ impl Runner {
     /// Orders are refused until `exchange.enable_order_with_my_own_risk` is set to True.
     /// Orders use real money, so check the agent with `back_test` and `dry_run` first.
     /// Arguments are the same as for `dry_run`. Returns the `Session`.
-    #[pyo3(signature = (*,exchange,  market, agent, log_memory=false, execute_time=0, verbose=false, log_file=None, client=false, no_download=false))]
+    #[pyo3(signature = (*,exchange,  market, agent, log_memory=false, execute_time=0, verbose=false, log_file=None, client=false, no_download=false, record=true, note=None))]
     pub fn real_run(
         &mut self,
         exchange: &Bound<PyAny>,
@@ -409,7 +448,10 @@ impl Runner {
         log_file: Option<String>,
         client: bool,
         no_download: bool,
+        record: bool,
+        note: Option<String>,
     ) -> anyhow::Result<Py<Session>> {
+        self.record = record::Record::new(record, note);
         self.update_market_info(market)?;
         self.update_agent_info(agent)?;
 
@@ -906,6 +948,9 @@ impl Runner {
 
         let py_session = self.create_session(exchange, market, client_mode, log_memory, log_file)?;
 
+        let sessions = vec![(self.config.unified_symbol.clone(), py_session.clone_ref(exchange.py()))];
+        self.begin_record(agent, &sessions)?;
+        let result = (|| -> anyhow::Result<()> {
         self.call_agent_on_init(agent, &py_session)?;
         let interval_sec = self.get_clock_interval(&py_session)?;
 
@@ -1021,6 +1066,11 @@ impl Runner {
         }
 
         self.print_run_result(loop_start_time);
+        Ok(())
+        })();
+        // Also after an error, or the log would not tell that the run failed.
+        self.end_record(exchange.py(), &sessions, &result);
+        result?;
 
         Ok(py_session)
     }

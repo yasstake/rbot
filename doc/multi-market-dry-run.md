@@ -31,6 +31,8 @@ print(sessions["bitbank"].total_profit, runner.feed_stats)
 | `no_download` | False | True なら、開始時の過去データの取得を省く。保存済みの約定は足に使うが、不足分は取得しない |
 | `verbose` | True | 60秒ごとの配信の状態と、終了時の集計を表示する |
 | `log_memory` | True | 注文と残高の記録をメモリに残す |
+| `log_file` | None | 市場ごとにログを保存する。`run.log` は `run-<市場名>.log` になる |
+| `record`、`note` | True、None | [実行記録](run-records.md)に残すか、とメモ |
 
 ## back_test_multi との違い
 

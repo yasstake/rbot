@@ -7,7 +7,7 @@ use std::{
 };
 
 use polars::{datatypes::TimeUnit, frame::DataFrame, lazy::{dsl::col, frame::IntoLazy}, prelude::{Column, NamedFrom}, series::Series};
-use pyo3::{pyclass, pymethods, PyResult};
+use pyo3::{pyclass, pymethods, types::PyAnyMethods, Bound, PyAny, PyResult, Python};
 use pyo3_polars::PyDataFrame;
 use serde_derive::{Deserialize, Serialize};
 use serde_with::skip_serializing_none;
@@ -80,12 +80,19 @@ pub enum LogMessage {
     Profit(Profit)
 }
 
+/// One line of a log file. `meta` describes the run and is in the first line, `result` in the
+/// last one. Both are fields of the line and not a `LogMessage`, because older versions skip
+/// unknown fields but cannot read a log with an unknown message.
 #[derive(Debug, Serialize, Deserialize, PartialEq, Clone)]
 pub struct LogRecord {
     #[serde(rename = "t")]
     pub timestamp: MicroSec,
     #[serde(rename = "d")]
     pub data: Vec<LogMessage>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub meta: Option<serde_json::Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub result: Option<serde_json::Value>,
 }
 
 impl LogRecord {
@@ -93,6 +100,8 @@ impl LogRecord {
         Self {
             timestamp: t,
             data: vec![],
+            meta: None,
+            result: None,
         }
     }
 
@@ -229,6 +238,9 @@ pub struct Logger {
     account: Vec<SingleLogRecord>,
     log_file: Option<File>,
     log_buffer: Option<LogRecord>,
+    /// Description and result of the run, see `runner/record.rs`.
+    meta: Option<serde_json::Value>,
+    result: Option<serde_json::Value>,
 }
 
 #[pymethods]
@@ -248,6 +260,8 @@ impl Logger {
             account: vec![],
             log_file: None,
             log_buffer: None,
+            meta: None,
+            result: None,
         }
     }
 
@@ -259,6 +273,8 @@ impl Logger {
         self.user_indicator.clear();
         self.system_indicator.clear();
         self.account.clear();
+        self.meta = None;
+        self.result = None;
     }
 
     /// Write the log to `path` (".log" is added if missing). A log that is already there is
@@ -291,6 +307,7 @@ impl Logger {
 
         self.create_log(path, None)?;
 
+        self.write_run(self.meta.clone(), None)?;
         self.save_log_records(&self.order.clone())?;
 
         self.save_indicator(&self.user_indicator.clone(), |i| {
@@ -302,6 +319,7 @@ impl Logger {
 
         // save account status
         self.save_log_records(&self.account.clone())?;
+        self.write_run(None, self.result.clone())?;
 
         self.flush_buffer()?;
 
@@ -321,10 +339,24 @@ impl Logger {
             if count == 0 {
                 break;
             }
-            let log_record = LogRecord::from_string(&buf)?;
+            let log_record = match LogRecord::from_string(&buf) {
+                Ok(record) => record,
+                // The run was killed while it wrote its last line. Keep the rest.
+                Err(e) if !buf.ends_with('\n') => {
+                    log::warn!("the last line of the log is incomplete: {e}");
+                    break;
+                }
+                Err(e) => return Err(e.into()),
+            };
 
             log::debug!("LINE: {:?}", log_record);
 
+            if log_record.meta.is_some() {
+                self.meta = log_record.meta;
+            }
+            if log_record.result.is_some() {
+                self.result = log_record.result;
+            }
             for msg in log_record.data {
                 log::debug!("restore: {:?}", msg);
                 self.store_memory(log_record.timestamp, &msg)?;
@@ -384,6 +416,17 @@ impl Logger {
     }
 
 
+    /// What ran, as a dict: `run_id`, `mode`, `agent` with its `params`, `markets` with their
+    /// `data`, `fill_model`, `settings`, `environment` and `result`. `result` is None while the
+    /// run goes on, and also in the log of a run that was killed. The whole value is None for a
+    /// log without this record. Amounts are strings, and times are UTC microseconds.
+    #[getter]
+    pub fn get_run_info<'py>(&self, py: Python<'py>) -> PyResult<Option<Bound<'py, PyAny>>> {
+        let Some(mut info) = self.meta.clone() else { return Ok(None) };
+        info["result"] = self.result.clone().unwrap_or_default();
+        Ok(Some(py.import("json")?.call_method1("loads", (info.to_string(),))?))
+    }
+
     #[getter]
     pub fn get_account(&self) -> PyResult<PyDataFrame> {
         let df = account_logrec_to_df(self.account.clone());
@@ -411,6 +454,36 @@ impl Logger {
 }
 
 impl Logger {
+    /// Describe the run in the first line of the log.
+    pub(crate) fn begin_run(&mut self, meta: serde_json::Value) -> Result<(), std::io::Error> {
+        self.write_run(Some(meta.clone()), None)?;
+        self.meta = Some(meta);
+        self.result = None;
+        Ok(())
+    }
+
+    /// Write how the run ended, and make sure that the log is on the disk.
+    pub(crate) fn end_run(&mut self, result: serde_json::Value) -> Result<(), std::io::Error> {
+        self.result = Some(result.clone());
+        self.write_run(None, Some(result))?;
+        self.log_file.as_ref().map_or(Ok(()), File::sync_all)
+    }
+
+    /// Write a line of its own about the run. Does nothing without a log file.
+    fn write_run(&mut self, meta: Option<serde_json::Value>, result: Option<serde_json::Value>)
+        -> Result<(), std::io::Error>
+    {
+        self.flush_buffer()?;
+        if meta.is_none() && result.is_none() {
+            return Ok(());
+        }
+        if let Some(file) = self.log_file.as_mut() {
+            let line = LogRecord { meta, result, ..LogRecord::new(self.current_time) };
+            file.write_all((line.to_string() + "\n").as_bytes())?;
+        }
+        Ok(())
+    }
+
     /// Create `path`, replacing a file that is there. `permissions` are those of the log it
     /// follows, so that a private log stays private.
     fn create_log(&mut self, path: &str, permissions: Option<Permissions>) -> Result<(), std::io::Error> {
@@ -668,6 +741,8 @@ impl Logger {
             account: self.account.clone(),
             log_file: None,
             log_buffer: None,
+            meta: self.meta.clone(),
+            result: self.result.clone(),
         }
     }
 
@@ -796,9 +871,7 @@ impl Logger {
         &mut self,
         records: &Vec<SingleLogRecord>,
     ) -> Result<(), std::io::Error> {
-        println!("save log records");
         for rec in records.iter() {
-            println!("save log record: {:?}", rec);
             self.write_file(rec.timestamp, &rec.data)?;
         }
 
@@ -1010,6 +1083,54 @@ mod logger_tests {
         assert!(logger.user_indicator.len() == l.user_indicator.len());
         println!("{:?}", logger.__repr__());
 
+    }
+
+    #[test]
+    fn a_log_tells_what_ran_and_how_it_ended() {
+        use serde_json::json;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("run.log");
+        let path = path.to_str().unwrap();
+        let load = |path: &str| {
+            let mut log = Logger::new(true);
+            log.restore(path.to_string()).map(|_| log)
+        };
+        let (meta, result) = (json!({"run_id": "1", "x": [1.5, null]}), json!({"status": "completed"}));
+        let mut logger = Logger::new(true);
+        logger.open_log(path).unwrap();
+        logger.begin_run(meta.clone()).unwrap();
+        logger.log_indicator(5, "a", 1.0, None, None, None, None).unwrap();
+        logger.log_indicator(6, "a", 2.0, None, None, None, None).unwrap();
+        // Killed here: nothing about the end, and the last line can be cut.
+        logger.flush_buffer().unwrap();
+        let text = std::fs::read_to_string(path).unwrap();
+        let cut = dir.path().join("cut.log");
+        std::fs::write(&cut, &text[..text.len() - 9]).unwrap();
+        let log = load(cut.to_str().unwrap()).unwrap();
+        assert_eq!((&log.meta, &log.result, log.user_indicator["a"].len()), (&Some(meta.clone()), &None, 1));
+        // Damage anywhere else is still an error.
+        std::fs::write(&cut, "{\n".to_string() + &text).unwrap();
+        assert!(load(cut.to_str().unwrap()).is_err());
+
+        logger.end_run(result.clone()).unwrap();
+        let lines: Vec<serde_json::Value> = std::fs::read_to_string(path).unwrap().lines()
+            .map(|line| serde_json::from_str(line).unwrap()).collect();
+        assert_eq!(lines[0], json!({"t": 0, "d": [], "meta": meta}));
+        assert_eq!(lines[lines.len() - 1], json!({"t": 6, "d": [], "result": result}));
+
+        // dump() of the copy that Python gets has everything too.
+        let copy = dir.path().join("copy.log");
+        logger.clone().dump(copy.to_str().unwrap()).unwrap();
+        for path in [path, copy.to_str().unwrap()] {
+            let mut log = load(path).unwrap();
+            assert_eq!((&log.meta, &log.result), (&Some(meta.clone()), &Some(result.clone())));
+            assert_eq!(log.user_indicator, logger.user_indicator);
+            log.clear();
+            assert_eq!((&log.meta, &log.result), (&None, &None));
+        }
+        // A log from before this record.
+        std::fs::write(&cut, "{\"t\":1,\"d\":[]}\n").unwrap();
+        assert_eq!(load(cut.to_str().unwrap()).unwrap().meta, None);
     }
 
     #[cfg(unix)]

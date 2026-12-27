@@ -115,6 +115,7 @@ impl Runner {
         execute_time: i64,
         verbose: bool,
         log_memory: bool,
+        log_file: Option<String>,
         no_download: bool,
         clock_delay: MicroSec,
         latency: MicroSec,
@@ -144,7 +145,8 @@ impl Runner {
         for (_, exchange, market) in &entries {
             self.prepare_data(exchange, market, no_download)?;
         }
-        let (sessions, venues) = self.open_venues(py, &entries, log_memory, &simulation)?;
+        let (sessions, venues) = self.open_venues(py, &entries, log_memory, log_file, &simulation)?;
+        let logged = logged(py, &venues);
         let mut stats = vec![FeedStats::default(); venues.len()];
         for ((venue, (name, _, market)), stat) in venues.iter().zip(&entries).zip(&mut stats) {
             // One market can disconnect while the others are prepared, and on_init can order.
@@ -157,7 +159,12 @@ impl Runner {
             session.advance_time(NOW());
             session.set_stream_ready(ready);
         }
-        let mut engine = self.start_engine(agent, &sessions, venues)?;
+        self.begin_record(agent, &logged)?;
+        let engine = self.start_engine(agent, &sessions, venues);
+        if engine.is_err() {
+            self.end_record(py, &logged, &engine);
+        }
+        let mut engine = engine?;
         let queue = MARKET_HUB.subscribe_markets(keys);
 
         let started = NOW();
@@ -165,6 +172,7 @@ impl Runner {
         let mut slow = (0, Duration::ZERO);
         let result = self.live_loop(py, &mut engine, &entries, &queue, &mut stats, clock_delay, latency, &mut slow);
         drop(ctrl_c);
+        self.end_record(py, &logged, &result);
         for (venue, stat) in engine.venues.iter().zip(&mut stats) {
             stat.set_ready(true);
             self.feed_stats.insert(venue.name.clone(), stat.clone());
@@ -390,7 +398,7 @@ agent = Agent()")).unwrap();
         -> (Runner, anyhow::Result<Py<PyDict>>)
     {
         let mut runner = Runner::new();
-        let result = runner.dry_run_multi(markets, agent, sec, latency, true, 0.0, delay, true, false, true);
+        let result = runner.dry_run_multi(markets, agent, sec, latency, true, 0.0, delay, true, false, true, None, false, None);
         (runner, result)
     }
 
@@ -605,6 +613,9 @@ agent = Agent()")).unwrap();
                 let (_, result) = run(&markets, &agent, 1, 0, 0);
                 sender.join().unwrap();
                 let a = result.unwrap().bind(py).get_item("a").unwrap().unwrap();
+                let status = a.getattr("run_info").unwrap().get_item("result").unwrap().get_item("status").unwrap();
+                let stopped = tick != "pass" || update != "pass";
+                assert_eq!(status.extract::<String>().unwrap(), if stopped { "interrupted" } else { "completed" });
                 accounts.push((a.getattr("position").unwrap().extract::<f64>().unwrap(),
                     a.getattr("psudo_account").unwrap().repr().unwrap().to_string()));
             }

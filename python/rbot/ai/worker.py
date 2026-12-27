@@ -59,7 +59,7 @@ def run(plan):
     market = exchange.open_market(plan["symbol"])
     replay = Replay(plan,first,split,stop)
     rbot.Runner().back_test(exchange=exchange,market=market,agent=replay,
-                            start_time=first,end_time=stop-1,log_memory=False)
+                            start_time=first,end_time=stop-1,log_memory=False,record=False)
     if expected != replay.count:
         raise ValueError("INCOMPLETE_REPLAY")
     return replay.result()

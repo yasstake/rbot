@@ -22,6 +22,30 @@ pub(super) fn simulation(latency_ms: i64, cap_to_trade_volume: bool, max_price_a
     Ok(Simulation::new(latency_ms * 1000, cap_to_trade_volume, (max_price_age_sec * 1e6) as MicroSec))
 }
 
+/// One log for each market: "run.log" becomes "run-<name>.log".
+pub(super) fn log_files(file: &str, names: &[&str]) -> anyhow::Result<Vec<String>> {
+    let path = std::path::Path::new(file);
+    let stem = path.file_stem().and_then(|stem| stem.to_str())
+        .ok_or_else(|| anyhow::anyhow!("log_file {file} has no file name"))?;
+    let mut files = Vec::new();
+    for name in names {
+        // Names are free text, such as "BTC/JPY".
+        let name: String = name.chars()
+            .map(|c| if c.is_alphanumeric() || "-_.".contains(c) { c } else { '_' }).collect();
+        let end = path.extension().and_then(|e| e.to_str()).map_or(String::new(), |e| format!(".{e}"));
+        let file = path.with_file_name(format!("{stem}-{name}{end}")).to_string_lossy().into_owned();
+        // Some file systems ignore the case.
+        anyhow::ensure!(!files.iter().any(|f: &String| f.to_lowercase() == file.to_lowercase()),
+            "two markets would share the log file {file}. Rename one of them");
+        files.push(file);
+    }
+    Ok(files)
+}
+
+fn logged(py: Python, venues: &[Venue]) -> record::Sessions {
+    venues.iter().map(|v| (v.name.clone(), v.session.clone_ref(py))).collect()
+}
+
 struct Venue {
     name: String,
     session: Py<Session>,
@@ -144,14 +168,22 @@ impl Runner {
         py: Python<'py>,
         entries: &[Entry<'py>],
         log_memory: bool,
+        log_file: Option<String>,
         simulation: &Simulation,
     ) -> anyhow::Result<(Bound<'py, PyDict>, Vec<Venue>)> {
         let sessions = PyDict::new(py);
         let mut venues = Vec::new();
+        let names: Vec<_> = entries.iter().map(|(name, ..)| name.as_str()).collect();
+        let files = log_file.map(|file| log_files(&file, &names)).transpose()?;
         for (name, exchange, market) in entries {
             let mut session = Session::new(exchange, market, self.execute_mode.clone(), false,
                 Some(&format!("{}-{name}", self.agent_id)), log_memory)?;
             session.set_simulation(simulation.clone());
+            if let Some(file) = files.as_ref().map(|files| &files[venues.len()]) {
+                session.open_log(file).map_err(|e| {
+                    pyo3::exceptions::PyOSError::new_err(format!("cannot open log_file {file}: {e}"))
+                })?;
+            }
             let session = Py::new(py, session)?;
             sessions.set_item(name, &session)?;
             venues.push(Venue {
@@ -199,6 +231,7 @@ impl Runner {
         execute_time: i64,
         verbose: bool,
         log_memory: bool,
+        log_file: Option<String>,
         simulation: Simulation,
     ) -> anyhow::Result<Py<PyDict>> {
         let py = markets.py();
@@ -223,7 +256,11 @@ impl Runner {
         }
         anyhow::ensure!(gaps.is_empty(), "archive is incomplete: {}", gaps.join("; "));
 
-        let (sessions, venues) = self.open_venues(py, &entries, log_memory, &simulation)?;
+        let (sessions, venues) = self.open_venues(py, &entries, log_memory, log_file, &simulation)?;
+        for (_, _, market) in &entries {
+            self.record.add_stored(market, start_time, end_time - 1, vec![]);
+        }
+        let logged = logged(py, &venues);
         let mut tapes = Vec::new();
         for (name, _, market) in &entries {
             let (_, _, receiver) = Self::open_backtest_receiver(market, start_time, end_time - 1)?;
@@ -238,6 +275,8 @@ impl Runner {
         self.backtest_start_time = start_time;
         self.backtest_end_time = end_time;
 
+        self.begin_record(agent, &logged)?;
+        let result = (|| -> anyhow::Result<()> {
         let mut engine = self.start_engine(agent, &sessions, venues)?;
 
         let observe = has_method(agent, "on_backtest_trade");
@@ -288,6 +327,10 @@ impl Runner {
             }
         }
         self.print_run_result(started);
+        Ok(())
+        })();
+        self.end_record(py, &logged, &result);
+        result?;
         Ok(sessions.unbind())
     }
 
