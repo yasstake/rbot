@@ -9,7 +9,7 @@ import tempfile
 import unittest
 from types import SimpleNamespace
 
-from rbot import OrderSide, OrderStatus, MarketCatalog, Binance, Bitbank, Bybit, Hyperliquid, ExecuteMode, ExchangeConfig, FeeType, MarketConfig, Runner, Session, set_data_root
+from rbot import OrderSide, OrderStatus, MarketCatalog, Binance, Bitbank, Bybit, Hyperliquid, ExecuteMode, ExchangeConfig, FeeType, Logger, MarketConfig, Runner, Session, set_data_root
 
 
 def temporary_directory():
@@ -233,6 +233,27 @@ class OfflineSessionTest(unittest.TestCase):
             self.assertEqual(agent.ticks, 287)  # the first trade warms the session up
             self.assertEqual(session.position, 0)
             self.assertEqual([o.order_side for o in agent.orders], [OrderSide.Buy, OrderSide.Sell])
+
+            # A second run with the same log_file keeps the log of the first one.
+            def logged(name):
+                return Runner().back_test(exchange=exchange, market=market, agent=Agent(),
+                                          start_time=day, end_time=day + day_us - 1, log_file=name)
+            logs = Path(directory) / "logs"
+            logs.mkdir()
+            # Drop the sessions, so that Windows can delete the files.
+            del session
+            for _ in range(2):
+                logged(str(logs / "bot"))
+            names = sorted(p.name for p in logs.iterdir())
+            self.assertEqual(len(names), 2)
+            self.assertIn("bot.log", names)
+            for name in names:
+                log = Logger()
+                log.restore(str(logs / name))
+                self.assertGreater(len(log.orders), 0)
+            # Without the requested log nothing runs.
+            with self.assertRaisesRegex(Exception, "cannot open log_file"):
+                logged(str(logs / "no" / "bot"))
 
     def test_ccxt_identity(self):
         exchange = Bybit()

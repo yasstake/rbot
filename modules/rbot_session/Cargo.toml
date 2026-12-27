@@ -40,6 +40,7 @@ pyo3 = { workspace = true }
 
 
 rusqlite = { workspace = true }
+chrono = { workspace = true }
 
 [dev-dependencies]
 tempfile = { workspace = true }

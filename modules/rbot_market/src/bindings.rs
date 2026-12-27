@@ -25,6 +25,31 @@ pub fn order_error(error: anyhow::Error) -> PyErr {
     }
 }
 
+/// Tell the user which days `download` could not store, whatever `verbose` says.
+pub fn warn_missing_days(days: &[rbot_lib::db::DayReport]) -> pyo3::PyResult<()> {
+    const LISTED: usize = 10;
+    let mut parts = Vec::new();
+    for (status, meaning) in [
+        ("missing", "the exchange has no file"),
+        ("failed", "download failed"),
+        ("skipped", "not tried after repeated failures"),
+    ] {
+        let names: Vec<_> = days.iter().filter(|day| day["status"] == status).map(|day| day["date"].as_str()).collect();
+        if !names.is_empty() {
+            let more = if LISTED < names.len() { ", ..." } else { "" };
+            parts.push(format!("{} day(s) {meaning}: {}{more}", names.len(), names[..names.len().min(LISTED)].join(", ")));
+        }
+    }
+    if parts.is_empty() {
+        return Ok(());
+    }
+    if let Some(error) = days.iter().find_map(|day| (day["status"] == "failed").then(|| day.get("error"))?) {
+        parts.push(format!("first error: {}", error.replace('\0', "")));
+    }
+    let text = std::ffi::CString::new(format!("some days were not downloaded. {}", parts.join("; ")))?;
+    Python::attach(|py| PyErr::warn(py, &py.get_type::<pyo3::exceptions::PyUserWarning>(), &text, 1))
+}
+
 #[macro_export]
 macro_rules! python_exchange {
     ($name:ident, $($custom:item)*) => {
@@ -245,6 +270,12 @@ macro_rules! python_market {
                 MarketImpl::_repr_html_(self)
             }
 
+            /// Download the trades of the last `ndays` days: recent ones and public daily files.
+            ///
+            /// Returns the daily files it tried, newest first, as dicts with `date`, `status`
+            /// (`downloaded`, `missing`, `failed` or `skipped`), `records` and `error`. Days
+            /// already stored are left out. A `UserWarning` names the days that could not
+            /// be downloaded. It is an error if files failed and none could be downloaded.
             #[pyo3(signature = (ndays, *, connect_ws=false, force=false, force_archive=false, force_recent=false, verbose=false))]
             fn download(
                 &mut self,
@@ -254,8 +285,8 @@ macro_rules! python_market {
                 force_archive: bool,
                 force_recent: bool,
                 verbose: bool,
-            ) -> anyhow::Result<()> {
-                BLOCK_ON(async {
+            ) -> anyhow::Result<Vec<rbot_lib::db::DayReport>> {
+                let days = BLOCK_ON(async {
                     MarketImpl::async_download::<$ws>(
                         self,
                         ndays,
@@ -273,7 +304,8 @@ macro_rules! python_market {
                     .get_archive().file_path(0);
                 // <market>/PRODUCTION holds the recent trades, and ARCHIVE in it the daily files.
                 println!("Data folder: {}", file.ancestors().nth(2).unwrap_or(&file).display());
-                Ok(())
+                $crate::warn_missing_days(&days)?;
+                Ok(days)
             }
 
             fn verify_data(&self, start: MicroSec, end: MicroSec) -> anyhow::Result<Vec<rbot_lib::db::DayReport>> {
@@ -299,7 +331,8 @@ macro_rules! python_market {
             }
 
             #[pyo3(signature = (ndays, force=false, verbose=false))]
-            fn _download_archive(&mut self, ndays: i64, force: bool, verbose: bool) -> anyhow::Result<i64> {
+            fn _download_archive(&mut self, ndays: i64, force: bool, verbose: bool)
+                -> anyhow::Result<Vec<rbot_lib::db::DayReport>> {
                 BLOCK_ON(async { MarketImpl::async_download_archive(self, ndays, force, verbose).await })
             }
 
@@ -495,4 +528,36 @@ macro_rules! market_adapter {
             $($policy)*
         }
     };
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rbot_lib::db::DayReport;
+
+    #[test]
+    fn download_warns_about_days_it_did_not_get() {
+        Python::initialize();
+        let day = |date: &str, status: &str| {
+            DayReport::from([("date".into(), date.into()), ("status".into(), status.into())])
+        };
+        Python::attach(|py| {
+            // As errors, warnings can be read back here.
+            let warnings = py.import("warnings").unwrap();
+            let caught = warnings.call_method1("catch_warnings", ()).unwrap();
+            caught.call_method0("__enter__").unwrap();
+            warnings.call_method1("simplefilter", ("error",)).unwrap();
+            warn_missing_days(&[]).unwrap();
+            warn_missing_days(&[day("20250103", "downloaded")]).unwrap();
+            let mut failed = day("20250102", "failed");
+            failed.insert("error".into(), "HTTP status: 503".into());
+            let error = warn_missing_days(&[day("20250103", "missing"), failed, day("20250101", "skipped")]).unwrap_err();
+            caught.call_method1("__exit__", (py.None(), py.None(), py.None())).unwrap();
+            assert!(error.is_instance_of::<pyo3::exceptions::PyUserWarning>(py));
+            let text = error.to_string();
+            for part in ["20250103", "20250102", "20250101", "HTTP status: 503"] {
+                assert!(text.contains(part), "{text}");
+            }
+        });
+    }
 }

@@ -272,7 +272,7 @@ impl RestApi for BitbankRestApi {
 
         let file_path = log_download_tmp(&url, tmp_dir.path(), f)
             .await
-            .with_context(|| format!("log_download_tmp error {}->{:?}", url, tmp_dir))?;
+            .with_context(|| format!("cannot download {url}"))?;
         let file = File::open(file_path)?;
         let reader = BufReader::new(file);
         let response: BitbankRestResponse = serde_json::from_reader(reader)?;

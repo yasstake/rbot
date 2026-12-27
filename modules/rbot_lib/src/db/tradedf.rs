@@ -229,7 +229,7 @@ impl TradeDataFrame {
         ndays: i64,
         force: bool,
         verbose: bool,
-    ) -> anyhow::Result<i64>
+    ) -> anyhow::Result<Vec<super::DayReport>>
     where
         T: RestApi,
     {

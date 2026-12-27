@@ -5,7 +5,7 @@ use rbot_lib::common::{
     matches_ccxt_market, BoardTransfer, ExchangeConfig, Kline, MarketConfig, MicroSec, FLOOR_SEC,
     MICRO_SECOND,
 };
-use rbot_lib::net::{rest_post, Capabilities, RestApi, RestDispatch, RestPage};
+use rbot_lib::net::{rest_query, Capabilities, RestApi, RestDispatch, RestPage};
 use serde::de::DeserializeOwned;
 
 use crate::message::{HyperliquidBook, HyperliquidCandle};
@@ -27,7 +27,7 @@ impl HyperliquidRestApi {
 
     async fn info<T: DeserializeOwned>(&self, body: serde_json::Value) -> anyhow::Result<T> {
         let host = self.server_config.get_public_api();
-        let text = rest_post(
+        let text = rest_query(
             &host,
             "/info",
             vec![("Content-Type", "application/json")],
