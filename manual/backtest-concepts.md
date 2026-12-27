@@ -64,7 +64,7 @@ sessions = Runner().back_test_multi(markets=markets, agent=agent, start_time=sta
                                     market_order_price_slip={"BTC/JPY": 500})
 ```
 
-スリッページが大きすぎて売りの約定価格が0以下になると、約定させずに `ValueError` で実行を止めます。価格の低い銘柄では、価格の差で指定することに注意してください。
+スリッページが大きすぎて売りの約定価格が0以下になるときは、約定させずに `ValueError`（`OrderValidationError`）にします。注文した時点では `market_order` がこのエラーを出します。`back_test_multi` と `dry_run_multi` では、注文が届くまでに価格が下がった場合も確かめ、そのときは実行が止まります。価格の低い銘柄では、価格の差で指定することに注意してください。
 
 使った値は実行記録に残ります。値を変えた実行は別の設定として数えられ、損益どうしを `compare_runs` で比べることはできません（`not_comparable` に `costs` が入ります）。
 
