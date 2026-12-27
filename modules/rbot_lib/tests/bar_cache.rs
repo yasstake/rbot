@@ -64,15 +64,25 @@ fn cached_bars_equal_a_fresh_read() -> anyhow::Result<()> {
     db.insert_records(&trades(now, 3))?;
     assert_eq!(bars(&mut db, now + SEC(3600), 3600).height(), height + 1);
 
-    // So does an archive day that was added before the others.
+    // An end at midnight reads no file of that day.
+    let mut archive = db.get_archive();
+    let file = archive.file_path(end);
+    let hidden = file.with_extension("hidden");
+    std::fs::rename(&file, &hidden)?;
+    std::fs::write(&file, b"unreadable")?;
+    assert_eq!(archive.fetch_cachedf(end - DAYS(1), end)?.height(), 144);
+    assert!(archive.fetch_cachedf(end - DAYS(1), end + 1).is_err());
+    std::fs::rename(&hidden, &file)?;
+
+    // So does an archive day that another process added before the others, at the next look at
+    // the directory. Nothing else tells this process about it.
     let early = first + DAYS(1) + SEC(3600);
     let height = bars(&mut db, early, 3600).height();
     assert_eq!(height, 1);
     let archive = db.get_archive();
     archive.write_local_day(first, &trades(first, 144), false, false)?;
-    let mut archive = db.get_archive();
-    archive.analyze()?;
-    db.set_archive(archive);
+    assert_eq!(bars(&mut db, early, 3600).height(), 1);
+    db.expire_archive_check();
     assert_eq!(bars(&mut db, early, 3600).height(), 25);
     Ok(())
 }

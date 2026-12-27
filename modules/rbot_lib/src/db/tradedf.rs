@@ -110,6 +110,11 @@ impl TradeDataFrame {
         self.archive.clone()
     }
 
+    #[doc(hidden)]
+    pub fn expire_archive_check(&mut self) {
+        self.archive.expire_check();
+    }
+
     /// Replace the archive with one that was updated outside the DB lock
     /// (e.g. after `TradeArchive::download`).
     pub fn set_archive(&mut self, archive: TradeArchive) {
@@ -382,6 +387,9 @@ impl TradeDataFrame {
             self.load_cache(start_time, end_time)?;
         }
         else {
+            // Looks at the directory from time to time. Without this, calls that the cache can
+            // answer would never notice days that another process added.
+            self.archive.end_time();
             if self.archive.start_time() != self.cached_archive_start {
                 self.cached_archive = None;
             }
