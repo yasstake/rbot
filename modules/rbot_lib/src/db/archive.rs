@@ -9,15 +9,12 @@ use crate::{
         DAYS, FLOOR_DAY, MIN, NOW, TODAY,
     },
     db::{append_df, parquet_to_df, KEY},
-    net::RestApi,
+    net::{http_status, is_rate_limited, RestApi},
 };
 use anyhow::{anyhow, Context};
 use arrow::temporal_conversions::MICROSECONDS;
-use futures::StreamExt;
 use parquet::{file::reader::SerializedFileReader, record::RowAccessor};
-use reqwest::Client;
 use rust_decimal::{prelude::FromPrimitive, Decimal};
-use tokio::io::{AsyncWriteExt as _, BufWriter};
 // Import the `anyhow` crate and the `Result` type.
 use super::{db_path_root, select_df_lazy};
 use polars::prelude::{DataFrame, NamedFrom};
@@ -30,6 +27,9 @@ use std::{
 };
 
 const EXTENSION: &str = "parquet";
+
+/// Stop asking after so many days in a row failed for another reason than a missing file.
+const MAX_FAILED_DAYS: i32 = 3;
 
 const ARCHIVE_CHECK_INTERVAL: MicroSec = 10 * 60 * MICROSECONDS;
 
@@ -132,14 +132,19 @@ impl TradeArchive {
         archive_path.exists()
     }
 
-    /// download historical data from the web and store csv in the Archive directory
+    /// Download the public daily files of the last `ndays` days that are not stored yet.
+    ///
+    /// One bad day does not stop the others. Returns the days it tried, newest first, with a
+    /// `status`: `downloaded`, `missing` (the exchange has no such file), `failed`, or
+    /// `skipped` (given up, because the exchange or the network does not answer).
+    /// It is an error if days failed and none could be downloaded.
     pub async fn download<T>(
         &mut self,
         api: &T,
         ndays: i64,
         force: bool,
         verbose: bool,
-    ) -> anyhow::Result<i64>
+    ) -> anyhow::Result<Vec<DayReport>>
     where
         T: RestApi,
     {
@@ -153,13 +158,20 @@ impl TradeArchive {
             ));
         }
 
-        let mut count = 0;
+        let mut days: Vec<DayReport> = Vec::new();
+        let mut first_error = None;
+        let mut failed_in_a_row = 0;
+        let mut give_up = false;
         let mut total_files = -1;
+        // Asked once, and only if a day is not stored.
+        let mut latest = None;
 
         for i in 0..ndays {
-            if force
-                || (!self.has_local_archive(date) && date <= self.latest_archive_date(api).await?)
-            {
+            let wanted = force || !self.has_local_archive(date);
+            if wanted && latest.is_none() {
+                latest = Some(self.latest_archive_date(api).await?);
+            }
+            if wanted && latest.is_some_and(|latest| date <= latest) {
                 if total_files == -1 {
                     total_files = ndays - i;
 
@@ -169,14 +181,22 @@ impl TradeArchive {
                     }
                 }
 
+                let mut report = DayReport::from([("date".into(), date_string(date))]);
+                if give_up {
+                    report.insert("status".into(), "skipped".into());
+                    days.push(report);
+                    date -= DAYS(1);
+                    continue;
+                }
+
                 let url = api.history_web_url(&self.config, date);
                 bar.next_file(&url, 10_000);
                 bar.print(&url);
 
                 let mut file_size = 0;
 
-                count += self
-                    .web_archive_to_parquet(api, date, force, verbose, |count, content_len| {
+                let result = self
+                    .replace_day(api, date, |count, content_len| {
                         if verbose {
                             if file_size == 0 {
                                 bar.set_file_size(content_len);
@@ -186,16 +206,40 @@ impl TradeArchive {
                             bar.set_file_progress(count);
                         }
                     })
-                    .await?;
-            } else {
-                if verbose {
-                    // text_bar.set_message(format!("skip download [{}]", date_time_string(date)));
-                }
+                    .await;
+                let status = match result {
+                    Ok(count) => {
+                        failed_in_a_row = 0;
+                        report.insert("records".into(), count.to_string());
+                        "downloaded"
+                    }
+                    Err(error) => {
+                        report.insert("error".into(), format!("{error:#}"));
+                        if http_status(&error).is_some_and(|s| s.as_u16() == 404) {
+                            failed_in_a_row = 0;
+                            "missing"
+                        } else {
+                            log::error!("archive of {} failed: {error:#}", date_string(date));
+                            failed_in_a_row += 1;
+                            give_up = is_rate_limited(&error) || MAX_FAILED_DAYS <= failed_in_a_row;
+                            first_error.get_or_insert(error);
+                            "failed"
+                        }
+                    }
+                };
+                report.insert("status".into(), status.into());
+                days.push(report);
             }
             date -= DAYS(1);
         }
 
         self.analyze()?;
+
+        if let Some(error) = first_error {
+            if !days.iter().any(|day| day["status"] == "downloaded") {
+                return Err(error.context("no daily file could be downloaded"));
+            }
+        }
 
         if verbose {
             bar.print(&format!(
@@ -205,11 +249,14 @@ impl TradeArchive {
             ));
         }
 
-        Ok(count)
+        Ok(days)
     }
 
     /// check the lates date in archive web site
     /// check the latest check time, within 60 min call this function, reuse cache value.
+    ///
+    /// A finished day that cannot be checked counts as published, so that the download tries
+    /// it and reports what happens. That answer is not cached.
     pub async fn latest_archive_date<T>(&mut self, api: &T) -> anyhow::Result<MicroSec>
     where
         T: RestApi,
@@ -219,16 +266,32 @@ impl TradeArchive {
             return Ok(self.latest_archive_date);
         }
 
-        let mut latest = TODAY();
+        let today = TODAY();
+        let mut latest = today;
         let mut i = 0;
+        let mut confirmed = true;
 
         loop {
             log::debug!("check log exist = {}({})", time_string(latest), latest);
 
-            if api.has_web_archive(&self.config, latest).await? {
-                self.last_archive_check_time = now;
-                self.latest_archive_date = latest;
-                return Ok(latest);
+            match api.has_web_archive(&self.config, latest).await {
+                Ok(true) => {
+                    if confirmed {
+                        self.last_archive_check_time = now;
+                        self.latest_archive_date = latest;
+                    }
+                    return Ok(latest);
+                }
+                Ok(false) => {}
+                Err(error) if is_rate_limited(&error) => return Err(error),
+                Err(error) => {
+                    log::warn!("cannot check the archive of {}: {error:#}", date_string(latest));
+                    if latest < today {
+                        return Ok(latest);
+                    }
+                    // Today has no complete file yet. Look at the finished days.
+                    confirmed = false;
+                }
             }
             latest -= DAYS(1);
             i += 1;
@@ -537,73 +600,112 @@ impl TradeArchive {
     }
 }
 
-const BUFFER_SIZE: usize = 8 * 1024 * 1024;
-
-pub async fn log_download_tmp<F>(
-    url: &str,
-    tmp_dir: &Path,
-    mut progress: F,
-) -> anyhow::Result<PathBuf>
+pub async fn log_download_tmp<F>(url: &str, tmp_dir: &Path, progress: F) -> anyhow::Result<PathBuf>
 where
     F: FnMut(i64, i64),
 {
-    let client = Client::new();
+    crate::net::download_file(url, tmp_dir, progress).await
+}
 
-    let response = client
-        .get(url)
-        .header("User-Agent", "Mozilla/5.0")
-        .header("Accept", "text/html")
-        .send()
-        .await
-        .with_context(|| format!("URL get error {}", url))?;
+#[cfg(test)]
+mod download_test {
+    use super::*;
+    use crate::{
+        common::{get_market_config, ExchangeConfig},
+        db::{df_to_parquet, TradeBuffer},
+        net::{mock, Capabilities, Capability},
+    };
 
-    let content_length = response.content_length().unwrap_or_default();
+    /// Answers the status for each day, counted back from today.
+    struct Days(Vec<u16>, std::cell::RefCell<Vec<usize>>);
 
-    log::debug!(
-        "Response code = {} / download size {}",
-        response.status().as_str(),
-        content_length // if error, return 0
-    );
-
-    if !response.status().is_success() {
-        return Err(anyhow!("Download error response={:?}", response));
+    async fn ask(status: u16) -> anyhow::Result<String> {
+        let server = mock::serve(vec![mock::reply(status, "Retry-After: 99\r\n", "")]);
+        crate::net::rest_post(&server.url, "/file", vec![], "").await
     }
 
-    let fname = response
-        .url()
-        .path_segments()
-        .and_then(|mut segments| segments.next_back())
-        .filter(|&name| !name.is_empty())
-        .unwrap_or("tmp.bin");
-
-    let path = tmp_dir.join(fname);
-    let file = tokio::fs::File::create(path.clone()).await?;
-    let mut file_buffer = BufWriter::with_capacity(BUFFER_SIZE, file);
-    let mut stream = response.bytes_stream();
-
-    log::debug!("start reading from web");
-
-    let mut count: i64 = 0;
-    let mut last_count = 0;
-    let count_interval = (content_length / 100) as i64;
-
-    while let Some(item) = stream.next().await {
-        let chunk = item?;
-        let len = chunk.len() as i64;
-        count += len;
-        last_count += len;
-
-        if count_interval < last_count {
-            progress(count, content_length as i64);
-            last_count = 0;
+    impl RestApi for Days {
+        fn capabilities(&self, config: Option<&MarketConfig>) -> Capabilities {
+            Capabilities::new("bybit", config).enable(&[Capability::Archive])
         }
-
-        file_buffer.write_all(&chunk).await?;
+        fn get_exchange(&self) -> ExchangeConfig {
+            panic!("not used")
+        }
+        async fn has_web_archive(&self, _: &MarketConfig, date: MicroSec) -> anyhow::Result<bool> {
+            // 0: not published. A server error or a rate limit hits the check too.
+            match self.0.get(((TODAY() - date) / DAYS(1)) as usize).copied().unwrap_or(200) {
+                0 => Ok(false),
+                status @ (429 | 503) => ask(status).await.map(|_| true),
+                _ => Ok(true),
+            }
+        }
+        async fn web_archive_to_parquet<F: FnMut(i64, i64)>(
+            &self, _: &MarketConfig, path: &PathBuf, date: MicroSec, _: F,
+        ) -> anyhow::Result<i64> {
+            let day = ((TODAY() - date) / DAYS(1)) as usize;
+            self.1.borrow_mut().push(day);
+            if self.0[day] != 200 {
+                ask(self.0[day]).await?;
+            }
+            let mut buffer = TradeBuffer::new();
+            buffer.push(date + 1, "1".into(), &OrderSide::Buy, 10.0, 1.0);
+            df_to_parquet(&mut buffer.to_dataframe(), path)
+        }
     }
 
-    file_buffer.flush().await?;
+    async fn run(answers: &[u16]) -> (anyhow::Result<Vec<String>>, Vec<usize>) {
+        run_from(0, answers).await
+    }
 
-    Ok(path)
+    async fn run_from(today: u16, answers: &[u16]) -> (anyhow::Result<Vec<String>>, Vec<usize>) {
+        let dir = tempfile::tempdir().unwrap();
+        let config = get_market_config("bybit", "BTC/USDT").unwrap();
+        let mut archive = TradeArchive::in_directory(&config, dir.path().to_owned());
+        let api = Days([&[today], answers].concat(), Default::default());
+        let result = archive.download(&api, answers.len() as i64 + 1, false, false).await;
+        let stored = archive.list_dates().unwrap().len();
+        assert_eq!(stored, api.1.borrow().iter().filter(|day| api.0[**day] == 200).count());
+        let result = result.map(|days| days.into_iter().map(|day| day["status"].clone()).collect());
+        (result, api.1.into_inner())
+    }
+
+    #[tokio::test]
+    async fn one_bad_day_does_not_stop_the_others() {
+        let (days, asked) = run(&[200, 404, 500, 200]).await;
+        assert_eq!(days.unwrap(), ["downloaded", "missing", "failed", "downloaded"]);
+        assert_eq!(asked, [1, 2, 3, 4]);
+        // Before a listing there are no files at all.
+        assert_eq!(run(&[404; 5]).await.0.unwrap(), ["missing"; 5]);
+        assert!(run(&[]).await.0.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_failed_check_of_the_newest_file_does_not_stop_the_others() {
+        // Nothing is expected of today, so that it cannot be checked is no failure.
+        let (days, asked) = run_from(503, &[200, 200]).await;
+        assert_eq!(days.unwrap(), ["downloaded", "downloaded"]);
+        assert_eq!(asked, [1, 2]);
+        let (days, asked) = run_from(503, &[503, 200]).await;
+        assert_eq!(days.unwrap(), ["failed", "downloaded"]);
+        assert_eq!(asked, [1, 2]);
+        // A rate limit still ends it at once.
+        let (days, asked) = run_from(429, &[200]).await;
+        assert!(is_rate_limited(&days.unwrap_err()));
+        assert!(asked.is_empty());
+    }
+
+    #[tokio::test]
+    async fn the_download_gives_up_when_nobody_answers() {
+        let (days, asked) = run(&[200, 500, 500, 500, 200]).await;
+        assert_eq!(days.unwrap(), ["downloaded", "failed", "failed", "failed", "skipped"]);
+        assert_eq!(asked.len(), 4);
+        // Asking on after a rate limit can lead to a ban.
+        let (days, asked) = run(&[200, 429, 200]).await;
+        assert_eq!(days.unwrap(), ["downloaded", "failed", "skipped"]);
+        assert_eq!(asked.len(), 2);
+        let error = format!("{:#}", run(&[500, 404]).await.0.unwrap_err());
+        assert!(error.contains("no daily file") && error.contains("status: 500"), "{error}");
+    }
 }
 
 #[cfg(test)]

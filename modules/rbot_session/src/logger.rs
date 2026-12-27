@@ -1,8 +1,9 @@
 use polars::prelude::IntoColumn;
 use std::{
     collections::HashMap,
-    fs::{File, OpenOptions},
+    fs::{File, OpenOptions, Permissions},
     io::{BufRead, BufReader, Write},
+    path::{Path, PathBuf},
 };
 
 use polars::{datatypes::TimeUnit, frame::DataFrame, lazy::{dsl::col, frame::IntoLazy}, prelude::{Column, NamedFrom}, series::Series};
@@ -260,25 +261,18 @@ impl Logger {
         self.account.clear();
     }
 
+    /// Write the log to `path` (".log" is added if missing). A log that is already there is
+    /// kept: it is renamed to the UTC time of its last change, `bot.20261227-091530.log`.
     pub fn open_log(&mut self, path: &str) -> Result<(), std::io::Error> {
         if self.log_file.is_some() {
-            log::debug!("close log file {:?}", self.log_file);
+            // It may be the same file, so finish it before it is renamed.
             self.close_log()?;
         }
-
-        let log_file = Logger::log_path(path);
-
-        self.log_file = Some(
-            OpenOptions::new()
-                .write(true)
-                .truncate(true)
-                .create(true)
-                .open(log_file)?,
-        );
-
-        log::debug!("open log file success. {:?}", self.log_file);
-
-        Ok(())
+        let old = Self::keep_old_log(&Self::log_path(path))?;
+        if let Some((kept, _)) = &old {
+            println!("The previous log was kept as {}", kept.display());
+        }
+        self.create_log(path, old.map(|(_, permissions)| permissions))
     }
 
     pub fn close_log(&mut self) -> Result<(), std::io::Error> {
@@ -295,7 +289,7 @@ impl Logger {
     pub fn dump(&mut self, path: &str) -> Result<(), std::io::Error> {
         log::debug!("save({})", path);
 
-        self.open_log(path)?;
+        self.create_log(path, None)?;
 
         self.save_log_records(&self.order.clone())?;
 
@@ -417,6 +411,63 @@ impl Logger {
 }
 
 impl Logger {
+    /// Create `path`, replacing a file that is there. `permissions` are those of the log it
+    /// follows, so that a private log stays private.
+    fn create_log(&mut self, path: &str, permissions: Option<Permissions>) -> Result<(), std::io::Error> {
+        if self.log_file.is_some() {
+            log::debug!("close log file {:?}", self.log_file);
+            self.close_log()?;
+        }
+
+        let log_file = Logger::log_path(path);
+
+        let mut options = OpenOptions::new();
+        options.write(true).truncate(true).create(true);
+        #[cfg(unix)]
+        if let Some(permissions) = &permissions {
+            use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+            // From the start, so that nobody can open the file in between.
+            options.mode(permissions.mode() & 0o777);
+        }
+        let file = options.open(log_file)?;
+        // The umask may have taken away more than the old log lacked.
+        #[cfg(unix)]
+        if let Some(permissions) = permissions {
+            file.set_permissions(permissions)?;
+        }
+        #[cfg(not(unix))]
+        let _ = permissions;
+        self.log_file = Some(file);
+
+        log::debug!("open log file success. {:?}", self.log_file);
+
+        Ok(())
+    }
+
+    /// Move a log out of the way of a new one. Returns its new name and its
+    /// permissions.
+    fn keep_old_log(path: &str) -> Result<Option<(PathBuf, Permissions)>, std::io::Error> {
+        let path = Path::new(path);
+        let old = match path.metadata() {
+            Ok(old) => old,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(e),
+        };
+        if !old.is_file() || old.len() == 0 {
+            return Ok(None);
+        }
+        let changed = chrono::DateTime::<chrono::Utc>::from(old.modified()?).format("%Y%m%d-%H%M%S");
+        let stem = path.file_stem().unwrap_or_default().to_string_lossy();
+        let mut kept = path.with_file_name(format!("{stem}.{changed}.log"));
+        let mut serial = 1;
+        while kept.try_exists()? {
+            kept = path.with_file_name(format!("{stem}.{changed}-{serial}.log"));
+            serial += 1;
+        }
+        std::fs::rename(path, &kept)?;
+        Ok(Some((kept, old.permissions())))
+    }
+
     pub fn profit_to_df(records: Vec<SingleLogRecord>) -> DataFrame {
         let mut log_id = Vec::<i64>::new();
         //let mut timestamp: Vec<MicroSec> = vec![];
@@ -959,6 +1010,69 @@ mod logger_tests {
         assert!(logger.user_indicator.len() == l.user_indicator.len());
         println!("{:?}", logger.__repr__());
 
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_new_log_is_as_private_as_the_previous_one() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("bot.log");
+        // 0666 also needs more than the usual umask gives.
+        for mode in [0o600, 0o666] {
+            std::fs::write(&path, "old").unwrap();
+            std::fs::set_permissions(&path, Permissions::from_mode(mode)).unwrap();
+            Logger::new(true).open_log(path.to_str().unwrap()).unwrap();
+            let modes: Vec<u32> = std::fs::read_dir(dir.path()).unwrap()
+                .map(|entry| entry.unwrap().metadata().unwrap().permissions().mode() & 0o777).collect();
+            assert!(modes.contains(&mode));
+            assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, mode);
+            assert_eq!(std::fs::metadata(&path).unwrap().len(), 0);
+        }
+    }
+
+    #[test]
+    fn opening_a_log_keeps_the_previous_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("bot");
+        let path = path.to_str().unwrap();
+        let files = || std::fs::read_dir(dir.path()).unwrap().count();
+        let run = |value: f64| {
+            let mut logger = Logger::new(true);
+            logger.open_log(path).unwrap();
+            logger.log_indicator(1, "run", value, None, None, None, None).unwrap();
+            logger
+        };
+        // Quick restarts within the same second must not collide.
+        for value in [1.0, 2.0, 3.0] {
+            run(value).close_log().unwrap();
+        }
+        assert_eq!(files(), 3);
+        let mut values: Vec<f64> = std::fs::read_dir(dir.path()).unwrap().map(|entry| {
+            let mut log = Logger::new(true);
+            log.restore(entry.unwrap().path().to_str().unwrap().to_string()).unwrap();
+            log.user_indicator["run"][0].value
+        }).collect();
+        values.sort_by(f64::total_cmp);
+        assert_eq!(values, [1.0, 2.0, 3.0]);
+
+        // Opening the file that is being written finishes it first.
+        let mut logger = run(4.0);
+        logger.open_log(path).unwrap();
+        assert_eq!(files(), 5);
+        logger.close_log().unwrap();
+
+        // An empty log is not worth keeping, and a directory is never moved.
+        logger.open_log(path).unwrap();
+        assert_eq!(files(), 5);
+        std::fs::create_dir(dir.path().join("sub.log")).unwrap();
+        assert!(logger.open_log(dir.path().join("sub").to_str().unwrap()).is_err());
+        assert!(dir.path().join("sub.log").is_dir());
+
+        // dump() is an explicit save, so it replaces the file.
+        logger.dump(path).unwrap();
+        logger.dump(path).unwrap();
+        assert_eq!(files(), 6);
     }
 
     /*

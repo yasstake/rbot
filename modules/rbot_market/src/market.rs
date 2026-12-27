@@ -17,6 +17,7 @@ use rbot_lib::common::FLOOR_SEC;
 use rbot_lib::common::MICRO_SECOND;
 use rbot_lib::db::convert_timems_to_datetime;
 use rbot_lib::db::TradeDataFrame;
+use rbot_lib::db::DayReport;
 use rbot_lib::db::TradeDb;
 use rbot_lib::db::TradeSender;
 
@@ -688,7 +689,7 @@ where
         force_archive: bool,
         force_recent: bool,
         verbose: bool,
-    ) -> anyhow::Result<()>
+    ) -> anyhow::Result<Vec<DayReport>>
     where
         U: WebSocketClient + 'static,
     {
@@ -708,13 +709,11 @@ where
 
         if has_archive {
             let force_archive = if force { true } else { force_archive };
-            self.async_download_archive(ndays, force_archive, verbose)
-                .await?;
+            self.async_download_archive(ndays, force_archive, verbose).await
         } else {
             log::info!("archive download skipped: not offered by this exchange");
+            Ok(Vec::new())
         }
-
-        Ok(())
     }
 
     async fn async_download_archive(
@@ -722,7 +721,7 @@ where
         ndays: i64,
         force: bool,
         verbose: bool,
-    ) -> anyhow::Result<i64> {
+    ) -> anyhow::Result<Vec<DayReport>> {
         let db = self.get_db();
         let api = self.get_restapi();
         api.capabilities(Some(&self.get_config())).require(Capability::Archive)?;
@@ -739,7 +738,7 @@ where
             .map_err(|_| anyhow!("db get lock error"))?
             .get_archive();
 
-        let count = archive.download(api, ndays, force, verbose).await?;
+        let days = archive.download(api, ndays, force, verbose).await?;
 
         let tx = {
             let mut lock = db.lock().map_err(|_| anyhow!("db get lock error"))?;
@@ -762,7 +761,7 @@ where
         };
         self.finish_db_write(&tx).await?;
 
-        Ok(count)
+        Ok(days)
     }
 
     async fn async_download_latest(&mut self, verbose: bool) -> anyhow::Result<(i64, i64)> {

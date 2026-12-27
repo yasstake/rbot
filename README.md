@@ -449,6 +449,8 @@ log = Logger()
 log.restore("skelton_bot.log")
 ```
 
+If the file already exists when a run starts, it is kept under the UTC time of its last change, such as `skelton_bot.20261227-091530.log`. The run does not start if the log file cannot be opened.
+
 ---
 # Changes from release-0.2
 * Exchange and market is separated. So you must make Exchange(such as `Bybit`) first, then `open_market` to build market object.

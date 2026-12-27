@@ -166,7 +166,7 @@ impl Runner {
     /// queue position, market impact, funding, borrowing and rejected balances.
     ///
     /// `execute_time` stops after that many seconds of data (0: no limit). `log_file` saves the
-    /// session log. `catalog_version` fails if the embedded market catalog is another one.
+    /// session log, and an existing one is renamed, not overwritten. `catalog_version` fails if the embedded market catalog is another one.
     #[pyo3(signature = (*, exchange, market, agent, start_time=0, end_time=0, execute_time=0, verbose=false, log_memory=true, log_file=None, catalog_version=None))]
     pub fn back_test(
         &mut self,
@@ -333,7 +333,7 @@ impl Runner {
     /// Takes the same agent as `back_test`. Downloads recent trades first unless `no_download`.
     /// `execute_time` stops after that many seconds (0: no limit). `client` reads the market
     /// data from a process running `start_proxy` instead of the exchange. `log_file` saves the
-    /// session log. Returns the `Session`.
+    /// session log, and an existing one is renamed, not overwritten. Returns the `Session`.
     #[pyo3(signature = (*, exchange, market, agent, log_memory=false, execute_time=0, verbose=false, log_file=None, client=false, no_download=false))]
     pub fn dry_run(
         &mut self,
@@ -705,10 +705,10 @@ impl Runner {
             )?;
 
             if let Some(log_file) = log_file {
-                if session.open_log(&log_file).is_err() {
-                    log::error!("Failed to open log file: {}", log_file);
-                    println!("Failed to open log file: {}", log_file);
-                };
+                // Never trade without the record the user asked for.
+                session.open_log(&log_file).map_err(|e| {
+                    pyo3::exceptions::PyOSError::new_err(format!("cannot open log_file {log_file}: {e}"))
+                })?;
             } else if !log_memory {
                 log::warn!(
                     "log_memory and log_file are both false. Please set one of them to true."

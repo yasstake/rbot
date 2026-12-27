@@ -121,6 +121,12 @@ pytest -v test/
 - Uses Polars for efficient data manipulation and analysis
 - Trades reach SQLite through a writer thread (`TradeSender`, `modules/rbot_lib/src/db/sqlite.rs`). After sending, await `flush()` before returning to the caller, so that the data can be read and write errors are reported
 
+### HTTP and downloads
+- All adapter HTTP goes through `modules/rbot_lib/src/net/http.rs`: one shared client, `HttpError` (status and reply; never the query, headers or request body, which carry signatures) and retries. Only reads are repeated: unsigned `rest_get`, `rest_query` (a POST that only reads), `check_exist` and `download_file`. `rest_post` / `rest_put` / `rest_delete` and signed GETs are sent once
+- `python/rbot/ai/history.py` looks for `status: 404` in the error text to tell a missing file from a failed download
+- `check_exist` returns false only for 404. `TradeArchive::download` goes on after a bad day and returns one `DayReport` per tried day; `market.download()` returns them and warns about days it did not get
+- `Logger::open_log` renames an existing log instead of overwriting it, and a run fails if `log_file` cannot be opened
+
 ### Each market structure
 Each market directory contains the files below;
 - `market.rs` main file to provide `{ExchangeName} Market` object

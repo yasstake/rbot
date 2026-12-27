@@ -8,7 +8,6 @@ use anyhow::Context;
 use pyo3::Py;
 use pyo3::PyAny;
 use pyo3::Python;
-use reqwest::StatusCode;
 use tempfile::tempdir;
 
 // use crossbeam_channel::Receiver;
@@ -27,6 +26,9 @@ use reqwest::Method;
 use rust_decimal::Decimal;
 //use crate::db::KEY::low;
 
+use super::check_exist;
+use super::do_rest_read;
+use super::do_rest_request;
 use super::Capability;
 use super::create_ccxt_none;
 use super::CcxtOrderBook;
@@ -289,18 +291,12 @@ pub trait RestApi {
         anyhow::bail!("adapter missing archive conversion")
     }
 
+    /// `false` only if the server says there is no such file.
     async fn has_web_archive(&self, config: &MarketConfig, date: MicroSec) -> anyhow::Result<bool> {
         self.capabilities(Some(config)).require(Capability::Archive)?;
         let url = self.history_web_url(config, date);
         anyhow::ensure!(!url.is_empty(), "adapter missing archive URL");
-        let result = check_exist(url.as_str()).await;
-    
-        if result.is_err() {
-            log::info!("archive not found: url = {}", url);
-            return Ok(false);
-        }
-    
-        Ok(result.unwrap())
+        check_exist(&url).await
     }
 
     async fn web_archive_to_parquet<F>(
@@ -321,7 +317,7 @@ pub trait RestApi {
 
         let file_path = log_download_tmp(&url, tmp_dir.path(), f)
             .await
-            .with_context(|| format!("log_download_tmp error {}->{:?}", url, tmp_dir))?;
+            .with_context(|| format!("cannot download {url}"))?;
 
         let suffix = file_path.extension().unwrap_or_default();
         let suffix = suffix.to_ascii_lowercase();
@@ -348,78 +344,8 @@ pub trait RestApi {
 }
 
 
-pub async fn do_rest_request(
-    method: Method,
-    url: &str,
-    headers: Vec<(&str, &str)>,
-    body: &str,
-) -> anyhow::Result<String> {
-    let client = reqwest::Client::new();
-
-    let mut request_builder = client.request(method.clone(), url)
-        .timeout(std::time::Duration::from_secs(30));
-
-    // make request builder as a common function.
-    for (key, value) in headers {
-        request_builder = request_builder.header(key, value);
-    }
-
-    if !body.is_empty() {
-        request_builder = request_builder.body(body.to_string());
-    }
-
-    request_builder = request_builder
-        .header("User-Agent", "Mozilla/5.0")
-        .header("Accept", "text/html");
-
-    let response = request_builder
-        .send()
-        .await
-        .with_context(|| format!("URL get error {url:}"))?;
-
-    if response.status().as_str() == "200" {
-        let body = response
-            .text()
-            .await
-            .with_context(|| "response text error".to_string())?;
-
-        return Ok(body);
-    }
-
-    // -----------other errors---------------
-    let status = response.status();
-    match status {
-        StatusCode::NOT_FOUND => {
-            log::error!("NOT FOUND url={}, {}", url, body);
-            println!("NOT FOUND url={}, {}", url, body);
-        },
-        StatusCode::FORBIDDEN |
-        StatusCode::UNAUTHORIZED => {
-            log::error!("AUTH ERROR url={}, {}", url, body);
-            println!("AUTH ERROR url={}, {}", url, body);
-            println!("Please check access key and token");
-        }
-        _ => {
-            let code = status.as_u16();
-
-            if code == 10001 {
-                print!("status code 10001. please check access key and token");
-                log::error!("status code 10001. please check access key and token");
-            } 
-
-            log::error!("request error code={} / body={}", status, body)
-        }
-    }
-
-    Err(anyhow!(
-        "Response code = {} / download size {:?} / method({:?}) /  response body = {}",
-        response.status().as_str(),
-        response.content_length(),
-        method,
-        body,
-    ))
-}
-
+/// A public GET is tried again after a temporary failure. With headers it is signed, and is
+/// sent once, because the signature is soon too old.
 pub async fn rest_get(
     server: &str,
     path: &str,
@@ -434,9 +360,25 @@ pub async fn rest_get(
 
     let body_string = body.unwrap_or_default();
 
-    do_rest_request(Method::GET, &url, headers, body_string).await
+    if headers.is_empty() {
+        do_rest_read(Method::GET, &url, headers, body_string).await
+    } else {
+        do_rest_request(Method::GET, &url, headers, body_string).await
+    }
 }
 
+/// A POST that only reads (Hyperliquid `/info`). Tried again after a temporary failure, so
+/// never use it for an order.
+pub async fn rest_query(
+    server: &str,
+    path: &str,
+    headers: Vec<(&str, &str)>,
+    body: &str,
+) -> anyhow::Result<String> {
+    do_rest_read(Method::POST, &format!("{server}{path}"), headers, body).await
+}
+
+/// Sent exactly once, like `rest_put` and `rest_delete`.
 pub async fn rest_post(
     server: &str,
     path: &str,
@@ -468,33 +410,6 @@ pub async fn rest_put(
     let url = format!("{}{}", server, path);
 
     do_rest_request(Method::PUT, &url, headers, body).await
-}
-
-pub async fn check_exist(url: &str) -> anyhow::Result<bool> {
-    let client = reqwest::Client::new();
-
-    let response = client
-        .head(url)
-        .header("User-Agent", "Mozilla/5.0")
-        .header("Accept", "text/html")
-        .send()
-        .await
-        .with_context(|| format!("URL get error {}", url))?;
-
-    log::debug!(
-        "Response code = {} / download size {}",
-        response.status().as_str(),
-        response.content_length().unwrap()
-    );
-
-    anyhow::ensure!(
-        response.status().as_str() == "200",
-        "URL get response error {}/code={}",
-        url,
-        response.status()
-    );
-
-    Ok(true)
 }
 
 // TODO: remove this function
@@ -535,26 +450,5 @@ where
         if 5 < i {
             return Err("get_latest_archive max retry error".to_string());
         }
-    }
-}
-
-#[cfg(test)]
-mod test_exchange {
-    use crate::net::rest_get;
-
-    #[tokio::test]
-    async fn test_rest_get_err() -> anyhow::Result<()> {
-        let r = rest_get(
-            "https://example.com",
-            "/api/v3/trades?symbol=BTCBUSD&limit=5",
-            vec![],
-            None,
-            None,
-        )
-        .await;
-
-        println!("{:?}", r);
-
-        Ok(())
     }
 }

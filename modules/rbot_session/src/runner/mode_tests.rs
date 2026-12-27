@@ -56,6 +56,11 @@ def on_tick(session, *args):
                     .unwrap()
             };
             runner.prepare_data(&mock, &mock, true).unwrap();
+            // Without the requested log the run must not start.
+            let error = runner
+                .create_session(&mock, &mock, false, true, Some("/no/such/folder/bot".into()))
+                .unwrap_err();
+            assert!(error.is_instance_of::<pyo3::exceptions::PyOSError>(py), "{error}");
             let session = runner
                 .create_session(&mock, &mock, false, true, None)
                 .unwrap();
