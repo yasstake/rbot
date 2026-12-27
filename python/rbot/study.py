@@ -238,11 +238,14 @@ class Study:
         # The check and the reservation are one step, so that parallel runs cannot share the last try.
         with runs._open(write=True) as db:
             before = self.report()
-            if not before["trials_left"]:
+            # The same setting shows nothing new, so it needs no try, also while its first run goes on.
+            twin = db.execute("SELECT proposal FROM running WHERE study=? AND kind='run' AND setting=?",
+                              (self.name, _setting(describe_agent(agent)))).fetchone()
+            if not before["trials_left"] and not twin and not self._candidate(agent, before):
                 raise ValueError("all %d tries of study '%s' are used%s. More tries make a lucky result more likely: "
                                  "take a passing candidate to final(), or stop"
                                  % (plan["max_trials"], self.name, _unfinished(before)))
-            proposal = self._permit(agent, before)
+            proposal = twin["proposal"] if twin else self._permit(agent, before)
             place = self._reserve(db, "run", agent, proposal)
         run_id = self._reserved(place, False, agent, plan["start"], plan["holdout_from"], plan["evaluate_from"], note, False)
         with runs._open(write=True) as db:  # a failed run showed nothing and raised above

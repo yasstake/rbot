@@ -501,6 +501,27 @@ class RunsTest(unittest.TestCase):
             state()
         self.assertEqual(seen[-1], (2, 48))
 
+    def test_the_same_setting_runs_again_without_a_try_left(self):
+        for name, limit, tries in (("study", 1, 1), ("proposal", 9, 1)):
+            s = self.new_study(name, max_trials=limit)
+            self.approved(s, tries=tries)
+            other = ValueError if limit == 1 else PermissionError
+
+            def twin():
+                s.run(Calls())
+                with self.assertRaises(other):
+                    s.run(Calls(low=102))
+            with quiet():
+                s.run(Calls(twin))
+                s.run(Calls())
+                with self.assertRaises(other):
+                    s.run(Calls(low=102))
+            report = s.report()
+            self.assertEqual((report["trials"], report["proposals"][0]["used"], report["unfinished"]), (1, 1, []))
+            self.assertEqual(len(report["candidates"][0]["run_ids"]), 3)
+            study.release(name)
+            runs.path().unlink()
+
     def test_names_of_markets_are_part_of_the_setting(self):
         def pair(sol, eth):
             return {sol: (self.exchange, self.sol), eth: (self.exchange, self.eth)}
