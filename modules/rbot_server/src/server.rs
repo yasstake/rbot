@@ -1,4 +1,8 @@
-use actix_web::{get, web, App, HttpResponse, HttpServer, Responder};
+use std::net::{SocketAddr, TcpListener};
+use std::thread::JoinHandle;
+
+use actix_web::{dev::ServerHandle, get, web, App, HttpResponse, HttpServer, Responder};
+use anyhow::Context;
 
 use rbot_lib::common::{get_orderbook_bin, get_orderbook_json, get_orderbook_list, MarketConfig, OrderBook, OrderBookList};
 use serde_derive::Deserialize;
@@ -65,30 +69,71 @@ async fn get_board_vec(path: web::Path<PathInfo>) -> impl Responder {
 
 
 
-pub fn start_board_server() -> anyhow::Result<()> {
-    let sys = actix_rt::System::new();
+/// Where `get_rest_orderbook` asks for boards.
+pub const BOARD_ADDRESS: &str = "127.0.0.1:8080";
 
-    let server = HttpServer::new(|| 
-        App::new()
-        .service(greet)
-        .service(get_board_json)
-        .service(get_board_vec)
-        )
-        
-        .bind("127.0.0.1:8080")
-        .expect("Failed to bind server")
-        .run();
+/// Serves the order books of this process over HTTP from its own thread, until it is dropped.
+pub struct BoardServer {
+    address: SocketAddr,
+    handle: ServerHandle,
+    thread: Option<JoinHandle<std::io::Result<()>>>,
+}
 
-    sys.block_on(server).unwrap();
+impl BoardServer {
+    /// Returns when the server accepts requests. It is an error if the address is taken.
+    pub fn start(address: &str) -> anyhow::Result<Self> {
+        let listener = TcpListener::bind(address)
+            .with_context(|| format!("cannot serve order books on {address}. Is another start_proxy running?"))?;
+        let address = listener.local_addr()?;
+        let (started, wait) = std::sync::mpsc::channel();
+        let thread = std::thread::Builder::new().name("board server".into()).spawn(move || {
+            actix_rt::System::new().block_on(async move {
+                let server = HttpServer::new(|| {
+                    App::new().service(greet).service(get_board_json).service(get_board_vec)
+                })
+                // Its own handlers would take Ctrl-C and SIGTERM away from the process.
+                .disable_signals()
+                .listen(listener)?
+                .run();
+                let _ = started.send(server.handle());
+                server.await
+            })
+        })?;
+        match wait.recv() {
+            Ok(handle) => Ok(Self { address, handle, thread: Some(thread) }),
+            Err(_) => match thread.join() {
+                Ok(Err(e)) => Err(e).context("the order book server did not start"),
+                _ => anyhow::bail!("the order book server did not start"),
+            },
+        }
+    }
 
-    Ok(())
+    pub fn address(&self) -> SocketAddr {
+        self.address
+    }
+
+    pub fn is_running(&self) -> bool {
+        self.thread.as_ref().is_some_and(|thread| !thread.is_finished())
+    }
+}
+
+impl Drop for BoardServer {
+    fn drop(&mut self) {
+        // The request to stop is sent by the call. The future only waits for the end, as join does.
+        drop(self.handle.stop(false));
+        if let Some(thread) = self.thread.take() {
+            if !matches!(thread.join(), Ok(Ok(()))) {
+                log::error!("the order book server ended with an error");
+            }
+        }
+    }
 }
 
 
 pub fn get_rest_orderbook(config: &MarketConfig) -> anyhow::Result<OrderBook> {
     let path = OrderBookList::make_path(config);
 
-    let r = reqwest::blocking::get(format!("http://localhost:8080/board/vec/{}", path))?.bytes()?;
+    let r = reqwest::blocking::get(format!("http://{BOARD_ADDRESS}/board/vec/{path}"))?.bytes()?;
 
     let board = OrderBook::from_bin(config, r.to_vec())?;
 
@@ -100,10 +145,16 @@ pub fn get_rest_orderbook(config: &MarketConfig) -> anyhow::Result<OrderBook> {
 mod test_rest_server {
     use super::*;
 
-    #[ignore = "never finishes: streams until killed"]
     #[test]
-    fn test_start_server_block() {
-        let server = start_board_server();
-        assert!(server.is_ok());
+    fn a_server_answers_until_it_is_dropped() {
+        let server = BoardServer::start("127.0.0.1:0").unwrap();
+        let address = server.address().to_string();
+        assert!(server.is_running());
+        assert!(reqwest::blocking::get(format!("http://{address}/")).unwrap().status().is_success());
+        let error = BoardServer::start(&address).err().expect("the address is taken");
+        assert!(error.to_string().contains(&address), "{error}");
+        drop(server);
+        assert!(reqwest::blocking::get(format!("http://{address}/")).is_err());
+        BoardServer::start(&address).unwrap();
     }
 }
