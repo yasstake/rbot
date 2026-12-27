@@ -44,6 +44,60 @@ agent = Agent()
     assert_eq!(agent.getattr("price").unwrap().extract::<Decimal>().unwrap(), dec!(101));
 }
 
+/// The queue holds trades of the proxy 1 and then of its successor 2, which serves the boards.
+/// While the agent handles a trade of 1, the board of 2 is not of the same time.
+fn boards_follow_the_trade_that_the_agent_handles(py: Python) {
+    let mock = PyModule::from_code(py, c"
+production = False
+seen = []
+def on_tick(session, side, price, size):
+    try:
+        session.board
+        seen.append((int(price), 'ok'))
+    except Exception as e:
+        seen.append((int(price), str(e)))
+", c"restart.py", c"proxy_restart").unwrap();
+    let config = config();
+    mock.setattr("config", config.clone()).unwrap();
+    let mut runner = Runner::new();
+    runner.update_market_info(&mock).unwrap();
+    runner.update_agent_info(&mock).unwrap();
+    runner.execute_mode = ExecuteMode::Dry;
+    runner.execute_time = 1;
+
+    let _boards = BoardServer::start(BOARD_ADDRESS, 2).unwrap();
+    let receiver = runner.open_relay(&mock).unwrap();
+    let sender = UdpSender::open();
+    // The first two are for the warm-up.
+    let trades = [(1, OrderSide::Buy, 1), (1, OrderSide::Sell, 1), (1, OrderSide::Buy, 1), (1, OrderSide::Sell, 1),
+        (2, OrderSide::Buy, 2), (2, OrderSide::Sell, 2)];
+    for (source, side, price) in trades {
+        sender.send_message(&BroadcastMessage {
+            exchange: config.exchange_name.clone(),
+            category: config.trade_category.clone(),
+            symbol: config.trade_symbol.clone(),
+            production: Some(false),
+            source,
+            msg: MarketMessage::Trade(Trade::new(NOW(), side, price.into(), dec!(1), LogStatus::UnFix, "1")),
+        }).unwrap();
+    }
+    // All of them have arrived before the agent sees the first.
+    let end = Instant::now() + Duration::from_secs(10);
+    while receiver.len() < trades.len() && Instant::now() < end {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(receiver.len(), trades.len());
+    runner.run(&mock, &mock, &receiver, &mock, true, true, None, &mut |_, _| {}).unwrap();
+
+    let seen: Vec<(i64, String)> = mock.getattr("seen").unwrap().extract().unwrap();
+    for source in [1, 2] {
+        assert!(seen.iter().any(|(price, _)| *price == source), "{seen:?}");
+    }
+    for (source, board) in &seen {
+        assert!(if *source == 1 { board.contains("another start_proxy") } else { board == "ok" }, "{seen:?}");
+    }
+}
+
 /// One test, because the order books have a fixed port. Fails if another program has it.
 #[test]
 fn a_proxy_feeds_another_process_until_ctrl_c() {
@@ -68,6 +122,7 @@ fn a_proxy_feeds_another_process_until_ctrl_c() {
         snapshot.insert_bid(&(dec!(99), dec!(5)));
         snapshot.insert_ask(&(dec!(101), dec!(5)));
         book.update(&snapshot);
+        boards_follow_the_trade_that_the_agent_handles(py);
         std::thread::spawn(move || for side in [OrderSide::Buy, OrderSide::Sell].into_iter().cycle() {
             let trade = Trade::new(NOW(), side, dec!(100), dec!(1), LogStatus::UnFix, "1");
             MARKET_HUB.publish(BroadcastMessage {

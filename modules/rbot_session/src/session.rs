@@ -121,7 +121,7 @@ pub struct Session {
     dummy_q: Mutex<VecDeque<Vec<Order>>>,
 
     client_mode: bool,
-    /// The `start_proxy` that sent the newest trade, 0 if none did.
+    /// The `start_proxy` that sent the trade in progress, 0 before the first.
     pub(crate) relay_source: Arc<AtomicU64>,
 
     market_buy_count: i64,
@@ -136,12 +136,6 @@ pub struct Session {
 
 #[pymethods]
 impl Session {
-    /// The environment of another market is not checked, because only this one's is known.
-    fn relayed_board(&self, config: &MarketConfig) -> anyhow::Result<rbot_lib::common::OrderBook> {
-        let own = OrderBookList::make_path(config) == OrderBookList::make_path(&self.market_config);
-        get_rest_orderbook(config, own.then_some(self.production), self.relay_source.load(Ordering::Relaxed))
-    }
-
     #[getter]
     pub fn get_catalog_version(&self) -> &'static str {
         rbot_lib::common::catalog_version()
@@ -891,6 +885,12 @@ impl Session {
 }
 
 impl Session {
+    /// The environment of another market is not checked, because only this one's is known.
+    fn relayed_board(&self, config: &MarketConfig) -> anyhow::Result<rbot_lib::common::OrderBook> {
+        let own = OrderBookList::make_path(config) == OrderBookList::make_path(&self.market_config);
+        get_rest_orderbook(config, own.then_some(self.production), self.relay_source.load(Ordering::Relaxed))
+    }
+
     /// Period of the latest bars: trades before now, or before the clock in on_clock.
     /// When the clock fires, every trade before it was delivered, including the last one.
     fn bar_range(&self, interval: i64, count: i64) -> anyhow::Result<(MicroSec, MicroSec)> {

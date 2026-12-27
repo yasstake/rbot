@@ -1,7 +1,7 @@
 // Copyright(c) 2022-2024. yasstake. All rights reserved.
 
 use crossbeam_channel::{Receiver, RecvTimeoutError};
-use std::sync::{atomic::AtomicU64, Arc};
+use std::sync::{atomic::{AtomicU64, Ordering}, Arc};
 use std::time::{Duration, Instant};
 use pyo3::{
     pyclass, pymethods,
@@ -18,7 +18,7 @@ use rbot_lib::{
          time_string, AccountCoins, MarketConfig, MarketMessage, MarketStream, MicroSec, Order, PyRunningBar, 
          Trade, FLOOR_SEC, MARKET_HUB, MICRO_SECOND, NOW, SEC
     },
-    net::{UdpReceiver, UdpSender},
+    net::{BroadcastMessage, UdpReceiver, UdpSender},
 };
 
 use rbot_server::{BoardServer, BOARD_ADDRESS};
@@ -112,7 +112,7 @@ pub struct Runner {
 
     feed_stats: std::collections::BTreeMap<String, multi::FeedStats>,
     record: record::Record,
-    /// The `start_proxy` that sent the newest trade.
+    /// The `start_proxy` that sent the trade in progress, not the newest in the queue. 0 before the first.
     relay_source: Arc<AtomicU64>,
 }
 
@@ -587,11 +587,10 @@ const STREAM_CHECK: Duration = Duration::from_secs(1);
 
 impl Runner {
     /// The trades that `start_proxy` sends from another process.
-    fn open_relay(&mut self, exchange: &Bound<PyAny>) -> anyhow::Result<Receiver<MarketMessage>> {
+    fn open_relay(&mut self, exchange: &Bound<PyAny>) -> anyhow::Result<Receiver<BroadcastMessage>> {
         let production = exchange.getattr("production")?.extract()?;
         self.relay_source = Default::default();
-        UdpReceiver::open_channel(&self.exchange_name, &self.category, &self.symbol, &self.agent_id,
-            production, self.relay_source.clone())
+        UdpReceiver::open_channel(&self.exchange_name, &self.category, &self.symbol, &self.agent_id, production)
     }
 
     pub fn agent_id(&self) -> String {
@@ -863,12 +862,12 @@ impl Runner {
         Ok(())
     }
 
-    pub fn run<F>(
+    pub fn run<M: Into<(u64, MarketMessage)>, F>(
         &mut self,
         exchange: &Bound<PyAny>,
         market: &Bound<PyAny>,
-        //        receiver: impl Stream<Item = anyhow::Result<MarketMessage>>,
-        receiver: &Receiver<MarketMessage>,
+        // Each message with the `start_proxy` that sent it, 0 for this process.
+        receiver: &Receiver<M>,
         agent: &Bound<PyAny>,
         client_mode: bool,
         log_memory: bool,
@@ -975,9 +974,10 @@ impl Runner {
         // Trades from here on belong to a study's holdout.
         let closed_from = std::cell::Cell::new(None::<MicroSec>);
         let held_back = std::cell::Cell::new(false);
+        let relay_source = self.relay_source.clone();
         let receive = || -> anyhow::Result<Option<MarketMessage>> {
             if backtest {
-                return match receiver.recv() {
+                return match receiver.recv().map(|message| message.into().1) {
                     // The replay stops here, so the result would cover only a part of the period.
                     Ok(MarketMessage::ErrorMessage(e)) => anyhow::bail!("back test data is incomplete: {e}"),
                     // Before any callback, or the agent would see it. `execute_time` counts from the
@@ -1007,20 +1007,30 @@ impl Runner {
                     return Ok(None);
                 }
                 let event = match &private {
-                    None => receiver.recv_timeout(STREAM_CHECK),
+                    None => receiver.recv_timeout(STREAM_CHECK).map(M::into),
                     Some(feed) => crossbeam_channel::select! {
-                        recv(feed.receiver) -> event => event.map_err(|_| RecvTimeoutError::Disconnected),
-                        recv(receiver) -> event => match event {
+                        recv(feed.receiver) -> event => event.map(|message| (0, message)).map_err(|_| RecvTimeoutError::Disconnected),
+                        recv(receiver) -> event => match event.map(M::into) {
                             // Only this exchange instance may supply private events.
-                            Ok(MarketMessage::Order(_) | MarketMessage::Fee(_) | MarketMessage::Account(_)) => continue,
+                            Ok((_, MarketMessage::Order(_) | MarketMessage::Fee(_) | MarketMessage::Account(_))) => continue,
                             public => public.map_err(|_| RecvTimeoutError::Disconnected),
                         },
                         default(STREAM_CHECK) => Err(RecvTimeoutError::Timeout),
                     },
                 };
                 match event {
-                    Ok(MarketMessage::ErrorMessage(e)) => anyhow::bail!("market data stream ended: {e}"),
-                    Ok(message) => return Ok(Some(message)),
+                    Ok((_, MarketMessage::ErrorMessage(e))) => anyhow::bail!("market data stream ended: {e}"),
+                    Ok((source, message)) => {
+                        // Only now, when the callbacks of the message before are done: until then
+                        // they must not get a board of a newer proxy. 0 is a private event.
+                        if source != 0 {
+                            let old = relay_source.swap(source, Ordering::Relaxed);
+                            if old != 0 && old != source {
+                                log::warn!("another start_proxy relays the market now. Trades in between are missing");
+                            }
+                        }
+                        return Ok(Some(message));
+                    }
                     Err(RecvTimeoutError::Disconnected) => {
                         anyhow::bail!("market data stream closed unexpectedly")
                     }
