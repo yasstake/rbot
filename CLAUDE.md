@@ -119,6 +119,7 @@ pytest -v test/
 - Old Historical data stored in Parquet format (changed from SQLite in v0.4.0)
 - Recent(with in a day) historical data is stored in SQLite
 - Uses Polars for efficient data manipulation and analysis
+- `session.ohlcv` is called at every clock, so its path in `modules/rbot_lib/src/db/tradedf.rs` must not scan or read files each time. `cached_archive` remembers which archive days are in the cache (reset it whenever archive files change; DB trades are read at every call), `mark_time_order` lets selections use a binary search, and `merge_bars` (`df.rs`) must return exactly what the Polars query below it returns
 - Trades reach SQLite through a writer thread (`TradeSender`, `modules/rbot_lib/src/db/sqlite.rs`). After sending, await `flush()` before returning to the caller, so that the data can be read and write errors are reported
 
 ### Each market structure
