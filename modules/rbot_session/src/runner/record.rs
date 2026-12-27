@@ -94,16 +94,17 @@ impl Record {
 
     /// Describe the stored days of a market that are replayed between two times.
     pub(super) fn add_stored(&mut self, market: &Bound<PyAny>, start: MicroSec, end: MicroSec, missing: Vec<MicroSec>) {
-        let read = || -> PyResult<(Vec<MicroSec>, String)> {
-            let days = market.call_method1("archive_dates", (start, end))?.extract()?;
-            Ok((days, market.call_method1("archive_fingerprint", (start, end))?.extract()?))
-        };
+        let read = |method: &str| market.call_method1(method, (start, end));
         let names = |days: &[MicroSec]| days.iter().map(|day| date_string(*day)).collect::<Vec<_>>();
-        self.data.push(match read() {
-            Ok((days, print)) => {
+        let days = read("archive_dates").and_then(|days| days.extract::<Vec<MicroSec>>());
+        self.data.push(match days {
+            Ok(days) => {
+                // First, because the check of the holdout needs it even if a file cannot be read.
                 if let (None, Some(first), Some(last)) = (self.period, days.first(), days.last()) {
                     self.period = Some((*first, last + DAYS(1)));
                 }
+                let print = read("archive_fingerprint").and_then(|print| print.extract::<String>())
+                    .map_err(|e| log::warn!("the data of this run has no fingerprint: {e}")).ok();
                 json!({
                     "first_day": days.first().map(|day| date_string(*day)),
                     "last_day": days.last().map(|day| date_string(*day)),
@@ -144,6 +145,39 @@ fn history(py: Python) -> Option<Bound<PyModule>> {
 }
 
 impl Runner {
+    /// Refuse a back test of data that a study holds back, also when the run is not kept. Before a log file
+    /// is opened, because that moves an earlier log away.
+    pub(super) fn check_holdout<'a, 'py: 'a>(
+        &mut self,
+        py: Python<'py>,
+        markets: impl Iterator<Item = (&'a Bound<'py, PyAny>, &'a Bound<'py, PyAny>)>,
+    ) -> anyhow::Result<()> {
+        let Some(history) = history(py) else { return Ok(()) };
+        let markets = markets.map(|(exchange, market)| {
+            let config = market.getattr("config")?.extract::<MarketConfig>().map_err(PyErr::from)?;
+            Ok(json!({
+                "exchange": config.exchange_name,
+                "production": exchange.getattr("production")?.extract::<bool>()?,
+                "category": config.trade_category,
+                "symbol": config.unified_symbol,
+            }))
+        }).collect::<PyResult<Vec<_>>>()?;
+        let run = json!({ "mode": "back_test", "period": self.record.period, "markets": markets });
+        self.record.closed_from = history.call_method1("check_holdout", (run.to_string(),))?.extract()?;
+        Ok(())
+    }
+
+    /// Call `on_backtest_trade`. If it fails, the agent has still seen the trade.
+    pub(super) fn observe<'py>(
+        &mut self,
+        agent: &Bound<'py, PyAny>,
+        args: impl pyo3::call::PyCallArgs<'py>,
+        time: MicroSec,
+    ) -> PyResult<()> {
+        agent.call_method1("on_backtest_trade", args).inspect_err(|_| self.last_timestamp = time)?;
+        Ok(())
+    }
+
     /// Write the description of the run to the log of every session, before the agent is called.
     /// It is an error if a log file cannot take it. A failure of the run history is a warning.
     pub(super) fn begin_record(&mut self, agent: &Bound<PyAny>, sessions: &Sessions) -> anyhow::Result<()> {
@@ -180,18 +214,13 @@ impl Runner {
         run["fill_model"] = sessions.first().map_or(Value::Null, |(_, s)| s.borrow(py).describe_fills());
         run["markets"] = json!(markets);
 
-        let history = history(py);
-        if let Some(history) = &history {
-            // Refuses the data that a study holds back, also when the run is not kept.
-            self.record.closed_from = history.call_method1("check_holdout", (run.to_string(),))?.extract()?;
-        }
         for (name, session) in sessions {
             // Every market has its own log, which also tells what it ran together with.
             let mut own = run.clone();
             own["market"] = json!(name);
             session.borrow_mut(py).log.begin_run(own)?;
         }
-        if let Some(history) = history.filter(|_| self.record.keep) {
+        if let Some(history) = history(py).filter(|_| self.record.keep) {
             match history.call_method1("start", (run.to_string(),)) {
                 Ok(_) => self.record.run_id = run["run_id"].as_str().map(str::to_owned),
                 Err(e) => println!("WARNING: this run is not in the run history: {e}"),

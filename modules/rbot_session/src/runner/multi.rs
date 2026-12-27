@@ -258,10 +258,11 @@ impl Runner {
         }
         anyhow::ensure!(gaps.is_empty(), "archive is incomplete: {}", gaps.join("; "));
 
-        let (sessions, venues) = self.open_venues(py, &entries, log_memory, log_file, &simulation)?;
         for (_, _, market) in &entries {
             self.record.add_stored(market, start_time, end_time - 1, vec![]);
         }
+        self.check_holdout(py, entries.iter().map(|(_, exchange, market)| (exchange, market)))?;
+        let (sessions, venues) = self.open_venues(py, &entries, log_memory, log_file, &simulation)?;
         let logged = logged(py, &venues);
         let mut tapes = Vec::new();
         for (name, _, market) in &entries {
@@ -293,7 +294,7 @@ impl Runner {
             let Some(trade) = tapes[index].head.take() else { break };
             tapes[index].read(&engine.venues[index].name)?;
             if observe {
-                agent.call_method1("on_backtest_trade", (&engine.venues[index].name, trade.clone()))?;
+                self.observe(agent, (&engine.venues[index].name, trade.clone()), time)?;
             }
 
             // As in back_test, the clock fires before the trade that crossed it is visible.

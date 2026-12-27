@@ -239,7 +239,7 @@ class RunsTest(unittest.TestCase):
         self.assertEqual(trials(Swing(), days=(5, 6))["market"], 1)  # other data
         a, b = (r["run_id"] for r in runs.list_runs(agent="Swing")[-1:] + runs.list_runs(agent="Swing")[-3:-2])
         compared = runs.compare_runs(a, b)
-        self.assertEqual((compared["not_comparable"], compared["params"]), ([], dict(low=[101, 102])))
+        self.assertEqual((compared["not_comparable"], compared["params"]), ([], dict(low=dict(base=101, candidate=102))))
         self.assertEqual(compared["candidate_minus_base"]["SOL/USDC:USDC"]["orders"], "0")
         self.assertIn("period", runs.compare_runs(a, runs.list_runs()[0]["run_id"])["not_comparable"])
 
@@ -568,10 +568,133 @@ class RunsTest(unittest.TestCase):
         self.new_study(markets=pair("buy", "sell"), **arguments)
         with self.assertRaisesRegex(ValueError, "exists with another"):
             self.new_study(markets=pair("sell", "buy"), **arguments)
+        # So does their order, because an agent can take the first one.
+        turned = dict(reversed(list(pair("buy", "sell").items())))
+        self.assertEqual(trials(turned)[1], 3)
+        with self.assertRaisesRegex(ValueError, "exists with another"):
+            self.new_study(markets=turned, **arguments)
         # The same market twice cannot be matched with the other run.
         twice, _ = trials({"a": (self.exchange, self.sol), "b": (self.exchange, self.sol)})
         self.assertIn("duplicate_markets", runs.compare_runs(twice, twice)["not_comparable"])
         self.assertEqual(runs.compare_runs(first, first)["not_comparable"], [])
+
+    def test_runs_of_another_length_or_with_a_missing_parameter(self):
+        def run(**kwargs):
+            agent = Swings()
+            agent.params.update(kwargs.pop("params", {}))
+            with quiet():
+                sessions = Runner().back_test_multi(markets={"SOL": (self.exchange, self.sol)}, agent=agent,
+                                                    start_time=START, end_time=START + DAY, **kwargs)
+            return next(iter(sessions.values())).run_info["run_id"]
+        base = run()
+        compared = runs.compare_runs(run(execute_time=3600), run(execute_time=7200))
+        self.assertEqual((compared["not_comparable"], compared["candidate_minus_base"]), (["execute_time", "replayed"], {}))
+        # The same request can end early.
+        early = run()
+        with runs._open(write=True) as db:
+            db.execute("UPDATE runs SET result=json_set(result, '$.last_time', 1) WHERE run_id=?", (early,))
+        self.assertEqual(runs.compare_runs(base, early)["not_comparable"], ["replayed"])
+        compared = runs.compare_runs(base, run(params=dict(limit=None)))
+        self.assertEqual((compared["not_comparable"], compared["params"]), ([], dict(limit=dict(candidate=None))))
+
+    def test_a_try_is_paid_together_with_its_result(self):
+        s = self.new_study()
+        self.approved(s)
+
+        def state():
+            report = s.report()
+            return report["proposals"][0]["used"], report["trials_left"], len(report["unfinished"])
+        with quiet():
+            # The history fails at the end or at the start: the agent ran, so the try stays taken.
+            for name in ("_trials", "config_hash"):
+                with patch.object(runs, name, side_effect=sqlite3.OperationalError("full")):
+                    with self.assertRaisesRegex(RuntimeError, "try stays taken"):
+                        s.run(Swing())
+            self.assertEqual(state(), (1, 49, 2))
+            finish, states = runs.finish, []
+
+            def killed(*args):
+                finish(*args)
+                states.append(state())
+                study.clear_unfinished("s")
+                states.append(state())
+                raise KeyboardInterrupt
+            with patch.object(runs, "finish", killed):
+                s.run(Swing())
+            self.assertEqual(states, [(1, 49, 2), (1, 49, 0)])
+            with patch.object(runs, "finish", side_effect=sqlite3.OperationalError("full")):
+                with self.assertRaisesRegex(RuntimeError, "stays bound"):
+                    s.final(Swing(), "yes")
+            s.run(Swing(low=102))
+            with self.assertRaisesRegex(ValueError, "taken by another candidate"):
+                s.final(Swing(low=102), "yes")
+            self.assertTrue(s.final(Swing(), "yes")["held_up"])
+        self.assertEqual(state(), (2, 48, 0))
+
+    def test_the_first_trade_an_observer_saw_binds_its_candidate(self):
+        class Observer(Swing):
+            def on_backtest_trade(self, *args):
+                if os.environ.get("STOP_AT_TRADE"):
+                    raise KeyError("x")
+
+        class Observers(Swings):
+            def __init__(self, low):
+                self.params = dict(low=low)
+
+            on_backtest_trade = Observer.on_backtest_trade
+        for name, kind, other in (("one", Observer, {}), ("two", Observers, dict(
+                exchange=None, market=None, markets={"SOL": (self.exchange, self.sol)}))):
+            s = self.new_study(name, require_approval=False, **other)
+            with quiet():
+                s.run(kind(low=101))
+                s.run(kind(low=102))
+                with patch.dict(os.environ, STOP_AT_TRADE="1"), self.assertRaises(KeyError):
+                    s.final(kind(low=101), "yes", force=True)
+                with self.assertRaisesRegex(ValueError, "taken by another candidate"):
+                    s.final(kind(low=102), "yes", force=True)
+            study.release(name)
+            runs.path().unlink()
+
+    def test_an_old_run_does_not_remove_the_place_of_a_new_one(self):
+        s = self.new_study()
+        number = self.approved(s)
+
+        def other_final():
+            s.final(Calls(), "yes")
+            with runs._open(write=True) as db:
+                self.assertEqual(db.execute("SELECT count(*) FROM running").fetchone()[0], 0)
+                s._reserve(db, "run", Calls(low=103), number)
+            raise KeyError("x")
+        with quiet():
+            s.run(Calls())
+            with self.assertRaises(KeyError):
+                s.final(Calls(other_final), "yes")
+        self.assertEqual([r["kind"] for r in s.report()["unfinished"]], ["run"])
+
+    def test_a_refused_run_leaves_the_log_alone(self):
+        self.new_study()
+        log = self.root / "kept.log"
+        files = [log, self.root / "kept-SOL.log"]
+        for file in files:
+            file.write_text("before")
+        with quiet():
+            with self.assertRaisesRegex(ValueError, "holds back"):
+                self.back_test(Swing(), days=(10, 12), log_file=str(log))
+            with self.assertRaisesRegex(ValueError, "holds back"):
+                Runner().back_test_multi(markets={"SOL": (self.exchange, self.sol)}, agent=Swings(), log_file=str(log),
+                                         start_time=START + 10 * DAY, end_time=START + 12 * DAY)
+        self.assertEqual([f.read_text() for f in files], ["before"] * 2)
+        self.assertEqual(sorted(self.root.glob("kept*")), sorted(files))
+
+    def test_a_back_test_of_unknown_days_is_refused(self):
+        with quiet():
+            market, = self.back_test(Swing()).run_info["markets"]
+        run = json.dumps(dict(mode="back_test", period=None, markets=[market]))
+        self.assertIsNone(runs.check_holdout(run))
+        self.new_study()
+        with self.assertRaisesRegex(ValueError, "could not be read"):
+            runs.check_holdout(run)
+        self.assertIsNone(runs.check_holdout(run.replace("SOL", "ETH")))
 
     def test_live_runs_are_not_the_same_data(self):
         self.back_test(Swing())
@@ -616,6 +739,12 @@ class RunsTest(unittest.TestCase):
             s.run(Swing(), note="with " + fake)
         self.assertNotIn(fake.encode(), runs.path().read_bytes())
         self.assertEqual(runs.list_runs()[0]["note"], "with ***")
+        # JSON writes these characters in another way.
+        odd = 'AK"\\fake\u9375-12345'
+        with patch.dict(os.environ, {"FAKE_API_KEY": odd}):
+            p = s.propose("c", "r", 1, params={"label": [odd], odd: [dict(x=odd)]})
+        self.assertEqual(p["params"], {"label": ["***"], "***": [dict(x="***")]})
+        self.assertNotIn("12345", json.dumps(s.report()["proposals"]))
 
     @unittest.skipIf(os.name == "nt", "the home folder cannot be moved")
     def test_keys_of_the_key_file_are_masked_too(self):
@@ -722,7 +851,7 @@ class RunsTest(unittest.TestCase):
         ids = [r["run_id"] for r in list_runs(source="runner")["items"]]
         self.assertEqual(compare_runs(ids[1], ids[0])["trials_now"]["candidate"]["market"], 2)
         self.assertEqual(compare_runs(ids[0], "f" * 64)["status"], "INCOMPARABLE")
-        self.assertEqual(compare_runs(ids[1][:8], ids[0])["params"], dict(low=[101, 102]))
+        self.assertEqual(compare_runs(ids[1][:8], ids[0])["params"], dict(low=dict(base=101, candidate=102)))
         self.assertEqual(get_study("s")["trials"], 2)
         self.assertEqual(get_study()["items"][0]["name"], "s")
         topic = get_capabilities("improve_strategy")

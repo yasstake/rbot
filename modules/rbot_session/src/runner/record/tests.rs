@@ -119,6 +119,63 @@ agent = A()");
 }
 
 #[test]
+fn settings_in_any_object_count_or_are_named() {
+    Python::initialize();
+    Python::attach(|py| {
+        let about = |config: &str, factor: &str| {
+            let body = format!("
+import datetime, logging, threading, types
+log, lock, missing = logging.getLogger('x'), threading.Lock(), object()
+class Own:
+    def __init__(self, size): self.size = size
+CONFIG = {config}
+def scaled(factor):
+    def wrap(f):
+        def call(*args): return f(*args), factor
+        return call
+    return wrap
+class A:
+    @scaled({factor})
+    def on_tick(self, *args):
+        with lock: log.info(missing)
+        return CONFIG
+    @scaled(1)
+    def on_clock(self, *args): return {factor}
+agent = A()");
+            let about = describe(&agent(py, "objects", &body)).unwrap()["agent"].clone();
+            (about["code_sha256"].clone(), about["not_compared"].clone())
+        };
+        let space = |size| format!("types.SimpleNamespace(size={size})");
+        assert_eq!(about(&space("1"), "1"), about(&space("1"), "1"));
+        assert_eq!(about(&space("1"), "1").1, json!([]));
+        assert_ne!(about(&space("1"), "1").0, about(&space("2"), "1").0);
+        // What a decorator wraps, and what it was given.
+        assert_ne!(about("1", "1").0, about("1", "2").0);
+        let (hour, two) = (about("datetime.timedelta(hours=1)", "1"), about("datetime.timedelta(hours=2)", "1"));
+        assert_ne!(hour.0, two.0);
+        assert_eq!(hour.1, json!([]));
+        assert_eq!(about("Own(1)", "1").1, json!(["CONFIG"]));
+    });
+}
+
+#[test]
+fn the_period_is_known_even_if_a_stored_file_cannot_be_read() {
+    Python::initialize();
+    Python::attach(|py| {
+        let market = agent(py, "unreadable_file", &format!("
+class Market:
+    def archive_dates(self, start, end): return [{0}, {0} * 3]
+    def archive_fingerprint(self, start, end): raise OSError('no access')
+agent = Market()", DAYS(1)));
+        let mut record = Record::new(false, None);
+        record.set_period(DAYS(1), 0, 0).unwrap();
+        record.add_stored(&market, DAYS(1), 0, vec![]);
+        assert_eq!(record.period, Some((DAYS(1), DAYS(4))));
+        assert_eq!((&record.data[0]["days"], &record.data[0]["fingerprint"]), (&json!(2), &Value::Null));
+    });
+}
+
+#[test]
 fn each_market_gets_its_own_log_file() {
     use super::super::multi::log_files;
     assert_eq!(log_files("d/run.log", &["a", "BTC/JPY"]).unwrap(), ["d/run-a.log", "d/run-BTC_JPY.log"]);

@@ -979,6 +979,9 @@ impl Runner {
             }
         };
 
+        if backtest {
+            self.check_holdout(exchange.py(), std::iter::once((exchange, market)))?;
+        }
         let py_session = self.create_session(exchange, market, client_mode, log_memory, log_file)?;
 
         let sessions = vec![(self.config.unified_symbol.clone(), py_session.clone_ref(exchange.py()))];
@@ -992,19 +995,17 @@ impl Runner {
         // No Session is supplied, and live modes never dispatch this callback.
         let observe = self.execute_mode == ExecuteMode::BackTest
             && has_method(agent, "on_backtest_trade");
-        let observe_trade = |message: &MarketMessage| -> PyResult<()> {
-            if observe {
-                if let MarketMessage::Trade(trade) = message {
-                    agent.call_method1("on_backtest_trade", (trade.clone(),))?;
-                }
+        let observe_trade = |runner: &mut Self, message: &MarketMessage| -> PyResult<()> {
+            match message {
+                MarketMessage::Trade(trade) if observe => runner.observe(agent, (trade.clone(),), trade.time),
+                _ => Ok(()),
             }
-            Ok(())
         };
 
         // warm up loop
         let mut warm_up_step: i64 = 1;
         while let Some(message) = receive()? {
-            observe_trade(&message)?;
+            observe_trade(self, &message)?;
             self.execute_message_update_session(&py_session, &message)?;
 
             log::debug!("warm up loop {:?}:{:?}", warm_up_step, message);
@@ -1027,7 +1028,7 @@ impl Runner {
 
         while let Some(message) = receive()? {
             //------- MAIN LOOP ---------
-            observe_trade(&message)?;
+            observe_trade(self, &message)?;
             self.execute_message(&py_session, agent, &message, interval_sec)?;
             self.loop_count += 1;
 

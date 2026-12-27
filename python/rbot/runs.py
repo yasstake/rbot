@@ -29,7 +29,8 @@ CREATE TABLE IF NOT EXISTS running(id INTEGER PRIMARY KEY, study TEXT, started_a
 #: Seconds to wait while another process writes.
 TIMEOUT = 10
 #: Set by Study while it runs an agent: (study name, whether the held back data may be used, IDs of the runs that
-#: `start` saved meanwhile, its own first, None for one that could not be saved).
+#: `start` saved meanwhile, its own first, None for one that could not be saved, what to change in the database
+#: together with the result of the completed run).
 _study: "ContextVar[Any]" = ContextVar("study", default=None)
 
 
@@ -84,9 +85,9 @@ def config_hash(info: Dict[str, Any]) -> str:
     """The same for runs that differ at most in their period. A run whose settings could not be read
     completely may differ from any other, so it is a setting of its own."""
     agent = info["agent"]
-    # The names count: a strategy can buy on one and sell on the other.
-    costs = sorted([m["name"], market_id(m), m["maker_fee"], m["taker_fee"], m["market_order_price_slip"]]
-                   for m in info["markets"])
+    # Names and order count: a strategy can buy on one and sell on the other, or take the first one.
+    costs = [[m["name"], market_id(m), m["maker_fee"], m["taker_fee"], m["market_order_price_slip"]]
+             for m in info["markets"]]
     parts = [*_setting(agent), info["fill_model"], costs]
     if agent.get("not_compared"):
         parts.append(info["run_id"])
@@ -123,13 +124,13 @@ def check_holdout(text: str) -> Optional[int]:
     """Refuse a back test of data that a study holds back. Returns the start of the next such data
     after the period, where the replay must stop at the latest. An error if this cannot be known."""
     info = json.loads(text)
-    if info["mode"] != "back_test" or not info["period"]:
+    if info["mode"] != "back_test":
         return None
-    return held_back(_market_ids(info), *info["period"])
+    return held_back(_market_ids(info), *info["period"] or (None, None))
 
 
-def held_back(markets: List[str], start: int, end: int) -> Optional[int]:
-    """`check_holdout` for data that is not replayed by a recorded run."""
+def held_back(markets: List[str], start: Optional[int], end: Optional[int]) -> Optional[int]:
+    """`check_holdout` for data that is not replayed by a recorded run. None if the times are not known."""
     if not path().exists():
         return None
     try:
@@ -146,6 +147,9 @@ def held_back(markets: List[str], start: int, end: int) -> Optional[int]:
         plan = json.loads(row["plan"])
         if not set(plan["markets"]) & set(markets) or (_study.get() or ())[:2] == (row["name"], True):
             continue
+        if start is None or end is None:
+            raise ValueError("study '%s' holds back data of this market, and the days that this back test would replay "
+                             "could not be read. Pass start_time and end_time" % row["name"])
         if end <= plan["holdout_from"]:
             limits.append(plan["holdout_from"])
         elif start < plan["end"]:
@@ -159,7 +163,7 @@ def held_back(markets: List[str], start: int, end: int) -> Optional[int]:
 def start(text: str) -> None:
     info = json.loads(text)
     begin, end = info["period"] or (None, None)
-    study, _, started = _study.get() or (None, False, [])
+    study, _, started, _ = _study.get() or (None, False, [], None)
     started.append(None)
     with _open(write=True) as db:
         db.execute("INSERT INTO runs VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)", (
@@ -172,8 +176,11 @@ def start(text: str) -> None:
 def finish(run_id: str, text: str) -> str:
     """Save the result and return how many settings were tried on this data, this one included."""
     result = json.loads(text)
+    _, _, started, completed = _study.get() or (None, False, [], None)
     with _open(write=True) as db:
         db.execute("UPDATE runs SET status=?, result=? WHERE run_id=?", (result["status"], text, run_id))
+        if result["status"] == "completed" and started[:1] == [run_id]:
+            completed(db, run_id)  # saved with the result or not at all
         row = db.execute("SELECT * FROM runs WHERE run_id=?", (run_id,)).fetchone()
         trials = _trials(db, row)
         if trials:
@@ -239,7 +246,8 @@ def get_run(run_id: str) -> Dict[str, Any]:
 
 def compare_runs(base_run_id: str, candidate_run_id: str) -> Dict[str, Any]:
     """Tell what differs between two runs, and by how much the results differ. The results can be
-    compared only if `not_comparable` is empty: same markets, period, data, costs and fills."""
+    compared only if `not_comparable` is empty: same markets, period, data, costs and fills. `params` holds
+    the `base` and `candidate` value of each parameter that differs, without the side that lacks it."""
     from decimal import Decimal
     a, b = get_run(base_run_id), get_run(candidate_run_id)
 
@@ -249,8 +257,12 @@ def compare_runs(base_run_id: str, candidate_run_id: str) -> Dict[str, Any]:
                     data={k: (m["data"] or {}).get("fingerprint") for k, m in markets.items()},
                     costs={k: [m["maker_fee"], m["taker_fee"], m["market_order_price_slip"]]
                            for k, m in markets.items()},
-                    evaluate_from=run["settings"]["evaluate_from"])
+                    evaluate_from=run["settings"]["evaluate_from"],
+                    execute_time=run["settings"].get("execute_time"),
+                    # A run can end before its period, for example where a study holds back the data.
+                    replayed=[run["result"][k] for k in ("first_time", "last_time")] if completed else None)
 
+    completed = a["status"] == b["status"] == "completed"
     left, right = conditions(a), conditions(b)
     # Live data has no period and no fingerprint, so nothing tells that it is the same.
     unknown = [k for k in ("period", "data") if left[k] is None or None in (left[k].values() if k == "data" else ())]
@@ -276,5 +288,6 @@ def compare_runs(base_run_id: str, candidate_run_id: str) -> Dict[str, Any]:
     return dict(
         not_comparable=different, unfinished=unfinished,
         same_code=a["agent"].get("code_sha256") == b["agent"].get("code_sha256"),
-        params={k: [pa.get(k), pb.get(k)] for k in sorted({*pa, *pb}) if pa.get(k) != pb.get(k)},
+        params={k: {side: p[k] for side, p in (("base", pa), ("candidate", pb)) if k in p}
+                for k in sorted({*pa, *pb}) if (k in pa, pa.get(k)) != (k in pb, pb.get(k))},
         candidate_minus_base=result, trials_now=dict(base=a["trials_now"], candidate=b["trials_now"]))

@@ -19,6 +19,7 @@ in another way, and it stops mistakes, not intent. The same goes for approvals: 
 """
 import json
 import math
+import time
 from datetime import datetime, timezone
 from decimal import Decimal
 from statistics import NormalDist, mean, stdev
@@ -43,6 +44,15 @@ def _day(value) -> int:
 
 def _now():
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def _masked(value):
+    """Without the known keys. Before the value becomes JSON, which can write a key in another way."""
+    if isinstance(value, dict):
+        return {_masked(k): _masked(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_masked(v) for v in value]
+    return mask_secrets(value) if isinstance(value, str) else value
 
 
 def _allowed(value, allowed):
@@ -92,6 +102,7 @@ class Study:
     with its `order_latency_ms`, `cap_to_trade_volume` and `max_price_age_sec` if needed, and
     `rates={name: "150"}` to convert profits when the quote currencies differ. The study is saved.
     The same name continues it, and its split, markets and fill model then cannot change.
+    A back test that is already going on when the study is created can still read the holdout.
     `require_approval=False` is for people who run their own search without an AI.
     """
 
@@ -129,15 +140,15 @@ class Study:
             if row is None:
                 db.execute("INSERT INTO studies VALUES(?,?,?,'locked',NULL)", (
                     name, _now(), json.dumps(plan)))
-            elif json.loads(row["plan"]) != plan:
+            elif json.loads(row["plan"]) != plan or list(json.loads(row["plan"])["names"]) != list(plan["names"]):
                 raise ValueError("study '%s' exists with another split, market or fill model. Changing them "
                                  "would hide the earlier tries. Use the same arguments or another name" % name)
         self._plan = plan
 
-    def _back_test(self, started, agent, first, stop, evaluate_from, note, holdout):
+    def _back_test(self, started, completed, agent, first, stop, evaluate_from, note, holdout):
         # back_test replays the whole day of end_time, so stop just before midnight.
         common = dict(agent=agent, start_time=first, evaluate_from=evaluate_from, note=note)
-        token = runs._study.set((self.name, holdout, started))
+        token = runs._study.set((self.name, holdout, started, completed))
         try:
             if self._markets is None:
                 session = Runner().back_test(exchange=self._exchange, market=self._market, end_time=stop - 1, **common)
@@ -161,7 +172,7 @@ class Study:
             if not (isinstance(allowed, list) and allowed or isinstance(allowed, dict) and set(allowed) == {"min", "max"}):
                 raise ValueError("params['%s'] must be a list of values or {'min': x, 'max': y}" % key)
         change, reason = mask_secrets(change), mask_secrets(reason)
-        params = json.loads(mask_secrets(json.dumps(params or {})))
+        params = _masked(json.loads(json.dumps(params or {})))
         left = self.report()["trials_left"]
         if left < tries:
             raise ValueError("only %d tries of this study are left" % left)
@@ -220,7 +231,8 @@ class Study:
                 if name in proposal["params"]:
                     fits = _allowed(value, proposal["params"][name])
                 else:
-                    fits = any(name in (r["params"] or {}) and r["params"][name] == value for r in tried)
+                    fits = any((name in (r["params"] or {}), (r["params"] or {}).get(name)) == (name in params, value)
+                               for r in tried)
                 if not fits:
                     outside.append("%s=%r" % (name, value))
             if not outside:
@@ -247,17 +259,22 @@ class Study:
                                  % (plan["max_trials"], self.name, _unfinished(before)))
             proposal = twin["proposal"] if twin else self._permit(agent, before)
             place = self._reserve(db, "run", agent, proposal)
-        run_id = self._reserved(place, False, agent, plan["start"], plan["holdout_from"], plan["evaluate_from"], note, False)
-        with runs._open(write=True) as db:  # a failed run showed nothing and raised above
-            db.execute("UPDATE proposals SET used=used+1 WHERE id=(SELECT proposal FROM running WHERE id=?)", (place,))
+
+        def completed(db, _):
+            own = db.execute("SELECT proposal, setting FROM running WHERE id=?", (place,)).fetchone()
+            # Without a reservation somebody cleared it too early.
+            db.execute("UPDATE proposals SET used=used+1 WHERE id=?", (own["proposal"] if own else proposal,))
             # The same setting may run twice at once. It is paid for now.
-            db.execute("UPDATE running SET proposal=NULL WHERE study=? AND kind='run' AND "
-                       "setting=(SELECT setting FROM running WHERE id=?)", (self.name, place))
+            db.execute("UPDATE running SET proposal=NULL WHERE study=? AND kind='run' AND setting=?",
+                       (self.name, own and own["setting"]))
             db.execute("DELETE FROM running WHERE id=?", (place,))
+        run_id = self._reserved(place, False, completed, agent, plan["start"], plan["holdout_from"],
+                                plan["evaluate_from"], note, False)
         after = self.report()
         row = next((r for r in after["candidates"] if run_id in r["run_ids"]), None)
         if row is None:
-            raise RuntimeError("the run is not in the run history, so it cannot be counted")
+            raise RuntimeError("the result is not in the run history, so the study cannot use it. The try stays taken, "
+                               "and the same agent can run again")
         return dict(row, trials=after["trials"], next_step=after["next_step"])
 
     def final(self, agent, user_words: str = "", note: Optional[str] = None, force: bool = False) -> Dict[str, Any]:
@@ -270,14 +287,18 @@ class Study:
         if user_words:
             note = "%sapproved by the user: %s" % (note + "; " if note else "", user_words)
         plan = self._plan
-        run_id = self._reserved(place, True, agent, plan["holdout_from"], plan["end"], 0, note, True)
-        with runs._open(write=True) as db:
-            # If this fails, the reservation stays, so that only the same candidate can try again.
-            if runs._row(db, run_id)["status"] == "completed":
-                db.execute("UPDATE studies SET final_run=?, holdout=CASE holdout WHEN 'released' THEN holdout "
-                           "ELSE 'used' END WHERE name=?", (run_id, self.name))
-            # Also those of earlier runs of this candidate that were stopped.
+
+        def completed(db, run_id):
+            db.execute("UPDATE studies SET final_run=?, holdout=CASE holdout WHEN 'released' THEN holdout "
+                       "ELSE 'used' END WHERE name=?", (run_id, self.name))
+            # Also those of earlier runs of this candidate that were stopped. The holdout is bound to it now.
             db.execute("DELETE FROM running WHERE study=? AND kind='final'", (self.name,))
+        run_id = self._reserved(place, True, completed, agent, plan["holdout_from"], plan["end"], 0, note, True)
+        with runs._open() as db:
+            saved = db.execute("SELECT 1 FROM runs WHERE run_id=? AND status='completed'", (run_id,)).fetchone()
+        if not saved:
+            raise RuntimeError("the result is not in the run history, so the study cannot use it. The holdout stays "
+                               "bound to this candidate, which can call final() again")
         return self.report()["final"]
 
     def _open_holdout(self, db, agent, user_words, force):
@@ -311,15 +332,17 @@ class Study:
         return self._reserve(db, "final", agent, None)
 
     def _reserve(self, db, kind, agent, proposal):
-        return db.execute("INSERT INTO running(study, started_at, kind, setting, proposal) VALUES(?,?,?,?,?)",
-                          (self.name, _now(), kind, _setting(describe_agent(agent)), proposal)).lastrowid
+        # Never an ID that was used before: a run whose reservation is gone must not remove that of another.
+        last = db.execute("SELECT coalesce(max(id), 0) FROM running").fetchone()[0]
+        return db.execute("INSERT INTO running(id, study, started_at, kind, setting, proposal) VALUES(?,?,?,?,?,?)", (
+            max(time.time_ns(), last + 1), self.name, _now(), kind, _setting(describe_agent(agent)), proposal)).lastrowid
 
-    def _reserved(self, place, holdout, *run):
+    def _reserved(self, place, holdout, completed, *run):
         """Back test, and give the reservation back if that fails. It stays if the process is killed,
         or if the agent saw a part of the holdout."""
         started = []
         try:
-            return self._back_test(started, *run)
+            return self._back_test(started, completed, *run)
         except BaseException:
             with runs._open(write=True) as db:
                 # Only the row of this very run tells. Without one the history could not be written, and the

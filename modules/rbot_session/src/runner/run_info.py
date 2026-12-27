@@ -4,9 +4,12 @@ Runs before every run, so nothing here may change the agent, and what cannot be 
 instead of a guess. Values that look like secrets are masked.
 """
 import dataclasses
+import datetime
 import functools
 import hashlib
+import io
 import json
+import logging
 import math
 import numbers
 import os
@@ -14,6 +17,7 @@ import platform
 import re
 import subprocess
 import sys
+import threading
 import time
 import types
 import uuid
@@ -27,6 +31,8 @@ MAX_DEPTH = 4
 MASK = "***"
 SECRET_NAME = re.compile(r"key|secret|token|passw|passphrase|credential|private|auth|mnemonic|seed_?phrase", re.I)
 CALLBACKS = ("on_init", "on_clock", "on_tick", "on_update", "on_account_update", "on_backtest_trade")
+#: Objects a strategy may use that decide nothing.
+INERT = (logging.Logger, logging.LoggerAdapter, io.IOBase, type(threading.Lock()), type(threading.RLock()))
 _git_seen = {}
 
 
@@ -87,6 +93,8 @@ def plain(value, reader, depth=0):
         return reader.write(value)
     if isinstance(value, Decimal):
         return str(value)
+    if isinstance(value, (datetime.date, datetime.time, datetime.timedelta, datetime.timezone)):
+        return repr(value)
     if isinstance(value, numbers.Integral):
         value = int(value)
         return value if abs(value) < 2 ** 63 else str(value)
@@ -97,6 +105,8 @@ def plain(value, reader, depth=0):
         raise Unrecorded
     if dataclasses.is_dataclass(value) and not isinstance(value, type):
         value = {f.name: getattr(value, f.name) for f in dataclasses.fields(value)}
+    if type(value) is types.SimpleNamespace:
+        value = vars(value)
     if isinstance(value, dict) and len(value) <= reader.items:
         return {reader.write(str(k)): reader.mask() if SECRET_NAME.search(str(k)) else plain(v, reader, depth + 1)
                 for k, v in value.items()}
@@ -193,8 +203,7 @@ def setting(name, value, unclear, where=None):
         result = reader.mask() if SECRET_NAME.search(name) else plain(value, reader)
     except Exception:
         result = type(value).__name__
-        # Data, such as an array. A logger or a lock decides nothing.
-        reader.partial |= hasattr(type(value), "__len__")
+        reader.partial |= not (callable(value) or isinstance(value, INERT) or type(value) is object)
     if reader.partial:
         unclear.add(where or name)
     return result
@@ -221,7 +230,8 @@ def class_data(cls, unclear):
     return {base.__qualname__ + "." + k: setting(k, v, unclear, base.__qualname__ + "." + k)
             for base in cls.__mro__[:-1] if not from_library(base)
             for k, v in vars(base).items() if not k.startswith("__") and not callable(v) and not isinstance(
-                v, (property, staticmethod, classmethod, types.MemberDescriptorType, types.GetSetDescriptorType))}
+                v, (property, types.DynamicClassAttribute, staticmethod, classmethod, types.MemberDescriptorType,
+                    types.GetSetDescriptorType))}
 
 
 def from_library(cls):
@@ -238,33 +248,42 @@ def loaded_code(agent, found, unclear):
     # Class attributes too, because declared params need not contain them.
     parts = {} if isinstance(agent, types.ModuleType) else class_data(type(agent), unclear)
     todo, seen = list(found), set()
+
+    def add(where, name, value):
+        """A value that a function uses."""
+        if isinstance(value, types.FunctionType):
+            if not installed(value.__code__.co_filename):
+                todo.append((value.__module__ + ":" + value.__qualname__, value))
+        elif isinstance(value, type):
+            parts[where] = class_data(value, unclear)
+            todo.extend((value.__module__ + ":" + n, f) for n, f in class_functions(value)
+                        if not installed(f.__code__.co_filename))
+        elif isinstance(value, types.ModuleType):
+            path = getattr(value, "__file__", None)
+            if path and not installed(path):
+                parts[where] = file_hash(path)
+        elif not callable(value):
+            parts[where] = setting(name, value, unclear, name or where)
+
     while todo and len(seen) < 2000:
         name, function = todo.pop()
         if (name, id(function)) in seen:
             continue
         seen.add((name, id(function)))
-        cells = [c.cell_contents for c in function.__closure__ or () if c != types.CellType()]
-        inputs = [*(function.__defaults__ or ()), *cells]
-        parts[name] = [code(function.__code__), [setting("", v, unclear, name) for v in inputs],
-                       {k: setting(k, v, unclear) for k, v in (function.__kwdefaults__ or {}).items()}]
+        while name in parts:  # functions made by the same function share a name
+            name += "'"
+        parts[name] = code(function.__code__)
+        for i, value in enumerate(function.__defaults__ or ()):
+            add("%s default %d" % (name, i), "", value)
+        for k, value in (function.__kwdefaults__ or {}).items():
+            add("%s default %s" % (name, k), k, value)
+        for k, cell in zip(function.__code__.co_freevars, function.__closure__ or ()):
+            if k != "__class__" and cell != types.CellType():
+                add("%s uses %s" % (name, k), "", cell.cell_contents)
         for used in sorted(names(function.__code__)):
             if used not in function.__globals__:
                 continue
-            value = function.__globals__[used]
-            where = "%s:%s" % (function.__module__, used)
-            if isinstance(value, types.FunctionType):
-                if not installed(value.__code__.co_filename):
-                    todo.append((value.__module__ + ":" + value.__qualname__, value))
-            elif isinstance(value, type):
-                parts[where] = class_data(value, unclear)
-                todo += [(value.__module__ + ":" + n, f) for n, f in class_functions(value)
-                         if not installed(f.__code__.co_filename)]
-            elif isinstance(value, types.ModuleType):
-                path = getattr(value, "__file__", None)
-                if path and not installed(path):
-                    parts[where] = file_hash(path)
-            elif not callable(value):
-                parts[where] = setting(used, value, unclear)
+            add("%s:%s" % (function.__module__, used), used, function.__globals__[used])
     return hashlib.sha256(json.dumps(parts, sort_keys=True).encode()).hexdigest()
 
 
