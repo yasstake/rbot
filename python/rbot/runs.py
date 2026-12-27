@@ -28,7 +28,8 @@ CREATE TABLE IF NOT EXISTS running(id INTEGER PRIMARY KEY, study TEXT, started_a
 """
 #: Seconds to wait while another process writes.
 TIMEOUT = 10
-#: Set by Study while it runs an agent: (study name, whether the held back data may be used).
+#: Set by Study while it runs an agent: (study name, whether the held back data may be used, IDs of the runs that
+#: `start` saved meanwhile, its own first, None for one that could not be saved).
 _study: "ContextVar[Any]" = ContextVar("study", default=None)
 
 
@@ -143,7 +144,7 @@ def held_back(markets: List[str], start: int, end: int) -> Optional[int]:
     limits = []
     for row in studies:
         plan = json.loads(row["plan"])
-        if not set(plan["markets"]) & set(markets) or _study.get() == (row["name"], True):
+        if not set(plan["markets"]) & set(markets) or (_study.get() or ())[:2] == (row["name"], True):
             continue
         if end <= plan["holdout_from"]:
             limits.append(plan["holdout_from"])
@@ -158,11 +159,14 @@ def held_back(markets: List[str], start: int, end: int) -> Optional[int]:
 def start(text: str) -> None:
     info = json.loads(text)
     begin, end = info["period"] or (None, None)
+    study, _, started = _study.get() or (None, False, [])
+    started.append(None)
     with _open(write=True) as db:
         db.execute("INSERT INTO runs VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)", (
             info["run_id"], info["started_at"], "running", info["mode"], info["agent"]["name"],
             json.dumps(_market_ids(info)), begin, end, info["settings"]["evaluate_from"], config_hash(info),
-            _study.get() and _study.get()[0], json.dumps(info), None))
+            study, json.dumps(info), None))
+    started[-1] = info["run_id"]
 
 
 def finish(run_id: str, text: str) -> str:

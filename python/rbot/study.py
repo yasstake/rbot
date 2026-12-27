@@ -134,10 +134,10 @@ class Study:
                                  "would hide the earlier tries. Use the same arguments or another name" % name)
         self._plan = plan
 
-    def _back_test(self, agent, first, stop, evaluate_from, note, holdout):
+    def _back_test(self, started, agent, first, stop, evaluate_from, note, holdout):
         # back_test replays the whole day of end_time, so stop just before midnight.
         common = dict(agent=agent, start_time=first, evaluate_from=evaluate_from, note=note)
-        token = runs._study.set((self.name, holdout))
+        token = runs._study.set((self.name, holdout, started))
         try:
             if self._markets is None:
                 session = Runner().back_test(exchange=self._exchange, market=self._market, end_time=stop - 1, **common)
@@ -317,16 +317,15 @@ class Study:
     def _reserved(self, place, holdout, *run):
         """Back test, and give the reservation back if that fails. It stays if the process is killed,
         or if the agent saw a part of the holdout."""
-        with runs._open() as db:
-            before = db.execute("SELECT coalesce(max(rowid), 0) FROM runs").fetchone()[0]
+        started = []
         try:
-            return self._back_test(*run)
+            return self._back_test(started, *run)
         except BaseException:
             with runs._open(write=True) as db:
-                stopped = db.execute("SELECT result FROM runs WHERE rowid>? AND study=? AND start>=?",
-                                     (before, self.name, self._plan["holdout_from"])).fetchall()
-                # Without a row the history could not be written, and the agent may have seen anything.
-                if not holdout or stopped and all(r["result"] and json.loads(r["result"])["last_time"] is None for r in stopped):
+                # Only the row of this very run tells. Without one the history could not be written, and the
+                # agent may have seen anything.
+                result = started and started[0] and runs._row(db, started[0])["result"]
+                if not holdout or result and json.loads(result)["last_time"] is None:
                     db.execute("DELETE FROM running WHERE id=?", (place,))
             raise
 

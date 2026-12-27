@@ -473,6 +473,34 @@ class RunsTest(unittest.TestCase):
             self.assertEqual(s.final(Calls(), "yes")["params"]["low"], 101)
         self.assertEqual(s.report()["unfinished"], [])
 
+    def test_another_run_of_the_candidate_does_not_free_the_holdout(self):
+        s = self.new_study()
+        self.approved(s)
+
+        def fail():
+            raise KeyError("x")
+
+        def stop():
+            # Saved in the history, and over before it saw data. The outer run is not in the history.
+            with self.assertRaises(KeyError):
+                s.final(Calls(fail), "yes")
+            raise KeyboardInterrupt
+        save, calls = runs.start, []
+
+        def start(text):
+            calls.append(text)
+            broken = patch.object(runs, "config_hash", side_effect=sqlite3.OperationalError("full"))
+            with broken if len(calls) == 1 else contextlib.nullcontext():
+                save(text)
+        with quiet():
+            s.run(Calls())
+            s.run(Calls(low=102))
+            with patch.object(runs, "start", start), self.assertRaises(KeyboardInterrupt):
+                s.final(Calls(stop), "yes")
+            self.assertEqual((len(calls), len(s.report()["unfinished"])), (2, 1))
+            with self.assertRaisesRegex(ValueError, "taken by another candidate"):
+                s.final(Calls(low=102), "yes")
+
     def test_the_same_setting_at_once_is_one_try(self):
         s = self.new_study()
         self.approved(s, tries=3)
