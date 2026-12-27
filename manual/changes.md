@@ -8,6 +8,8 @@
 - 期間を探索、検証、封印に分けて戦略を改良する `Study` を追加
 - `back_test` と `back_test_multi` に `evaluate_from` を、すべての実行に `record` と `note` を追加
 - `back_test_multi` と `dry_run_multi` に `log_file` を追加
+- 成行のスリッページを引数 `market_order_price_slip` で変えられるようにした。使った値は実行記録に残る。[計算と使い方](backtest-concepts.md#成行の価格とスリッページ)
+- 複数のファイルに分けた戦略では、`import` した自作ファイルもすべて記録する。どれを変えても別の設定と数える。[詳しく](run-records.md#残る記録)
 - 同じ `log_file` を使っても前のログを消さず、日時を付けた名前で残す。ログを開けなければ実行を始めない
 - `market.download()` が、試した日ごとの結果を返す。取れなかった日は警告する
 - `ohlcv` を高速化。最初の足の範囲も修正した。[影響](#過去の-back_test-の結果への影響)

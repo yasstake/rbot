@@ -38,7 +38,7 @@ runner = Runner()
 ```text
 back_test(*, exchange, market, agent, start_time=0, end_time=0, execute_time=0,
           verbose=False, log_memory=True, log_file=None, catalog_version=None,
-          evaluate_from=0, record=True, note=None) -> Session
+          evaluate_from=0, record=True, note=None, market_order_price_slip=None) -> Session
 ```
 
 | 引数 | 意味 |
@@ -46,6 +46,7 @@ back_test(*, exchange, market, agent, start_time=0, end_time=0, execute_time=0,
 | `start_time`、`end_time` | UTC のマイクロ秒。0 は保存済みの最初、または最後の日。**触れた日は丸ごと再生する**ので、0時ちょうどの `end_time` はその日を加える |
 | `catalog_version` | 銘柄カタログがこの版でなければエラーにする |
 | `evaluate_from` ※ | この時刻の前後に分けた成績も `run_info["result"]["periods"]` に入れる |
+| `market_order_price_slip` ※ | 成行を不利にする値幅。率ではなく価格の差で、0以上。`None` はカタログの値（価格の刻みの2倍）。[計算と使い方](../backtest-concepts.md#成行の価格とスリッページ) |
 
 保存していない日は飛ばして `UserWarning` を出します。期間に1日も保存がない、またはファイルを読めないときはエラーになります。
 
@@ -55,10 +56,11 @@ back_test(*, exchange, market, agent, start_time=0, end_time=0, execute_time=0,
 back_test_multi(*, markets, agent, start_time, end_time, execute_time=0, verbose=False,
                 log_memory=True, order_latency_ms=100, cap_to_trade_volume=True,
                 max_price_age_sec=0.0, catalog_version=None, log_file=None,
-                evaluate_from=0, record=True, note=None) -> dict[str, Session]
+                evaluate_from=0, record=True, note=None,
+                market_order_price_slip=None) -> dict[str, Session]
 ```
 
-`start_time` と `end_time` は必須で、`end_time` ちょうどは**含みません**（`back_test` と違い、指定した時刻で切ります）。全市場に全部の日のデータが必要です。ほかの引数は[複数市場のバックテスト](../multi-market-backtest.md#約定モデル)にあります。
+`start_time` と `end_time` は必須で、`end_time` ちょうどは**含みません**（`back_test` と違い、指定した時刻で切ります）。全市場に全部の日のデータが必要です。`market_order_price_slip` ※ は `{"BTC/JPY": 5}` のように市場名の辞書で渡します。ほかの引数は[複数市場のバックテスト](../multi-market-backtest.md#約定モデル)にあります。
 
 ## dry_run
 
@@ -78,7 +80,7 @@ dry_run(*, exchange, market, agent, log_memory=False, execute_time=0, verbose=Fa
 dry_run_multi(*, markets, agent, execute_time=0, order_latency_ms=100,
               cap_to_trade_volume=True, max_price_age_sec=0.0, clock_delay_ms=500,
               no_download=False, verbose=True, log_memory=True, log_file=None,
-              record=True, note=None) -> dict[str, Session]
+              record=True, note=None, market_order_price_slip=None) -> dict[str, Session]
 ```
 
 引数、バックテストとの違い、終了後の `runner.feed_stats` は[複数市場の模擬実行](../multi-market-dry-run.md)にあります。

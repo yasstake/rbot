@@ -24,7 +24,7 @@ print(sessions["bitbank"].total_profit, runner.feed_stats)
 
 ## 引数
 
-`order_latency_ms`、`cap_to_trade_volume`、`max_price_age_sec` は [back_test_multi の約定モデル](multi-market-backtest.md#約定モデル) と同じ意味で、既定値も同じ。
+`order_latency_ms`、`cap_to_trade_volume`、`max_price_age_sec`、`market_order_price_slip` は [back_test_multi の約定モデル](multi-market-backtest.md#約定モデル) と同じ意味で、既定値も同じ。
 
 | 引数 | 既定値 | 意味 |
 |---|---|---|

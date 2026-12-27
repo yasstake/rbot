@@ -14,7 +14,7 @@ from rbot import runs
 |---|---|
 | `runs.list_runs(offset=0, limit=50, agent=None, study=None)` | 実行の一覧。新しい順。`status` は `running`、`completed`、`interrupted`、`failed` |
 | `runs.get_run(run_id)` | 1件の全記録。ID は先頭の8文字でもよい |
-| `runs.compare_runs(base_run_id, candidate_run_id)` | 2件の違い。条件が違って比べられないときは、理由を `not_comparable` に入れる |
+| `runs.compare_runs(base_run_id, candidate_run_id)` | 2件の違い。条件が違って比べられないときは、理由を `not_comparable` に入れる。`changed_files` は内容の違う自作ファイルの名前（記録がない以前の実行では `None`） |
 
 ## Study
 
@@ -32,7 +32,10 @@ Study(name, *, start, evaluate_from, holdout_from, end, exchange=None, market=No
 | `rates` | 決済通貨が違うときの換算率。`{"名前": "150"}` |
 | `max_trials` | 試せる設定の数の上限 |
 | `require_approval` | `False` なら提案と承認が要らない。AI を使わず、自分だけで試す人のためのもの |
-| `fill_model` | 複数市場のときの `order_latency_ms`、`cap_to_trade_volume`、`max_price_age_sec` |
+| `market_order_price_slip` | 成行を不利にする値幅。1市場なら数値、複数市場なら `{"名前": 5}`。[計算と使い方](../backtest-concepts.md#成行の価格とスリッページ) |
+| `order_latency_ms`、`cap_to_trade_volume`、`max_price_age_sec` | 複数市場のときだけ。[約定モデル](../multi-market-backtest.md#約定モデル) |
+
+期間、市場、約定の条件は、同じ名前の Study では後から変えられません。
 
 | メソッド | 意味 | 利用者の許可 |
 |---|---|---|
