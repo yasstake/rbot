@@ -117,7 +117,7 @@ def on_tick(session, *args):
 /// A live run must not look finished when its market data ends.
 #[test]
 fn a_live_run_reports_the_end_of_its_market_data() {
-    let _alone = one_at_a_time();
+    in_own_process!();
     Python::initialize();
     Python::attach(|py| {
         let mock = PyModule::from_code(
@@ -172,7 +172,7 @@ def on_tick(session, *args):
 /// The hub never closes its queues, so the end of the stream itself must be noticed.
 #[test]
 fn a_live_run_notices_that_its_stream_ended() {
-    let _alone = one_at_a_time();
+    in_own_process!();
     Python::initialize();
     Python::attach(|py| {
         let mock = PyModule::from_code(
@@ -210,11 +210,24 @@ def on_tick(session, *args): pass
                 msg: MarketMessage::Trade(Trade::new(SEC(100), OrderSide::Sell, dec!(100), dec!(1),
                     LogStatus::UnFix, "1")),
             }).unwrap();
-            runner.run(&mock, &mock, &receiver, &mock, client, true, None, &mut |_, _| {})
-                .err().map(|error| error.to_string()).unwrap_or_default()
+            let mode = runner.execute_mode.clone();
+            match runner.run(&mock, &mock, &receiver, &mock, client, true, None, &mut |_, _| {}) {
+                Err(error) => error.to_string(),
+                Ok(session) => {
+                    // Every mode leaves a record.
+                    let info = session.borrow(py).get_run_info(py).unwrap().unwrap();
+                    let text = |a: &str| info.get_item(a).unwrap().extract::<String>().unwrap();
+                    assert_eq!(text("mode"), if mode == ExecuteMode::Real { "real_run" } else { "dry_run" });
+                    assert_eq!(info.get_item("fill_model").unwrap().is_none(), mode == ExecuteMode::Real);
+                    let status = info.get_item("result").unwrap().get_item("status").unwrap();
+                    assert_eq!(status.extract::<String>().unwrap(), "completed");
+                    String::new()
+                }
+            }
         };
         // Alive but quiet: the run ends when execute_time is over, without an error.
         assert_eq!(run(ExecuteMode::Dry, false, ""), "");
+        assert_eq!(run(ExecuteMode::Real, false, ""), "");
         assert!(run(ExecuteMode::Dry, false, "market_stream_alive").contains("market_stream_alive"));
         assert!(run(ExecuteMode::Real, false, "market_stream_alive").contains("market_stream_alive"));
         assert!(run(ExecuteMode::Real, false, "user_stream_alive").contains("user_stream_alive"));

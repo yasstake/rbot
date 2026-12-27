@@ -68,9 +68,11 @@ impl Session {
         {
             return;
         }
+        self.begin_real_event();
         self.record_fee(&self.market_config.home_currency.clone(), fee.quote);
         self.record_fee(&self.market_config.foreign_currency.clone(), fee.base);
         self.total_profit -= fee.quote + fee.base * fee.price;
+        self.value_real_event();
         let _ = self.checkpoint("trade_fee", &fee.order_id);
     }
 

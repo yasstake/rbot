@@ -3,6 +3,7 @@ from inspect import signature
 from pathlib import Path
 from typing import Any, Dict, Optional
 import os
+import sys
 
 import rbot
 from rbot import Runner
@@ -13,7 +14,27 @@ UPGRADE = ("Ask the user to upgrade rbot to 0.5.1 or later (see https://github.c
            "and restart this server.")
 PYTHON_CHECK = ("python -c \"import rbot; print(rbot.__version__, "
                 "hasattr(rbot.Runner, 'back_test_multi'))\"")
-EXAMPLES = {"single_market_backtest": "example_single.py", "multi_market_backtest": "example_multi.py"}
+EXAMPLES = {"single_market_backtest": "example_single.py", "multi_market_backtest": "example_multi.py",
+            "improve_strategy": "example_study.py"}
+IMPROVE_STRATEGY = [
+    "Get the data ready (topic prepare_data) and agree with the user on the market, the idea and the period.",
+    "Create one rbot.Study for the idea. Give most days to explore, and keep the latest weeks as holdout. "
+    "Never look at trades or bars of the holdout, not with the data tools either.",
+    "Write the strategy as in topic single_market_backtest or multi_market_backtest. Keep every setting in "
+    "agent.params, so that it is recorded. A minute without trades has no bar in session.ohlcv, so do not wait "
+    "for a full number of bars. If a run has few fills, first check how often the strategy could decide.",
+    "Offer improvements on your own whenever a result suggests one: up to three at a time, each with "
+    "study.propose(change, reason, tries, params). Proposing needs no permission and runs nothing.",
+    "Show the user the text of each proposal and wait. Only after their yes call study.approve with their "
+    "words. An approval covers that proposal only, never a later one. Never approve for the user.",
+    "Within the approved scope work on your own: call study.run with a new agent object and a note that says "
+    "what changed and why, one thing at a time, for a reason from the explore part. A grid search is many tries.",
+    "Follow next_step in the result. For anything outside the scope, or when its tries are used, report what you "
+    "learned, propose again and wait. Do not start another study on the same data to get more tries.",
+    "Tell the user the number of tries, the explore and evaluate results and the checks, also when all "
+    "failed. Ask before study.final, because the holdout works once, and pass their answer as user_words.",
+    "If the holdout confirms the candidate, suggest dry_run or dry_run_multi. Never start a real run.",
+]
 PREPARE_DATA = [
     "Call get_data_coverage for each market with the UTC dates you need, end day included.",
     "If it returns suggested_commands, show them to the user to run in a terminal with the same "
@@ -69,6 +90,13 @@ def _features():
                "Back test your own strategy on several markets or exchanges at once, such as arbitrage",
                "Models latency, late cancels and traded volume. No order book, queue, transfers or "
                "funding.", topic=True),
+        dict(name="improve_strategy", available=hasattr(rbot, "Study"),
+             use_for="Improve or tune your own strategy over many back tests and see when it is overfitted",
+             entry="rbot.Study", runs_in="user_python", topic="improve_strategy",
+             limits="Shows how likely a result is luck, and never proves that it is not. Counts only runs in the "
+                    "same data folder."),
+        tool("run_history", "list_runs", "List and compare the user's earlier runs with source runner",
+             "Runs of this data folder without record=False. Needs the same RBOT_DB_ROOT. More in rbot.runs."),
         tool("compare_two_markets", "analyze_spread", "Measure the price gap between two markets",
              "Last trade prices, not executable quotes. Up to 24 hours per call."),
         tool("check_builtin_strategy", "validate_strategy_plan", "Check a plan for a built-in strategy",
@@ -98,12 +126,17 @@ def _features():
     ]
 
 
+def _example(topic):
+    return Path(__file__).with_name(EXAMPLES[topic]).read_text(encoding="utf-8")
+
+
 def get_capabilities(topic: Optional[str] = None) -> Dict[str, Any]:
     """Call this before writing any back test, simulator, arbitrage bot or data downloader.
     Lists what this rbot installation can do: back test your own Python strategy on one market or
     on several exchanges at once, compare markets, query trades. Says what is unavailable and how to
     enable it. topic single_market_backtest or multi_market_backtest returns the signature, callbacks,
-    fill model, limits and a runnable example; prepare_data returns how to get missing data."""
+    fill model, limits and a runnable example; prepare_data returns how to get missing data;
+    improve_strategy returns how to tune a strategy over many runs without overfitting unnoticed."""
     features = _features()
     topics = [row["topic"] for row in features if "topic" in row]
     head = dict(schema_version=1, rbot_version=rbot.__version__, end_day_included=_includes_end_day())
@@ -120,14 +153,19 @@ def get_capabilities(topic: Optional[str] = None) -> Dict[str, Any]:
     result = dict(**head, topic=topic, feature=feature)
     if topic == "prepare_data":
         return dict(**result, steps=PREPARE_DATA)
-    result.update(results="In the returned sessions. list_runs, trace_order and compare_runs cannot read them; "
-                          "those tools cover only built-in strategies.")
+    if topic == "improve_strategy":
+        study = getattr(rbot, "Study", None)
+        return dict(**result, **_python(), steps=IMPROVE_STRATEGY, reference=study and "\n\n".join(
+            (sys.modules[study.__module__].__doc__, study.__doc__, study.run.__doc__, study.final.__doc__)),
+            example=_example(topic))
+    result.update(results="In the returned sessions, and in list_runs with source runner. trace_order covers only "
+                          "built-in strategies. For more than a few runs use topic improve_strategy.")
     result.update(**_python(), signature=None, reference=None, example=None)
     if feature["available"]:
         name = feature["entry"].rsplit(".", 1)[1]
         method = getattr(Runner, name)
         result.update(signature=name + str(signature(method)).replace("self, /, ", ""), reference=method.__doc__,
-                      example=Path(__file__).with_name(EXAMPLES[topic]).read_text(encoding="utf-8"))
+                      example=_example(topic))
         if topic == "multi_market_backtest" and hasattr(Runner, "dry_run_multi"):
             live = Runner.dry_run_multi
             result["live"] = dict(signature="dry_run_multi" + str(signature(live)).replace("self, /, ", ""),

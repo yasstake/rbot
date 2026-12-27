@@ -115,6 +115,7 @@ impl Runner {
         execute_time: i64,
         verbose: bool,
         log_memory: bool,
+        log_file: Option<String>,
         no_download: bool,
         clock_delay: MicroSec,
         latency: MicroSec,
@@ -144,7 +145,8 @@ impl Runner {
         for (_, exchange, market) in &entries {
             self.prepare_data(exchange, market, no_download)?;
         }
-        let (sessions, venues) = self.open_venues(py, &entries, log_memory, &simulation)?;
+        let (sessions, venues) = self.open_venues(py, &entries, log_memory, log_file, &simulation)?;
+        let logged = logged(py, &venues);
         let mut stats = vec![FeedStats::default(); venues.len()];
         for ((venue, (name, _, market)), stat) in venues.iter().zip(&entries).zip(&mut stats) {
             // One market can disconnect while the others are prepared, and on_init can order.
@@ -157,7 +159,13 @@ impl Runner {
             session.advance_time(NOW());
             session.set_stream_ready(ready);
         }
-        let mut engine = self.start_engine(agent, &sessions, venues)?;
+        self.begin_record(agent, &logged)?;
+        let engine = self.start_engine(agent, &sessions, venues);
+        if engine.is_err() {
+            self.settle_period();
+            self.end_record(py, &logged, &engine);
+        }
+        let mut engine = engine?;
         let queue = MARKET_HUB.subscribe_markets(keys);
 
         let started = NOW();
@@ -165,6 +173,8 @@ impl Runner {
         let mut slow = (0, Duration::ZERO);
         let result = self.live_loop(py, &mut engine, &entries, &queue, &mut stats, clock_delay, latency, &mut slow);
         drop(ctrl_c);
+        self.settle_period();
+        self.end_record(py, &logged, &result);
         for (venue, stat) in engine.venues.iter().zip(&mut stats) {
             stat.set_ready(true);
             self.feed_stats.insert(venue.name.clone(), stat.clone());
@@ -197,13 +207,16 @@ impl Runner {
                 println!("{}", stat.line(&venue.name));
             }
         }
-        // The run can end long after the last trade, or before the agent started.
+        self.print_run_result(started);
+        Ok(sessions.unbind())
+    }
+
+    /// The run can end long after the last trade, or before the agent started.
+    fn settle_period(&mut self) {
         self.last_timestamp = self.last_timestamp.max(NOW());
         if self.start_timestamp == 0 {
             self.start_timestamp = self.last_timestamp;
         }
-        self.print_run_result(started);
-        Ok(sessions.unbind())
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -348,7 +361,7 @@ mod tests {
     use rbot_lib::common::LogStatus;
     use rbot_lib::net::BroadcastMessage;
     use rust_decimal_macros::dec;
-    use crate::runner::one_at_a_time;
+    use crate::runner::in_own_process;
     use std::thread::sleep;
 
     /// Two markets without a network. `tag` keeps tests that run in parallel apart.
@@ -390,7 +403,7 @@ agent = Agent()")).unwrap();
         -> (Runner, anyhow::Result<Py<PyDict>>)
     {
         let mut runner = Runner::new();
-        let result = runner.dry_run_multi(markets, agent, sec, latency, true, 0.0, delay, true, false, true);
+        let result = runner.dry_run_multi(markets, agent, sec, latency, true, 0.0, delay, true, false, true, None, false, None);
         (runner, result)
     }
 
@@ -415,7 +428,7 @@ agent = Agent()")).unwrap();
 
     #[test]
     fn orders_fill_at_trades_after_their_arrival() {
-        let _alone = one_at_a_time();
+        in_own_process!();
         Python::initialize();
         Python::attach(|py| {
             let (markets, agent) = setup(py, "FILL", "
@@ -451,7 +464,7 @@ agent = Agent()")).unwrap();
 
     #[test]
     fn the_clock_runs_without_trades_and_waits_for_late_ones() {
-        let _alone = one_at_a_time();
+        in_own_process!();
         Python::initialize();
         Python::attach(|py| {
             let (markets, agent) = setup(py, "CLOCK", "
@@ -486,7 +499,7 @@ agent = Agent()")).unwrap();
 
     #[test]
     fn a_trade_of_every_market_after_the_clock_ends_the_wait() {
-        let _alone = one_at_a_time();
+        in_own_process!();
         Python::initialize();
         Python::attach(|py| {
             let (markets, agent) = setup(py, "EARLY", "
@@ -514,7 +527,7 @@ agent = Agent()")).unwrap();
 
     #[test]
     fn a_disconnected_market_refuses_orders_and_the_clock_goes_on() {
-        let _alone = one_at_a_time();
+        in_own_process!();
         Python::initialize();
         Python::attach(|py| {
             let (markets, agent) = setup(py, "DOWN", "
@@ -547,7 +560,7 @@ agent = Agent()")).unwrap();
 
     #[test]
     fn ctrl_c_keeps_the_result_and_errors_do_not() {
-        let _alone = one_at_a_time();
+        in_own_process!();
         Python::initialize();
         Python::attach(|py| {
             for (action, error) in [("raise KeyboardInterrupt", None), ("raise OSError('agent')", Some("agent")),
@@ -580,7 +593,7 @@ agent = Agent()")).unwrap();
 
     #[test]
     fn ctrl_c_keeps_position_and_account_together() {
-        let _alone = one_at_a_time();
+        in_own_process!();
         Python::initialize();
         Python::attach(|py| {
             let mut accounts = Vec::new();
@@ -605,6 +618,9 @@ agent = Agent()")).unwrap();
                 let (_, result) = run(&markets, &agent, 1, 0, 0);
                 sender.join().unwrap();
                 let a = result.unwrap().bind(py).get_item("a").unwrap().unwrap();
+                let status = a.getattr("run_info").unwrap().get_item("result").unwrap().get_item("status").unwrap();
+                let stopped = tick != "pass" || update != "pass";
+                assert_eq!(status.extract::<String>().unwrap(), if stopped { "interrupted" } else { "completed" });
                 accounts.push((a.getattr("position").unwrap().extract::<f64>().unwrap(),
                     a.getattr("psudo_account").unwrap().repr().unwrap().to_string()));
             }
@@ -616,7 +632,7 @@ agent = Agent()")).unwrap();
 
     #[test]
     fn on_init_sees_a_market_that_disconnected_during_the_preparation() {
-        let _alone = one_at_a_time();
+        in_own_process!();
         Python::initialize();
         Python::attach(|py| {
             let (markets, agent) = setup(py, "INIT", "
@@ -643,7 +659,7 @@ agent = Agent()")).unwrap();
 
     #[test]
     fn the_reported_period_does_not_need_trades() {
-        let _alone = one_at_a_time();
+        in_own_process!();
         Python::initialize();
         Python::attach(|py| {
             for stopped in [false, true] {
@@ -667,7 +683,11 @@ market.__getattr__ = stop", Some(&[("market", &market)].into_py_dict(py).unwrap(
                 }
                 let before = NOW();
                 let (runner, result) = run(&markets, &agent, 1, 0, 0);
-                result.unwrap();
+                let sessions = result.unwrap();
+                let session = sessions.bind(py).get_item("a").unwrap().unwrap();
+                let info = session.getattr("run_info").unwrap().get_item("result").unwrap();
+                let time = |key| info.get_item(key).unwrap().extract::<MicroSec>().unwrap();
+                assert_eq!((time("first_time"), time("last_time")), (runner.start_timestamp, runner.last_timestamp));
                 assert_eq!(runner.loop_count, 0);
                 assert!(before <= runner.start_timestamp && runner.last_timestamp <= NOW());
                 assert_eq!((runner.last_timestamp - runner.start_timestamp) / SEC(1), i64::from(!stopped));
@@ -677,7 +697,7 @@ market.__getattr__ = stop", Some(&[("market", &market)].into_py_dict(py).unwrap(
 
     #[test]
     fn a_quiet_market_starts_from_its_order_book() {
-        let _alone = one_at_a_time();
+        in_own_process!();
         Python::initialize();
         Python::attach(|py| {
             let (markets, agent) = setup(py, "BOOK", "
@@ -703,7 +723,7 @@ market.__getattr__ = stop", Some(&[("market", &market)].into_py_dict(py).unwrap(
 
     #[test]
     fn unusable_requests_fail_with_a_reason() {
-        let _alone = one_at_a_time();
+        in_own_process!();
         Python::initialize();
         Python::attach(|py| {
             let (markets, agent) = setup(py, "BAD", "

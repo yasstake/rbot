@@ -640,6 +640,16 @@ where
         lock.get_archive().select_dates(time_from, time_to)
     }
 
+    /// Identifies the stored files that a back test between the two times would replay.
+    fn archive_fingerprint(&mut self, time_from: MicroSec, time_to: MicroSec) -> anyhow::Result<String> {
+        let mut archive = {
+            let db = self.get_db();
+            let lock = db.lock().map_err(|_| anyhow!("db get lock error"))?;
+            lock.get_archive()
+        };
+        archive.fingerprint(time_from, time_to)
+    }
+
     /// open back test channel
     /// returns:
     ///     actual date to start

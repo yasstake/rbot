@@ -14,6 +14,9 @@ signal.signal(signal.SIGINT, terminate)
 
 
 
+from .study import Study  # noqa: E402
+
+
 def mount_google_drive(rbot_path = 'RUSTY-BOT'):
     import sys
     if 'google.colab' in sys.modules:

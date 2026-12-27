@@ -345,6 +345,8 @@ session = runner.back_test(
 
 Days that are not stored are skipped with a `UserWarning`, and a market without any stored trades is an error. For Binance spot, Bitbank spot, and Bybit spot and linear, both show the `rbot-ai sync` command that downloads the missing days.
 
+Every run records its strategy, parameters, data and result in `session.run_info`, and rbot counts how many settings you tried on the same data. `Study` keeps test data locked away while you or an AI improve a strategy. See [実行記録、試行回数、AI による改良](doc/run-records.md).
+
 ### backtest on several markets
 
 `runner.back_test_multi` replays trades of several markets in time order for one agent, for example to compare two exchanges. Its callbacks take a dict of sessions, so agents written for `back_test` must be ported. See [複数市場のバックテスト](doc/multi-market-backtest.md).

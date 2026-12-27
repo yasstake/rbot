@@ -27,11 +27,16 @@ INSTRUCTIONS = (
     "query_trades aggregates the whole period; use it before paging trades. "
     "get_storage_info gives the data location and disk usage.\n\n"
     "Strategies: your own logic runs through Runner in the user's Python, not through these tools. "
-    "validate_strategy_plan covers only the built-in spot_breakout_v1 and two_venue_spread_v1, and "
-    "list_runs, trace_order and compare_runs only their saved runs. For two markets, get a "
+    "validate_strategy_plan covers only the built-in spot_breakout_v1 and two_venue_spread_v1. "
+    "To improve or tune a strategy over several back tests, read get_capabilities topic improve_strategy "
+    "first and use rbot.Study: it counts the tries, locks away test data and tells the next step. "
+    "Offer concrete improvements on your own, with a reason, but try them only after the user agreed, and "
+    "only within what they agreed to. "
+    "list_runs with source runner and get_study show what was tried. For two markets, get a "
     "dataset_id for each over the same dates and compare prices with analyze_spread first.\n\n"
     "Reporting: cite actual trade IDs and periods. Never infer trade sequence from candles. Distinguish "
-    "simulated fills from observed trades. Report untested ideas as such."
+    "simulated fills from observed trades. Report untested ideas as such. With every back test result, tell "
+    "how many settings were tried on the same data. Never call a result proof against overfitting."
 )
 
 VENUES = {"binance": Binance, "bitbank": Bitbank, "bybit": Bybit}
@@ -104,14 +109,15 @@ def main():
     from .history import get_data_coverage, get_ohlc, get_ohlcv, get_ohlcvv, analyze_market, sync, index_history
     from .flow import get_ticks, get_tick_bars, get_volume_bars, get_trade_context, analyze_tick_flow
     from .research import (validate_strategy_plan, evaluate_strategy_plan,
-                           list_runs, trace_order, compare_runs)
+                           list_runs, trace_order, compare_runs, get_study)
     from .arbitrage import analyze_spread
     from .query import query_trades
     from .storage import get_storage_info
     os.environ["RBOT_PUBLIC_ONLY"] = "1"
     tools = (get_capabilities, list_markets, get_storage_info, get_data_coverage, get_ticks, get_trade_context,
              get_tick_bars, get_volume_bars, analyze_tick_flow, get_ohlc, get_ohlcv, get_ohlcvv,
-             query_trades, analyze_market, analyze_spread, validate_strategy_plan, list_runs, trace_order, compare_runs)
+             query_trades, analyze_market, analyze_spread, validate_strategy_plan, list_runs, trace_order, compare_runs,
+             get_study)
     if os.getenv("RBOT_AI_EVALUATE") == "1":
         tools += (evaluate_strategy_plan,)
     commands = {fn.__name__: fn for fn in (*tools, sync, index_history)}

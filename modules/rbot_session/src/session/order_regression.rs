@@ -492,6 +492,7 @@ fn startup_partial_then_cancel_counts_only_new_fills() {
         assert_eq!(o.execute_size, dec!(0.1));
         assert_eq!(o.execute_price, dec!(105));
         assert_eq!(s.psudo_position, dec!(0.1));
+        assert_eq!(s.fill_count, 1);
         assert!(s.get_buy_orders().is_empty());
     });
 }
@@ -616,6 +617,14 @@ fn bitbank_cancel_and_late_trade_fees_are_idempotent() {
         assert_eq!(s.fees_by_currency["BTC"], dec!(0.002));
         assert_eq!(s.total_profit, dec!(0.04));
         assert_eq!(s.psudo_position, dec!(0.5));
+        assert_eq!(s.fill_count, 2);
+        // The fees came after the last trade of the market.
+        let result = s.describe_result();
+        assert_eq!(result["marked_profit"], serde_json::json!(s.total_profit));
+        s.value_at(dec!(110), rbot_lib::common::NOW());
+        s.on_message(&fee("42", "4"));
+        let value = s.total_profit + (dec!(110) - s.average_price) * dec!(0.5);
+        assert_eq!(s.describe_result()["marked_profit"], serde_json::json!(value));
         assert!(s.get_buy_orders().is_empty());
     });
 }

@@ -2,6 +2,7 @@
 
 mod lifecycle;
 mod journal;
+mod performance;
 mod recovery;
 mod simulation;
 pub(crate) use simulation::Simulation;
@@ -124,8 +125,10 @@ pub struct Session {
     market_sell_count: i64,
     limit_buy_count: i64,
     limit_sell_count: i64,
+    pub(crate) fill_count: i64,
+    performance: performance::Performance,
 
-    log: Logger,
+    pub(crate) log: Logger,
 }
 
 #[pymethods]
@@ -227,6 +230,8 @@ impl Session {
             market_sell_count: 0,
             limit_buy_count: 0,
             limit_sell_count: 0,
+            fill_count: 0,
+            performance: Default::default(),
         
             client_mode,
 
@@ -347,6 +352,7 @@ impl Session {
 
     #[setter]
     pub fn set_current_clock(&mut self, timestamp: MicroSec) {
+        self.reach(timestamp);
         self.current_clock_time = timestamp;
     }
 
@@ -478,6 +484,12 @@ impl Session {
     #[getter]
     pub fn get_log(&self) -> Logger {
         self.log.clone()
+    }
+
+    /// What ran, see `Logger.run_info`. Reads faster than `log.run_info`, which copies the log.
+    #[getter]
+    pub fn get_run_info<'py>(&self, py: Python<'py>) -> PyResult<Option<Bound<'py, PyAny>>> {
+        self.log.get_run_info(py)
     }
 
     pub fn log_indicator(&mut self, name: String, value: f64) {
@@ -961,6 +973,7 @@ impl Session {
         match message {
             MarketMessage::Trade(trade) => {
                 log::debug!("on_message: trade={:?}", trade);
+                self.reach(trade.time);
                 new_orders = self.on_tick(trade);
 
                 // ダミーモードの場合は約定キューからの処理が発生する。
@@ -970,6 +983,7 @@ impl Session {
                         self.on_order_update(order);
                     }
                 }
+                self.value_at(trade.price, trade.time);
                 return new_orders;
             }
             MarketMessage::Fee(fee) => self.apply_trade_fee(fee),
@@ -1084,6 +1098,7 @@ impl Session {
             return false;
         }
 
+        self.begin_real_event();
         self.log_id += 1;
         order.log_id = self.log_id;
         // A terminal snapshot can include both a final fill and a release.
@@ -1107,6 +1122,12 @@ impl Session {
             }
             self.update_psudo_position(order);
         }
+        // A real cancel can report a last fill.
+        if Decimal::ZERO < order.execute_size && (matches!(order.status, OrderStatus::Filled | OrderStatus::PartiallyFilled)
+            || self.execute_mode == ExecuteMode::Real && order.status == OrderStatus::Canceled) {
+            self.fill_count += 1;
+        }
+        self.value_real_event();
         self.sync_open(order);
         if self.checkpoint("order_event", &order.order_id).is_err() {
             return false;

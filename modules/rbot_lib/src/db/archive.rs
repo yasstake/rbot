@@ -534,6 +534,26 @@ impl TradeArchive {
         Ok(())
     }
 
+    /// Identify the stored files a back test between the two times reads, without reading them
+    /// whole: name, size and the last 64 KB, where Parquet keeps the statistics of its columns.
+    /// A copy of the same files has the same value. It does not prove that nothing was changed.
+    pub fn fingerprint(&mut self, start_time: MicroSec, end_time: MicroSec) -> anyhow::Result<String> {
+        use sha2::{Digest, Sha256};
+        use std::io::{Read, Seek, SeekFrom};
+        const TAIL: u64 = 64 * 1024;
+        let mut hash = Sha256::new();
+        for date in self.select_dates(start_time, end_time)? {
+            let mut file = File::open(self.file_path(date))?;
+            let size = file.metadata()?.len();
+            file.seek(SeekFrom::Start(size.saturating_sub(TAIL)))?;
+            let mut tail = Vec::new();
+            file.take(TAIL).read_to_end(&mut tail)?;
+            hash.update(format!("{} {size} {}\n", date_string(date), tail.len()));
+            hash.update(&tail);
+        }
+        Ok(hash.finalize().iter().map(|b| format!("{b:02x}")).collect())
+    }
+
     pub fn list_dates(&self) -> anyhow::Result<Vec<MicroSec>> {
         let mut dates: Vec<MicroSec> = vec![];
 
@@ -700,6 +720,29 @@ mod download_test {
         let (days, asked) = run_from(429, &[200]).await;
         assert!(is_rate_limited(&days.unwrap_err()));
         assert!(asked.is_empty());
+    }
+
+    #[test]
+    fn the_fingerprint_tells_the_data_apart() {
+        let config = get_market_config("bybit", "BTC/USDT").unwrap();
+        let day = parse_date("20250101").unwrap();
+        let print = |days: i64, price: f64| {
+            let dir = tempfile::tempdir().unwrap();
+            let mut archive = TradeArchive::in_directory(&config, dir.path().to_owned());
+            for i in 0..days {
+                let mut buffer = TradeBuffer::new();
+                buffer.push(day + DAYS(i) + 1, "1".into(), &OrderSide::Buy, price, 1.0);
+                df_to_parquet(&mut buffer.to_dataframe(), &archive.file_path(day + DAYS(i))).unwrap();
+            }
+            archive.analyze().unwrap();
+            archive.fingerprint(day, day + DAYS(1)).unwrap()
+        };
+        let base = print(2, 10.0);
+        assert_eq!(base.len(), 64);
+        assert_eq!(base, print(2, 10.0)); // the same files elsewhere
+        assert_eq!(base, print(3, 10.0)); // a day that is not replayed
+        assert_ne!(base, print(1, 10.0));
+        assert_ne!(base, print(2, 11.0));
     }
 
     #[tokio::test]
