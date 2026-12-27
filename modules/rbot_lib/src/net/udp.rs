@@ -1,5 +1,8 @@
 use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4};
 use std::str::FromStr;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::SeqCst};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use futures::Stream;
 
@@ -62,6 +65,42 @@ impl BroadcastMessage {
 impl From<BroadcastMessage> for MarketMessage {
     fn from(val: BroadcastMessage) -> Self {
         val.msg
+    }
+}
+
+/// Whether `start_proxy` is there, as the receiving thread sees it. The reader of the queue can be
+/// far behind, so a message in the queue is no sign of life.
+#[derive(Debug, Default)]
+pub struct ProxyStatus {
+    silent: AtomicU64,
+    seen: AtomicBool,
+    ended: AtomicBool,
+}
+
+impl ProxyStatus {
+    /// Seconds since the last sign.
+    pub fn silent(&self) -> u64 {
+        self.silent.load(SeqCst)
+    }
+
+    pub fn seen(&self) -> bool {
+        self.seen.load(SeqCst)
+    }
+
+    /// The proxy said that it ends, and no other one came.
+    pub fn ended(&self) -> bool {
+        self.ended.load(SeqCst)
+    }
+
+    pub fn sign(&self, running: bool) {
+        // Before `seen`: the wait for the first sign can have been long.
+        self.silent.store(0, SeqCst);
+        self.ended.store(!running, SeqCst);
+        self.seen.store(true, SeqCst);
+    }
+
+    pub fn add_silent_second(&self) {
+        self.silent.fetch_add(1, SeqCst);
     }
 }
 
@@ -316,7 +355,8 @@ impl UdpReceiver {
 
     /// Messages of one market in one environment. A message of the other environment ends the
     /// channel with an `ErrorMessage`, because it would go on as if it were the same market.
-    /// Beats of the proxy come too, whatever market it relays.
+    /// The status follows the proxy, whatever market it relays. Its beats do not go to the queue.
+    /// The thread ends when the status is dropped.
     /// The queue keeps the `source` of every message, because the reader can be far behind.
     pub fn open_channel(
         exchange: &str,
@@ -324,7 +364,7 @@ impl UdpReceiver {
         symbol: &str,
         agent_id: &str,
         production: bool,
-    ) -> anyhow::Result<Receiver<BroadcastMessage>> {
+    ) -> anyhow::Result<(Receiver<BroadcastMessage>, Arc<ProxyStatus>)> {
         let exchange = exchange.to_string();
         let category = category.to_string();
         let symbol = symbol.to_string();
@@ -333,37 +373,70 @@ impl UdpReceiver {
         let mut udp = Self::open();
         let (tx, rx) = crossbeam_channel::unbounded::<BroadcastMessage>();
 
+        let status = Arc::new(ProxyStatus::default());
+        let shared = status.clone();
+
         // TOD: change to async
-        std::thread::spawn(move || loop {
-            let msg = match udp.receive_message() {
-                Ok(msg) => msg,
-                Err(e) if e.kind() == std::io::ErrorKind::InvalidData => {
-                    log::warn!("skip invalid UDP message: {}", e);
+        std::thread::spawn(move || {
+            const SECOND: Duration = Duration::from_secs(1);
+            let mut second = Instant::now();
+            let mut refused = false;
+            // Nobody else holds the status when the reader is gone.
+            while 1 < Arc::strong_count(&status) {
+                // Whatever else arrives, a second is a second. But at most one per turn: after the
+                // computer slept, the clock may be far ahead although no beat could arrive.
+                if SECOND <= second.elapsed() {
+                    second = Instant::now();
+                    status.add_silent_second();
+                }
+                let rest = SECOND.saturating_sub(second.elapsed()).max(Duration::from_millis(1));
+                let received = udp.socket.set_read_timeout(Some(rest)).and_then(|_| udp.receive_message());
+                let msg = match received {
+                    Ok(msg) => msg,
+                    Err(e) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                        | std::io::ErrorKind::Interrupted) => continue,
+                    Err(e) if e.kind() == std::io::ErrorKind::InvalidData => {
+                        log::warn!("skip invalid UDP message: {}", e);
+                        continue;
+                    }
+                    Err(e) => {
+                        let mut error = BroadcastMessage::beat(0, false);
+                        error.msg = MarketMessage::ErrorMessage(format!("cannot receive from start_proxy: {e}"));
+                        let _ = tx.send(error);
+                        break;
+                    }
+                };
+
+                // Nothing follows an error, also no sign of life while its reader is behind.
+                if refused {
                     continue;
                 }
-                Err(_) => break,
-            };
-
-            let beat = msg.is_beat();
-            if beat || msg.filter(&exchange, &category, &symbol) {
-                if !beat && msg.production != Some(production) {
+                if msg.is_beat() {
+                    status.sign(matches!(&msg.msg, MarketMessage::Control(control) if control.status));
+                    continue;
+                }
+                if !msg.filter(&exchange, &category, &symbol) {
+                    continue;
+                }
+                if msg.production != Some(production) {
                     let error = MarketMessage::ErrorMessage(format!(
                         "start_proxy relays {} of {exchange} {symbol}, but this run needs {}",
                         environment(msg.production), environment(Some(production))));
                     let _ = tx.send(BroadcastMessage { msg: error, ..msg });
-                    break;
+                    refused = true;
+                    continue;
                 }
+                status.sign(true);
                 if matches!(&msg.msg, MarketMessage::Order(order) if !order.is_my_order(&agent_id)) {
                     continue;
                 }
-                if let Err(e) = tx.send(msg) {
-                    log::error!("open_channel: {e}");
+                if tx.send(msg).is_err() {
                     break;
                 }
             }
         });
 
-        Ok(rx)
+        Ok((rx, shared))
     }
 }
 
@@ -426,7 +499,7 @@ mod test_udp {
         for (i, wrong) in [Some(false), None].into_iter().enumerate() {
             // Other tests send to the same port.
             let exchange = format!("ENV{i}-{}", std::process::id());
-            let channel = super::UdpReceiver::open_channel(&exchange, "spot", "A", "", true).unwrap();
+            let (channel, status) = super::UdpReceiver::open_channel(&exchange, "spot", "A", "", true).unwrap();
             let sender = super::UdpSender::open();
             let send = |production, source, text: &str| sender.send_message(&BroadcastMessage {
                 exchange: exchange.clone(), category: "spot".into(), symbol: "A".into(),
@@ -439,11 +512,7 @@ mod test_udp {
                 let message = channel.recv_timeout(wait).unwrap();
                 assert_eq!((message.source, message.msg), (proxy, MarketMessage::make_message("ok")));
             }
-            for running in [true, false] {
-                sender.send_message(&BroadcastMessage::beat(2, running)).unwrap();
-                let beat = channel.recv_timeout(wait).unwrap();
-                assert!(beat.is_beat() && matches!(beat.msg, MarketMessage::Control(c) if c.status == running));
-            }
+            assert!(status.seen(), "a trade is a sign too");
             send(wrong, 3, "wrong");
             send(Some(true), 2, "late");
             let MarketMessage::ErrorMessage(error) = channel.recv_timeout(wait).unwrap().msg else { panic!() };
@@ -453,6 +522,38 @@ mod test_udp {
         // What versions without the marks send.
         let old = r#"{"exchange":"a","category":"b","symbol":"c","msg":{"Message":"x"}}"#;
         assert_eq!(serde_json::from_str::<BroadcastMessage>(old).unwrap().production, None);
+    }
+
+    /// The status does not depend on the reader of the queue, nor on other messages in between.
+    #[test]
+    fn the_status_counts_the_seconds_without_a_proxy() {
+        use super::BroadcastMessage;
+        use crate::common::MarketMessage;
+        use std::time::{Duration, Instant};
+
+        let until = |done: &dyn Fn() -> bool| {
+            let end = Instant::now() + Duration::from_secs(5);
+            while !done() && Instant::now() < end {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            assert!(done());
+        };
+        let (_channel, status) = super::UdpReceiver::open_channel("STATUS", "spot", "A", "", true).unwrap();
+        let sender = super::UdpSender::open();
+        assert!(!status.seen());
+        sender.send_message(&BroadcastMessage::beat(1, true)).unwrap();
+        until(&|| status.seen() && !status.ended());
+
+        let start = Instant::now();
+        while start.elapsed() < Duration::from_millis(3300) {
+            sender.send_market_message("OTHER", "spot", "A", &MarketMessage::make_message("x")).unwrap();
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        assert!((3..=4).contains(&status.silent()), "{status:?}");
+        sender.send_message(&BroadcastMessage::beat(1, false)).unwrap();
+        until(&|| status.ended() && status.silent() == 0);
+        sender.send_message(&BroadcastMessage::beat(2, true)).unwrap();
+        until(&|| !status.ended());
     }
 
     #[tokio::test]
@@ -489,7 +590,7 @@ mod test_udp {
     async fn test_open_channel() -> anyhow::Result<()> {
         init_debug_log();
 
-        let receiver = super::UdpReceiver::open_channel("EXA", "linear", "BCTUSD", "AGENTID", true)?;
+        let (receiver, _status) = super::UdpReceiver::open_channel("EXA", "linear", "BCTUSD", "AGENTID", true)?;
 
         spawn(async move {
             for i in 0..10 {
