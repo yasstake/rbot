@@ -273,6 +273,7 @@ def compare_runs(base_run_id: str, candidate_run_id: str) -> Dict[str, Any]:
         different.append("duplicate_markets")  # which belongs to which is not known
     unfinished = [r["run_id"] for r in (a, b) if r["status"] != "completed"]
     pa, pb = (r["agent"].get("params") or {} for r in (a, b))
+    fa, fb = (r["agent"].get("files") for r in (a, b))
     keys = ("total_profit", "marked_profit", "max_drawdown", "orders", "fills")
 
     def delta(x, y):
@@ -290,6 +291,8 @@ def compare_runs(base_run_id: str, candidate_run_id: str) -> Dict[str, Any]:
     return dict(
         not_comparable=different, unfinished=unfinished,
         same_code=a["agent"].get("code_sha256") == b["agent"].get("code_sha256"),
+        # A comment counts here, but not in same_code. None: an older run did not record its files.
+        changed_files=None if fa is None or fb is None else sorted(k for k in {*fa, *fb} if fa.get(k) != fb.get(k)),
         params={k: {side: p[k] for side, p in (("base", pa), ("candidate", pb)) if k in p}
                 for k in sorted({*pa, *pb}) if (k in pa, pa.get(k)) != (k in pb, pb.get(k))},
         candidate_minus_base=result, trials_now=dict(base=a["trials_now"], candidate=b["trials_now"]))

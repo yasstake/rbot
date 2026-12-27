@@ -3,10 +3,13 @@
 Runs before every run, so nothing here may change the agent, and what cannot be read is None
 instead of a guess. Values that look like secrets are masked.
 """
+import ast
 import dataclasses
 import datetime
+import dis
 import functools
 import hashlib
+import importlib.machinery
 import io
 import json
 import logging
@@ -21,6 +24,7 @@ import threading
 import time
 import types
 import uuid
+import warnings
 from decimal import Decimal
 from enum import Enum
 
@@ -28,6 +32,7 @@ MAX_TEXT = 200
 MAX_ITEMS = 100
 MAX_HASHED = 100_000
 MAX_DEPTH = 4
+MAX_FILES = 500
 MASK = "***"
 SECRET_NAME = re.compile(r"key|secret|token|passw|passphrase|credential|private|auth|mnemonic|seed_?phrase", re.I)
 CALLBACKS = ("on_init", "on_clock", "on_tick", "on_update", "on_account_update", "on_backtest_trade")
@@ -209,11 +214,17 @@ def setting(name, value, unclear, where=None):
     return result
 
 
+@functools.lru_cache(maxsize=1)
+def library_folders():
+    """Folders of Python and its environment, also as they are named without symbolic links."""
+    folders = {sys.prefix, sys.base_prefix, sys.exec_prefix, os.path.dirname(os.__file__)}
+    return tuple(os.path.join(f, "") for f in folders | {os.path.realpath(f) for f in folders})
+
+
 def installed(path):
     """Library code, which the strategy uses but does not consist of."""
     path = os.path.abspath(path)
-    return "site-packages" in path or any(path.startswith(os.path.join(root, ""))
-                                          for root in {sys.prefix, sys.base_prefix, sys.exec_prefix})
+    return "site-packages" in path or path.startswith(library_folders())
 
 
 def names(c):
@@ -241,27 +252,28 @@ def from_library(cls):
 
 
 def loaded_code(agent, found, unclear):
-    """Hash of the code that runs: the callbacks, and the helpers and module constants they use.
-    Works in a notebook too. Comments and formatting do not change it, another Python version does."""
-    if not found:
-        return None
+    """The code that runs: the callbacks, and the helpers and module constants they use. Works in a
+    notebook too. Also returns the names of the modules it comes from or imports."""
     # Class attributes too, because declared params need not contain them.
     parts = {} if isinstance(agent, types.ModuleType) else class_data(type(agent), unclear)
     todo, seen = list(found), set()
+    modules = {cls.__module__ for cls in type(agent).__mro__}
+    for value in getattr(agent, "__dict__", {}).values():  # helpers handed to the agent
+        modules |= {getattr(value, "__module__", None), type(value).__module__}
 
     def add(where, name, value):
         """A value that a function uses."""
+        modules.add(type(value).__module__)
         if isinstance(value, types.FunctionType):
             if not installed(value.__code__.co_filename):
                 todo.append((value.__module__ + ":" + value.__qualname__, value))
         elif isinstance(value, type):
+            modules.update(cls.__module__ for cls in value.__mro__)
             parts[where] = class_data(value, unclear)
             todo.extend((value.__module__ + ":" + n, f) for n, f in class_functions(value)
                         if not installed(f.__code__.co_filename))
         elif isinstance(value, types.ModuleType):
-            path = getattr(value, "__file__", None)
-            if path and not installed(path):
-                parts[where] = file_hash(path)
+            modules.add(value.__name__)
         elif not callable(value):
             parts[where] = setting(name, value, unclear, name or where)
 
@@ -273,6 +285,8 @@ def loaded_code(agent, found, unclear):
         while name in parts:  # functions made by the same function share a name
             name += "'"
         parts[name] = code(function.__code__)
+        modules.add(function.__globals__.get("__name__"))
+        modules.update(imported(function.__code__))
         for i, value in enumerate(function.__defaults__ or ()):
             add("%s default %d" % (name, i), "", value)
         for k, value in (function.__kwdefaults__ or {}).items():
@@ -284,7 +298,122 @@ def loaded_code(agent, found, unclear):
             if used not in function.__globals__:
                 continue
             add("%s:%s" % (function.__module__, used), used, function.__globals__[used])
-    return hashlib.sha256(json.dumps(parts, sort_keys=True).encode()).hexdigest()
+    return parts, {name for name in modules if isinstance(name, str)}
+
+
+def imported(c):
+    """Modules that a code object imports when it runs. A notebook has no file to read them from."""
+    found, module = set(), ""
+    for step in dis.get_instructions(c):
+        if step.opname == "IMPORT_NAME":
+            module = step.argval
+            found.add(module)
+        elif step.opname == "IMPORT_FROM":  # may be a module of a package
+            found.add(module + "." + step.argval)
+    for value in c.co_consts:
+        if isinstance(value, types.CodeType):
+            found |= imported(value)
+    return found
+
+
+@functools.lru_cache(maxsize=MAX_FILES)
+def read_source(source):
+    """Hash of a source file without its comments and formatting, its imports as (level, name), and
+    whether it also imports modules whose names are known only when it runs."""
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            tree = ast.parse(source)
+        digest = hashlib.sha256(ast.dump(tree).encode("utf-8", "replace")).hexdigest()
+    except (SyntaxError, ValueError, RecursionError):
+        return hashlib.sha256(source).hexdigest(), (), False
+    imports, dynamic = set(), False
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            imports.update((0, alias.name) for alias in node.names)
+        elif isinstance(node, ast.ImportFrom):
+            module = node.module or ""
+            imports.add((node.level, module))
+            imports.update((node.level, (module + "." + alias.name).lstrip(".")) for alias in node.names)
+        elif isinstance(node, ast.Call) and getattr(node.func, "attr", getattr(node.func, "id", None)) in (
+                "import_module", "__import__"):
+            name = node.args[0].value if node.args and isinstance(node.args[0], ast.Constant) else None
+            if isinstance(name, str):
+                imports.add((len(name) - len(name.lstrip(".")), name.lstrip(".")))
+            else:
+                dynamic = True
+    return digest, tuple(sorted(imports)), dynamic
+
+
+def locate(name):
+    """File of a module and the folders of its submodules. Imports nothing, because that runs code."""
+    module = sys.modules.get(name)
+    if module is not None:
+        path, folders = getattr(module, "__file__", None), getattr(module, "__path__", None)
+    else:
+        parent = name.rpartition(".")[0]
+        folders = locate(parent)[1] if parent else None
+        if parent and folders is None:
+            return None, None
+        spec = importlib.machinery.PathFinder.find_spec(name, folders)
+        if spec is None:
+            return None, None
+        path, folders = spec.origin if spec.has_location else None, spec.submodule_search_locations
+    return os.path.abspath(path) if isinstance(path, str) else None, None if folders is None else list(folders)
+
+
+def own_files(modules, main, unclear):
+    """Files of the user that the strategy consists of: those of `modules` and all they import.
+    Returns the hash of each file and the hash of its code. `main`, the file of the agent, has no
+    hash of its code, because it often holds the period to run too. `loaded_code` covers it.
+    Names are as they are imported, without the folder of the project."""
+    files, sources, todo, seen = {}, {}, sorted(modules), set()
+    while todo:
+        name = todo.pop()
+        if name in seen or not name or name.partition(".")[0] == "rbot":  # its version is recorded
+            continue
+        seen.add(name)
+        try:
+            path, _ = locate(name)
+        except Exception:  # a finder or a module object of a library
+            path = None
+        if path and installed(path):
+            continue
+        todo.append(name.rpartition(".")[0])  # runs before its submodule
+        if path is None:
+            continue
+        if name == "__main__":  # started with python -m
+            name = getattr(getattr(sys.modules[name], "__spec__", None), "name", None) or name
+        base = os.path.basename(path)
+        package = name if base.startswith("__init__.") else name.rpartition(".")[0]
+        label = "/".join([*filter(None, package.split(".")), base])
+        try:
+            with open(path, "rb") as file:
+                source = file.read()
+        except FileNotFoundError:  # a notebook, or code without a file: `loaded_code` read it
+            continue
+        except OSError:
+            unclear.add(label)
+            continue
+        if len(files) == MAX_FILES:
+            unclear.add("files")
+            break
+        files[label] = digest = hashlib.sha256(source).hexdigest()
+        imports, dynamic = (), False
+        if path.endswith((".py", ".pyw")):
+            digest, imports, dynamic = read_source(source)
+        if path != main:
+            sources[label] = digest
+        if dynamic:
+            unclear.add("import_module in " + label)
+        for level, target in imports:
+            if level:
+                parents = package.split(".") if package else []
+                if len(parents) < level:
+                    continue
+                target = ".".join([*parents[:len(parents) - level + 1], *filter(None, [target])])
+            todo.append(target)
+    return files, sources
 
 
 def file_hash(path):
@@ -334,11 +463,17 @@ def describe_agent(agent):
         path = None  # a notebook, or code without a file
     name = module.__name__ if module is agent else type(agent).__name__
     params, unclear = parameters(agent)
-    code_sha256 = loaded_code(agent, found, unclear)
-    if code_sha256 is None and digest is None:
+    parts, modules = loaded_code(agent, found, unclear)
+    files, sources = own_files(modules | ({module.__name__} if path else set()), path, unclear)
+    code_sha256 = None
+    if found:
+        if sources:
+            parts["files"] = sources
+        code_sha256 = hashlib.sha256(json.dumps(parts, sort_keys=True).encode()).hexdigest()
+    elif digest is None:
         unclear.add("code")
     return dict(name=name, file=os.path.basename(path) if path else None, file_sha256=digest,
-                code_sha256=code_sha256, git=git_state(path, digest), not_compared=sorted(unclear), **params)
+                files=dict(sorted(files.items())), code_sha256=code_sha256, git=git_state(path, digest), not_compared=sorted(unclear), **params)
 
 
 def describe(agent):

@@ -174,6 +174,51 @@ class RunsTest(unittest.TestCase):
         self.assertEqual(kept["result"]["markets"]["SOL/USDC:USDC"]["daily"], result["daily"])
         self.assertEqual(runs.list_runs()[0]["run_id"], info["run_id"])
 
+    def test_every_own_file_of_a_strategy_counts(self):
+        source = {
+            "bot.py": "import json, orders, pkg.tools, polars\nfrom signals import breakout\n"
+                      "class Bot:\n    params = dict(n=3)\n    def on_tick(self, s, side, price, size):\n"
+                      "        import lazy\n        return breakout(price), orders.buy(), pkg.tools.f(), lazy.X\n",
+            "signals.py": "def breakout(p): return p\ndef unused(): return 1\n",
+            "orders.py": "import importlib, deep\nimportlib.import_module('named')\ndef buy(): return deep.X\n",
+            "deep.py": "X = 1\n", "lazy.py": "import missing_library\nX = 1\n", "named.py": "import bot\nX = 1\n",
+            "pkg/__init__.py": "X = 1\n", "pkg/tools.py": "from . import near\nfrom .sub.far import X\ndef f(): return X\n",
+            "pkg/near.py": "X = 1\n", "pkg/sub/far.py": "from ..near import X\n", "other.py": "X = 1\n"}
+        script = ("import sys, json; sys.path.insert(0, sys.argv[1])\nimport bot, rbot\n"
+                  "about = rbot.describe_agent(bot.Bot())\n"
+                  "print('lazy' in sys.modules, json.dumps(about), sep='\\n')")
+
+        def start(change=None, text=""):
+            folder = Path(tempfile.mkdtemp(dir=self.root))
+            for name, body in source.items():
+                (folder / name).parent.mkdir(parents=True, exist_ok=True)
+                (folder / name).write_text(body + (text if name == change else ""))
+            return folder, subprocess.Popen([sys.executable, "-I", "-c", script, str(folder)], stdout=subprocess.PIPE,
+                                            stderr=subprocess.DEVNULL, text=True)
+
+        def read(started):
+            folder, process = started
+            loaded, about = process.communicate(timeout=60)[0].splitlines()[-2:]
+            self.assertEqual(loaded, "False")  # describing imports nothing
+            self.assertNotIn(folder.name, about)
+            return json.loads(about)
+
+        base = read(start())
+        self.assertEqual(set(base["files"]), {*source} - {"other.py"})
+        self.assertEqual((base["not_compared"], base["file"]), ([], "bot.py"))
+        cases = [(name, "Y = 2\n") for name in source] + [("deep.py", "# a comment\n"),
+                                                           ("deep.py", "import importlib\ndef g(x): importlib.import_module(x)\n")]
+        found = []
+        for i in range(0, len(cases), 4):
+            found += [read(p) for p in [start(*case) for case in cases[i:i + 4]]]
+        for (name, text), about in zip(cases, found):
+            with self.subTest(name=name, text=text):
+                # Unused lines of the agent's own file do not count, the period may be there.
+                same = name in ("bot.py", "other.py") or text.startswith("#")
+                self.assertEqual(about["code_sha256"] == base["code_sha256"], same)
+                self.assertEqual({k for k in base["files"] if base["files"][k] != about["files"][k]}, {name} - {"other.py"})
+        self.assertEqual(found[-1]["not_compared"], ["import_module in deep.py"])
+
     def test_the_valued_profit_matches_the_fills(self):
         agent = Swing()
         session = self.back_test(agent, days=(0, 3), evaluate_from=START + DAY)
@@ -597,6 +642,13 @@ class RunsTest(unittest.TestCase):
         self.assertEqual(runs.compare_runs(base, early)["not_comparable"], ["replayed"])
         compared = runs.compare_runs(base, run(params=dict(limit=None)))
         self.assertEqual((compared["not_comparable"], compared["params"]), ([], dict(limit=dict(candidate=None))))
+        self.assertEqual((compared["same_code"], compared["changed_files"]), (True, []))
+        with runs._open(write=True) as db:
+            db.execute("UPDATE runs SET info=json_set(info, '$.agent.files.\"part.py\"', 'x') WHERE run_id=?", (early,))
+        self.assertEqual(runs.compare_runs(base, early)["changed_files"], ["part.py"])
+        with runs._open(write=True) as db:
+            db.execute("UPDATE runs SET info=json_remove(info, '$.agent.files') WHERE run_id=?", (early,))
+        self.assertIsNone(runs.compare_runs(base, early)["changed_files"])
 
     def test_a_try_is_paid_together_with_its_result(self):
         s = self.new_study()
