@@ -75,6 +75,24 @@ fn dot_env_reader(exchange_name: &str, production: bool, key: &str) -> String {
     value.unwrap().clone()
 }
 
+/// Everything in the file that holds the API keys, to keep them out of logs. Empty without such a file,
+/// and in a process that must not read keys.
+pub fn env_file_values() -> Vec<(String, String)> {
+    if env::var_os("RBOT_PUBLIC_ONLY").is_some() {
+        return vec![];
+    }
+    let Some(file) = UserDirs::new().map(|dirs| dirs.home_dir().join(RBOT_ENV_FILE)).filter(|file| file.exists()) else {
+        return vec![];
+    };
+    match read_file(&file) {
+        Ok(values) => values.into_iter().collect(),
+        Err(_) => {
+            log::warn!("env file[{}] read error. Its keys are not masked in run records.", file.display());
+            vec![]
+        }
+    }
+}
+
 pub fn env_api_key(exchange_name: &str, production: bool) -> SecretString {
     if env::var_os("RBOT_PUBLIC_ONLY").is_some() {
         return SecretString::new("");

@@ -31,8 +31,15 @@ fn helper(py: Python<'_>) -> PyResult<&Bound<'_, PyModule>> {
     static HELPER: PyOnceLock<Py<PyModule>> = PyOnceLock::new();
     Ok(HELPER.get_or_try_init(py, || {
         let code = std::ffi::CString::new(include_str!("run_info.py"))?;
-        PyModule::from_code(py, &code, c"rbot_run_info.py", c"rbot_run_info").map(Bound::unbind)
+        let module = PyModule::from_code(py, &code, c"rbot_run_info.py", c"rbot_run_info")?;
+        module.setattr("env_file_values", pyo3::wrap_pyfunction!(env_file_values, py)?)?;
+        Ok::<_, PyErr>(module.unbind())
     })?.bind(py))
+}
+
+#[pyo3::pyfunction]
+fn env_file_values() -> Vec<(String, String)> {
+    rbot_lib::common::env_file_values()
 }
 
 fn describe(agent: &Bound<PyAny>) -> anyhow::Result<Value> {
@@ -40,7 +47,7 @@ fn describe(agent: &Bound<PyAny>) -> anyhow::Result<Value> {
     Ok(serde_json::from_str(&text)?)
 }
 
-/// Text without the API keys of this process, for notes and quotes that are saved.
+/// Text without the API keys of the environment and of `~/.rusty-bot/.env`, for notes and quotes that are saved.
 #[pyo3::pyfunction]
 pub fn mask_secrets(py: Python, text: &str) -> PyResult<String> {
     helper(py)?.call_method1("mask", (text,))?.extract()

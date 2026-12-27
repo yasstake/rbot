@@ -4,6 +4,7 @@ Runs before every run, so nothing here may change the agent, and what cannot be 
 instead of a guess. Values that look like secrets are masked.
 """
 import dataclasses
+import functools
 import hashlib
 import json
 import math
@@ -33,12 +34,24 @@ class Unrecorded(Exception):
     """The value is no plain setting, such as a model or a data frame."""
 
 
+def env_file_values():
+    """Names and values of ~/.rusty-bot/.env. Replaced by rbot, which reads the file as for trading."""
+    return []
+
+
+@functools.lru_cache(maxsize=1)
+def file_values():
+    """Read once for each description, which asks for every value."""
+    return env_file_values()
+
+
 def secret_values():
-    """API keys of this process. A setting may hold one under a harmless name."""
-    return {v for k, v in os.environ.items() if SECRET_NAME.search(k) and 8 <= len(v)}
+    """API keys of this process and of the key file. A setting may hold one under a harmless name."""
+    return {v for k, v in [*os.environ.items(), *file_values()] if SECRET_NAME.search(k) and 8 <= len(v)}
 
 
 def mask(text):
+    file_values.cache_clear()
     for secret in sorted(secret_values(), key=len, reverse=True):
         text = text.replace(secret, MASK)
     return text
@@ -310,6 +323,7 @@ def describe_agent(agent):
 
 
 def describe(agent):
+    file_values.cache_clear()
     try:
         about = describe_agent(agent)
     except Exception as error:  # a strange agent must not stop its run

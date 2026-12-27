@@ -617,6 +617,28 @@ class RunsTest(unittest.TestCase):
         self.assertNotIn(fake.encode(), runs.path().read_bytes())
         self.assertEqual(runs.list_runs()[0]["note"], "with ***")
 
+    @unittest.skipIf(os.name == "nt", "the home folder cannot be moved")
+    def test_keys_of_the_key_file_are_masked_too(self):
+        fake, test_key = "AKfile-12345", "AKfile-test-1"
+        with tempfile.TemporaryDirectory() as home, patch.dict(os.environ, HOME=home), quiet():
+            os.environ.pop("RBOT_PUBLIC_ONLY", None)
+            self.assertEqual(rbot.mask_secrets("with " + fake), "with " + fake)
+            file = Path(home) / ".rusty-bot/.env"
+            file.parent.mkdir()
+            # A key can be added while the process runs.
+            file.write_text("BYBIT_API_KEY=%s\nBYBIT_API_SECRET_TEST='%s'\nPLACE=Hokkaido-1\n" % (fake, test_key))
+            agent = Swing()
+            agent.params.update(account=fake, label=["x" + test_key], names={fake: 1}, place="Hokkaido-1")
+            log = Path(home) / "run.log"
+            Runner().back_test(exchange=self.exchange, market=self.sol, agent=agent, start_time=START,
+                               end_time=START + DAY - 1, log_file=str(log), note="with %s and %s" % (fake, test_key))
+            saved = b"".join(p.read_bytes() for p in Path(home).glob("run*")) + runs.path().read_bytes()
+            self.assertIn(b"Hokkaido-1", saved)
+            self.assertNotIn(b"AKfile", saved)
+            self.assertEqual(runs.list_runs()[0]["note"], "with *** and ***")
+            with patch.dict(os.environ, RBOT_PUBLIC_ONLY="1"):  # promises never to read the keys
+                self.assertEqual(rbot.mask_secrets(fake), fake)
+
     def test_a_killed_run_keeps_its_place_until_it_is_cleared(self):
         s = self.new_study()
         number = self.approved(s)
