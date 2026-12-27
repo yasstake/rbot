@@ -162,6 +162,7 @@ impl Runner {
             self.check_requirements(&exchange, agent, false, no_download)?;
             entries.push((name, exchange, market));
         }
+        self.record.check_price_slips(&entries.iter().map(|(name, ..)| name.as_str()).collect::<Vec<_>>())?;
         Ok(entries)
     }
 
@@ -181,6 +182,7 @@ impl Runner {
             let mut session = Session::new(exchange, market, self.execute_mode.clone(), false,
                 Some(&format!("{}-{name}", self.agent_id)), log_memory)?;
             session.set_simulation(simulation.clone());
+            self.record.apply_price_slip(name, &mut session);
             if let Some(file) = files.as_ref().map(|files| &files[venues.len()]) {
                 session.open_log(file).map_err(|e| {
                     pyo3::exceptions::PyOSError::new_err(format!("cannot open log_file {file}: {e}"))

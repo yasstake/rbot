@@ -48,6 +48,11 @@ impl Session {
         self.simulation = Some(simulation);
     }
 
+    /// Replace the slippage of the market catalog for simulated market orders.
+    pub(crate) fn set_market_order_price_slip(&mut self, slip: Decimal) {
+        self.market_config.market_order_price_slip = slip;
+    }
+
     /// Move the clock without a trade of this market, e.g. when another market traded.
     pub(crate) fn advance_time(&mut self, now: MicroSec) {
         self.reach(now);

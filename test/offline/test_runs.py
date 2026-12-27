@@ -624,6 +624,58 @@ class RunsTest(unittest.TestCase):
         self.assertIn("duplicate_markets", runs.compare_runs(twice, twice)["not_comparable"])
         self.assertEqual(runs.compare_runs(first, first)["not_comparable"], [])
 
+    def test_the_slippage_can_be_chosen_and_is_recorded(self):
+        common = dict(start_time=START)
+
+        def single(**kwargs):
+            with quiet():
+                return Runner().back_test(exchange=self.exchange, market=self.sol, agent=Swing(),
+                                          end_time=START + DAY - 1, **common, **kwargs)
+
+        def multi(**kwargs):
+            with quiet():
+                return Runner().back_test_multi(markets={"SOL": (self.exchange, self.sol), "ETH": (self.exchange, self.eth)},
+                                                agent=Swings(), end_time=START + DAY, **common, **kwargs)
+
+        def seen(session, name="SOL"):
+            market, = [m for m in session.run_info["markets"] if m["name"].startswith(name)]
+            filled = session.log.orders.filter(session.log.orders["status"] == "Filled")
+            return market["market_order_price_slip"], [round(p, 4) for p in filled["execute_price"].to_list()[:2]]
+
+        plain = single()
+        self.assertEqual(seen(plain), ("0.0002", [100.0003, 109.9998]))
+        wide = single(market_order_price_slip=0.5)
+        self.assertEqual(seen(wide), ("0.5", [100.5001, 109.5]))
+        self.assertEqual(seen(single(market_order_price_slip=0))[0], "0")
+        ids = [s.run_info["run_id"] for s in (plain, wide, single(market_order_price_slip=Decimal("0.50")),
+                                              single(market_order_price_slip="0.00020"))]
+        with runs._open() as db:
+            configs = [db.execute("SELECT config FROM runs WHERE run_id=?", (i,)).fetchone()[0] for i in ids]
+        self.assertEqual((configs[0] == configs[3], configs[1] == configs[2], configs[0] == configs[1]), (True, True, False))
+        self.assertEqual(runs.compare_runs(*ids[:2])["not_comparable"], ["costs"])
+        self.assertEqual(seen(single())[0], "0.0002")  # not kept for the next run
+
+        for latency in (0, 100):
+            sessions = multi(market_order_price_slip={"SOL": "0.5"}, order_latency_ms=latency)
+            slips = {name: seen(session, name)[0] for name, session in sessions.items()}
+            self.assertEqual((slips["SOL"], slips["ETH"]), ("0.5", seen(multi()["ETH"], "ETH")[0]))
+            self.assertEqual(seen(sessions["SOL"])[1][1], 109.5)
+        for call, value, error in ((single, -1, "0 or positive"), (multi, {"SOL": -1}, "0 or positive"),
+                                   (multi, {"BTC": 1}, "'BTC', which is not in markets")):
+            with self.assertRaisesRegex(Exception, error):
+                call(market_order_price_slip=value)
+
+    def test_a_study_keeps_its_slippage(self):
+        with quiet():
+            result = self.new_study(require_approval=False, market_order_price_slip=0.50).run(Swing())
+        market, = runs.get_run(result["run_ids"][0])["markets"]
+        self.assertEqual(market["market_order_price_slip"], "0.5")
+        self.new_study(require_approval=False, market_order_price_slip=Decimal("0.5"))
+        with self.assertRaisesRegex(ValueError, "another split, market or fill model"):
+            self.new_study(require_approval=False)
+        with self.assertRaisesRegex(ValueError, "unknown arguments: order_latency_ms"):
+            self.new_study(order_latency_ms=1)
+
     def test_runs_of_another_length_or_with_a_missing_parameter(self):
         def run(**kwargs):
             agent = Swings()

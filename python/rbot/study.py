@@ -93,13 +93,18 @@ def release(name: str) -> None:
             raise ValueError("no study '%s' with a locked holdout" % name)
 
 
+def _amount(value):
+    return format(Decimal(str(value)).normalize(), "f")
+
+
 class Study:
     """`Study(name, exchange=, market=, start=, evaluate_from=, holdout_from=, end=)`
 
     Dates are UTC days as "YYYY-MM-DD", `end` included. Every day must be stored. Pass
     `markets={name: (exchange, market)}` instead of one market for an agent of `back_test_multi`,
     with its `order_latency_ms`, `cap_to_trade_volume` and `max_price_age_sec` if needed, and
-    `rates={name: "150"}` to convert profits when the quote currencies differ. The study is saved.
+    `rates={name: "150"}` to convert profits when the quote currencies differ.
+    `market_order_price_slip` is that of `back_test` or `back_test_multi`. The study is saved.
     The same name continues it, and its split, markets and fill model then cannot change.
     A back test that is already going on when the study is created can still read the holdout.
     `require_approval=False` is for people who run their own search without an AI.
@@ -110,9 +115,14 @@ class Study:
                  max_trials: int = 50, require_approval: bool = True, **fill_model):
         if (markets is None) == (market is None) or (market is None) != (exchange is None):
             raise ValueError("pass either exchange and market, or markets")
-        if fill_model and (market is not None or fill_model.keys() - {
-                "order_latency_ms", "cap_to_trade_volume", "max_price_age_sec"}):
-            raise ValueError("unknown arguments: %s" % ", ".join(sorted(fill_model)))
+        unknown = fill_model.keys() - {"market_order_price_slip"} - (
+            {"order_latency_ms", "cap_to_trade_volume", "max_price_age_sec"} if market is None else set())
+        if unknown:
+            raise ValueError("unknown arguments: %s" % ", ".join(sorted(unknown)))
+        slip = fill_model.pop("market_order_price_slip", None)
+        if slip is not None:  # as text, so that the same amount is found again in the saved study
+            fill_model["market_order_price_slip"] = (
+                {k: _amount(v) for k, v in slip.items()} if isinstance(slip, dict) else _amount(slip))
         self.name, self._exchange, self._market, self._markets = name, exchange, market, markets
         first, evaluate, hold, stop = _day(start), _day(evaluate_from), _day(holdout_from), _day(end) + DAY
         if not first < evaluate < hold < stop:
@@ -150,7 +160,8 @@ class Study:
         token = runs._study.set((self.name, holdout, started, completed))
         try:
             if self._markets is None:
-                session = Runner().back_test(exchange=self._exchange, market=self._market, end_time=stop - 1, **common)
+                session = Runner().back_test(exchange=self._exchange, market=self._market, end_time=stop - 1,
+                                             **self._plan["fill_model"], **common)
             else:
                 sessions = Runner().back_test_multi(markets=self._markets, end_time=stop,
                                                     **self._plan["fill_model"], **common)

@@ -1,0 +1,51 @@
+# 約定モデルの内部
+
+バックテストと模擬実行が、注文をいくらで、いつ約定させるか。計算式を変えたら、この文書と `Runner` の docstring も直す。
+
+過去の板は保存していないので、すべて約定ログ（取引所で成立した売買の記録）から計算する。
+
+## 気配の推定
+
+`Session::on_tick`（`modules/rbot_session/src/session.rs`）が、約定が1件届くたびに両側の気配を更新する。
+
+| 届いた約定 | 更新 |
+|---|---|
+| 買い（買い手が成行） | 売り気配 `ask_edge` = その価格。買い気配がそれ以上なら `bid_edge` = 価格 − 1刻み |
+| 売り（売り手が成行） | 買い気配 `bid_edge` = その価格。売り気配がそれ以下なら `ask_edge` = 価格 + 1刻み |
+
+売買の間隔（スプレッド）は、最後の買い約定と最後の売り約定の差として、約定ログから決まる。1刻みは `price_unit`。
+
+## 成行（taker）
+
+| 実行方法 | 約定価格 | 時点と数量 |
+|---|---|---|
+| `back_test`。`order_latency_ms=0, cap_to_trade_volume=False` の `back_test_multi` と `dry_run_multi` | 買い: `ask_edge` + slip、売り: `bid_edge` − slip | 価格は注文した時点で決まる。全量。結果は次の約定で反映 |
+| それ以外の `back_test_multi` と `dry_run_multi` | 買い: 買い約定の価格 + slip、売り: 売り約定の価格 − slip | 注文が届いた後の、同じ方向の約定。`cap_to_trade_volume` ならその数量まで、残りは次の約定 |
+| `dry_run`（1市場） | 今の板の注文を順に取った価格 | slip は使わない |
+
+slip は `market_order_price_slip`。率ではなく価格の差で、注文量や値動きの激しさでは変わらない。
+
+- 標準の値は `price_unit` の2倍（`modules/rbot_lib/src/common/ccxt_config.rs`）。約定ログから推定した値ではない。
+- `back_test(market_order_price_slip=5)`、`back_test_multi(market_order_price_slip={"BTC/JPY": 5})`、`dry_run_multi`、`Study` の引数で変えられる。負の値と、`markets` にない名前はエラー。
+- 使った値は実行記録の `markets[].market_order_price_slip` に残る。違う値は別の設定と数え、`compare_runs` は `costs` が違うと答える。
+
+該当するコードは `calc_dummy_execute_price_by_slip`（`session.rs`）と `execute_simulated_tick`（`session/simulation.rs`）。
+
+## 指値（maker）
+
+`OrderList::consume_trade`（`modules/rbot_session/src/orderlist.rs`）。slip は使わない。
+
+| 注文 | 約定する条件 | 価格 |
+|---|---|---|
+| 買い指値 | **売り**の約定が、指値より**安い**価格で出たとき | 指値 |
+| 売り指値 | **買い**の約定が、指値より**高い**価格で出たとき | 指値 |
+
+- 指値と同じ価格の約定では約定しない。待ち行列の順番が分からないため。
+- 約定量は、その約定の数量まで。有利な価格の注文から順に割り当て、残りは次の約定を待つ。
+- 手数料は `maker_fee`、成行は `taker_fee`。
+- `back_test` では、注文の結果を反映する約定は指値を約定させない。一度に反映するのは注文1回分。
+- 市場の気配を越える指値（すぐ約定する価格の指値）も、同じ条件で約定を待ち、maker として扱う。
+
+## 再現しないもの
+
+板の厚み、指値の待ち行列、自分の注文による価格への影響。注文量が普段の約定量より大きい戦略では、slip を広げて結果の変わり方を確かめる。

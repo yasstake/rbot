@@ -190,8 +190,13 @@ impl Runner {
     /// - `on_account_update(session, account)`
     /// - `on_backtest_trade(trade)`: every trade with its original ID, including the warm-up
     ///
-    /// Orders are simulated from trades, without latency. Not reproduced: order book depth,
-    /// queue position, market impact, funding, borrowing and rejected balances.
+    /// Orders are simulated from trades, without latency. A market order fills in full. Its price
+    /// is the last trade of its own side (one `price_unit` off a later trade of the other side
+    /// that crossed it), made worse by `market_order_price_slip`: an amount of price, not a rate.
+    /// None means that of the market catalog, two price steps. A limit order fills at its own
+    /// price when a trade of the other side goes through it (a trade at that very price is not
+    /// enough), up to the size of the trade. Not reproduced: order book depth, queue position,
+    /// market impact, funding, borrowing and rejected balances.
     ///
     /// `execute_time` stops after that many seconds of data (0: no limit). `log_file` saves the
     /// session log, and an existing one is renamed, not overwritten. `catalog_version` fails if the embedded market catalog is another one.
@@ -205,7 +210,7 @@ impl Runner {
     /// Every run is kept in the data folder unless `record=False`, with your `note`, so that
     /// `rbot.runs` can count how many settings were tried on the same data. The more were
     /// tried, the more likely the best result is luck. `rbot.Study` manages such a search.
-    #[pyo3(signature = (*, exchange, market, agent, start_time=0, end_time=0, execute_time=0, verbose=false, log_memory=true, log_file=None, catalog_version=None, evaluate_from=0, record=true, note=None))]
+    #[pyo3(signature = (*, exchange, market, agent, start_time=0, end_time=0, execute_time=0, verbose=false, log_memory=true, log_file=None, catalog_version=None, evaluate_from=0, record=true, note=None, market_order_price_slip=None))]
     pub fn back_test(
         &mut self,
         exchange: &Bound<PyAny>,
@@ -221,6 +226,7 @@ impl Runner {
         evaluate_from: MicroSec,
         record: bool,
         note: Option<String>,
+        market_order_price_slip: Option<Decimal>,
     ) -> anyhow::Result<Py<Session>> {
         if let Some(expected) = catalog_version {
             let actual = rbot_lib::common::catalog_version();
@@ -234,6 +240,9 @@ impl Runner {
         self.update_agent_info(agent)?;
         self.check_requirements(exchange, agent, false, true)?;
         self.record = record::Record::new(record, note);
+        if let Some(slip) = market_order_price_slip {
+            self.record.set_price_slips([(self.agent_id.clone(), slip)])?;
+        }
         self.record.set_period(start_time, end_time, evaluate_from)?;
         let missing = missing::check_period(market, start_time, end_time, execute_time)?;
         self.record.add_stored(market, start_time, end_time, missing);
@@ -289,13 +298,15 @@ impl Runner {
     /// if `cap_to_trade_volume`. `max_price_age_sec` rejects new orders with `ValueError` on a
     /// market whose last trade is older (0: off). See also `session.price_age_sec`.
     /// Set `order_latency_ms=0, cap_to_trade_volume=False` for the fills of `back_test`.
+    /// `market_order_price_slip={name: amount}` replaces the amount of price by which market
+    /// orders of that market fill worse than the trade. Other markets keep that of the catalog.
     ///
     /// `log_file` saves one log for each market: "run.log" becomes "run-<name>.log". Each session
     /// has its own `run_info`. See `back_test` for it and for `evaluate_from`, `record` and `note`.
     ///
     /// Not reproduced: order book depth, queue position, market impact, rejected balances,
     /// transfers between exchanges, funding, borrowing and currency conversion.
-    #[pyo3(signature = (*, markets, agent, start_time, end_time, execute_time=0, verbose=false, log_memory=true, order_latency_ms=100, cap_to_trade_volume=true, max_price_age_sec=0.0, catalog_version=None, log_file=None, evaluate_from=0, record=true, note=None))]
+    #[pyo3(signature = (*, markets, agent, start_time, end_time, execute_time=0, verbose=false, log_memory=true, order_latency_ms=100, cap_to_trade_volume=true, max_price_age_sec=0.0, catalog_version=None, log_file=None, evaluate_from=0, record=true, note=None, market_order_price_slip=None))]
     #[allow(clippy::too_many_arguments)]
     pub fn back_test_multi(
         &mut self,
@@ -314,6 +325,7 @@ impl Runner {
         evaluate_from: MicroSec,
         record: bool,
         note: Option<String>,
+        market_order_price_slip: Option<std::collections::BTreeMap<String, Decimal>>,
     ) -> anyhow::Result<Py<pyo3::types::PyDict>> {
         if let Some(expected) = catalog_version {
             let actual = rbot_lib::common::catalog_version();
@@ -321,6 +333,7 @@ impl Runner {
         }
         let simulation = multi::simulation(order_latency_ms, cap_to_trade_volume, max_price_age_sec)?;
         self.record = record::Record::new(record, note);
+        self.record.set_price_slips(market_order_price_slip.unwrap_or_default())?;
         self.record.set_period(start_time, end_time, evaluate_from)?;
         self.run_multi(markets, agent, start_time, end_time, execute_time, verbose, log_memory, log_file, simulation)
     }
@@ -347,9 +360,9 @@ impl Runner {
     /// - While a market is disconnected `session.stream_ready` is False and new orders raise
     ///   `ValueError`. Trades missed then cannot fill orders.
     ///
-    /// `log_file`, `record` and `note` are those of `back_test_multi`.
+    /// `log_file`, `record`, `note` and `market_order_price_slip` are those of `back_test_multi`.
     /// `runner.feed_stats` then tells the delay, late trades and outages of each market.
-    #[pyo3(signature = (*, markets, agent, execute_time=0, order_latency_ms=100, cap_to_trade_volume=true, max_price_age_sec=0.0, clock_delay_ms=500, no_download=false, verbose=true, log_memory=true, log_file=None, record=true, note=None))]
+    #[pyo3(signature = (*, markets, agent, execute_time=0, order_latency_ms=100, cap_to_trade_volume=true, max_price_age_sec=0.0, clock_delay_ms=500, no_download=false, verbose=true, log_memory=true, log_file=None, record=true, note=None, market_order_price_slip=None))]
     #[allow(clippy::too_many_arguments)]
     pub fn dry_run_multi(
         &mut self,
@@ -366,11 +379,13 @@ impl Runner {
         log_file: Option<String>,
         record: bool,
         note: Option<String>,
+        market_order_price_slip: Option<std::collections::BTreeMap<String, Decimal>>,
     ) -> anyhow::Result<Py<pyo3::types::PyDict>> {
         anyhow::ensure!(0 <= execute_time, "execute_time must be 0 (no limit) or positive");
         anyhow::ensure!((0..=60_000).contains(&clock_delay_ms), "clock_delay_ms must be between 0 and 60000");
         let simulation = multi::simulation(order_latency_ms, cap_to_trade_volume, max_price_age_sec)?;
         self.record = record::Record::new(record, note);
+        self.record.set_price_slips(market_order_price_slip.unwrap_or_default())?;
         self.run_multi_live(markets, agent, execute_time, verbose, log_memory, log_file, no_download,
             clock_delay_ms * 1000, order_latency_ms * 1000, simulation)
     }
@@ -769,6 +784,7 @@ impl Runner {
                 Some(&session_name),
                 log_memory,
             )?;
+            self.record.apply_price_slip(&session_name, &mut session);
 
             if let Some(log_file) = log_file {
                 // Never trade without the record the user asked for.
