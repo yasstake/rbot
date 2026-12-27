@@ -19,7 +19,6 @@ in another way, and it stops mistakes, not intent. The same goes for approvals: 
 """
 import json
 import math
-import time
 from datetime import datetime, timezone
 from decimal import Decimal
 from statistics import NormalDist, mean, stdev
@@ -333,9 +332,11 @@ class Study:
 
     def _reserve(self, db, kind, agent, proposal):
         # Never an ID that was used before: a run whose reservation is gone must not remove that of another.
-        last = db.execute("SELECT coalesce(max(id), 0) FROM running").fetchone()[0]
+        # So the last one is kept apart. Reservations of earlier versions can have higher IDs.
+        db.execute("UPDATE last_place SET id=1+max(id, (SELECT coalesce(max(id), 0) FROM running))")
+        place = db.execute("SELECT id FROM last_place").fetchone()[0]
         return db.execute("INSERT INTO running(id, study, started_at, kind, setting, proposal) VALUES(?,?,?,?,?,?)", (
-            max(time.time_ns(), last + 1), self.name, _now(), kind, _setting(describe_agent(agent)), proposal)).lastrowid
+            place, self.name, _now(), kind, _setting(describe_agent(agent)), proposal)).lastrowid
 
     def _reserved(self, place, holdout, completed, *run):
         """Back test, and give the reservation back if that fails. It stays if the process is killed,

@@ -670,6 +670,15 @@ class RunsTest(unittest.TestCase):
             with self.assertRaises(KeyError):
                 s.final(Calls(other_final), "yes")
         self.assertEqual([r["kind"] for r in s.report()["unfinished"]], ["run"])
+        places = []
+        for old in (None, 10 ** 18, None):
+            with runs._open(write=True) as db:
+                if old:  # left by an earlier version
+                    db.execute("INSERT INTO running(id, study) VALUES(?, 'other')", (old,))
+                places.append(s._reserve(db, "run", Calls(low=104), number))
+                db.execute("DELETE FROM running")
+        self.assertEqual(places[1:], [10 ** 18 + 1, 10 ** 18 + 2])
+        self.assertLess(places[0], 100)  # no clock, which can go back
 
     def test_a_refused_run_leaves_the_log_alone(self):
         self.new_study()

@@ -25,6 +25,8 @@ CREATE TABLE IF NOT EXISTS proposals(id INTEGER PRIMARY KEY, study TEXT, created
     user_words TEXT, body TEXT);
 CREATE TABLE IF NOT EXISTS running(id INTEGER PRIMARY KEY, study TEXT, started_at TEXT, kind TEXT, setting TEXT,
     proposal INTEGER);
+CREATE TABLE IF NOT EXISTS last_place(one INTEGER PRIMARY KEY CHECK(one=1), id INTEGER);
+INSERT OR IGNORE INTO last_place VALUES(1, 0);
 """
 #: Seconds to wait while another process writes.
 TIMEOUT = 10
