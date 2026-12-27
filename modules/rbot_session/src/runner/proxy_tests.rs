@@ -16,7 +16,7 @@ fn config() -> MarketConfig {
 }
 
 /// The other process: an agent that knows the market only from the proxy.
-fn client(py: Python) {
+fn client(py: Python, production: bool) {
     let mock = PyModule::from_code(py, c"
 production = False
 class Agent:
@@ -28,8 +28,17 @@ class Agent:
 agent = Agent()
 ", c"client.py", c"proxy_client").unwrap();
     mock.setattr("config", config()).unwrap();
+    mock.setattr("production", production).unwrap();
     let agent = mock.getattr("agent").unwrap();
-    Runner::new().dry_run(&mock, &mock, &agent, true, 1, false, None, true, true, false, None).unwrap();
+    let result = Runner::new().dry_run(&mock, &mock, &agent, true, 1, false, None, true, true, false, None);
+    if production {
+        // The proxy relays the test net.
+        let error = result.unwrap_err().to_string();
+        assert!(error.contains("start_proxy relays the test net"), "{error}");
+        assert_eq!(agent.getattr("ticks").unwrap().extract::<i64>().unwrap(), 0);
+        return;
+    }
+    result.unwrap();
     assert!(3 < agent.getattr("ticks").unwrap().extract::<i64>().unwrap());
     // The best offer of the order book, not the price of the trades.
     assert_eq!(agent.getattr("price").unwrap().extract::<Decimal>().unwrap(), dec!(101));
@@ -41,8 +50,8 @@ fn a_proxy_feeds_another_process_until_ctrl_c() {
     in_own_process!();
     Python::initialize();
     Python::attach(|py| {
-        if std::env::var_os(CLIENT).is_some() {
-            return client(py);
+        if let Some(production) = std::env::var_os(CLIENT) {
+            return client(py, production == "true");
         }
         // Away from a proxy that the user runs.
         let port = std::net::UdpSocket::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
@@ -54,7 +63,7 @@ fn a_proxy_feeds_another_process_until_ctrl_c() {
         drop(taken);
 
         let config = config();
-        let mut book = OrderBook::new(&config, 10);
+        let mut book = OrderBook::with_environment(&config, 10, Some(false));
         let mut snapshot = BoardTransfer::new();
         snapshot.insert_bid(&(dec!(99), dec!(5)));
         snapshot.insert_ask(&(dec!(101), dec!(5)));
@@ -65,6 +74,8 @@ fn a_proxy_feeds_another_process_until_ctrl_c() {
                 exchange: config.exchange_name.clone(),
                 category: config.trade_category.clone(),
                 symbol: config.trade_symbol.clone(),
+                production: Some(false),
+                source: 0,
                 msg: MarketMessage::Trade(trade),
             }).unwrap();
             // Faster than the check for Ctrl-C.
@@ -74,23 +85,28 @@ fn a_proxy_feeds_another_process_until_ctrl_c() {
         py.run(c"import signal; signal.signal(signal.SIGINT, signal.default_int_handler)", None, None).unwrap();
         let name = "runner::proxy_tests::a_proxy_feeds_another_process_until_ctrl_c";
         let other = std::thread::spawn(move || {
-            let mut child = std::process::Command::new(std::env::current_exe().unwrap())
-                .args(["--exact", name, "--nocapture"]).env(CLIENT, "1")
+            let start = |production: &str| std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", name, "--nocapture"]).env(CLIENT, production)
                 .stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).spawn().unwrap();
+            let mut children = [start("false"), start("true")];
             let end = Instant::now() + Duration::from_secs(20);
-            while child.try_wait().unwrap().is_none() && Instant::now() < end {
+            while children.iter_mut().any(|child| child.try_wait().unwrap().is_none()) && Instant::now() < end {
                 std::thread::sleep(Duration::from_millis(50));
             }
-            let _ = child.kill(); // without trades it waits forever
-            let output = child.wait_with_output().unwrap();
+            let outputs = children.map(|mut child| {
+                let _ = child.kill(); // without trades it waits forever
+                child.wait_with_output().unwrap()
+            });
             // Needs the GIL, which the proxy must let go. On Windows os.kill would end the process.
             Python::attach(|py| py.run(c"import signal; signal.raise_signal(signal.SIGINT)", None, None)).unwrap();
-            output
+            outputs
         });
         let error = Runner::new().start_proxy(py).unwrap_err();
         let interrupted = error.downcast_ref::<PyErr>().is_some_and(|e| e.is_instance_of::<pyo3::exceptions::PyKeyboardInterrupt>(py));
-        let output = py.detach(|| other.join().unwrap());
-        assert!(output.status.success(), "{}\n{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
+        let outputs = py.detach(|| other.join().unwrap());
+        for output in &outputs {
+            assert!(output.status.success(), "{}\n{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
+        }
         assert!(interrupted, "{error}");
         std::net::TcpListener::bind(BOARD_ADDRESS).expect("the order book server ended with the proxy");
     });

@@ -36,6 +36,10 @@ impl LiveDepth {
         }
     }
 
+    pub(crate) fn production(&self) -> Option<bool> {
+        self.book.read().unwrap().production()
+    }
+
     pub(crate) fn take_trades(&mut self) -> Vec<Trade> {
         std::mem::take(&mut self.trades)
     }

@@ -84,10 +84,6 @@ impl OrderBookList {
         self.books.insert(path.clone(), book);
     }
 
-    pub fn unregister(&mut self, key: &String) {
-        self.books.remove(key);
-    }
-
     pub fn list(&self) -> Vec<String> {
         self.books.keys().map(|s| s.to_string()).collect()
     }
@@ -477,6 +473,11 @@ impl OrderBook {
         }
     }
 
+    /// Main net or test net, if known.
+    pub fn production(&self) -> Option<bool> {
+        self.board.lock().unwrap().production
+    }
+
     pub fn get_first_update_id(&self) -> u64 {
         self.board.lock().unwrap().first_update_id
     }
@@ -664,24 +665,6 @@ impl OrderBook {
         }
 
         Ok(orders)
-    }
-}
-
-impl Drop for OrderBook {
-    fn drop(&mut self) {
-        let count = Arc::strong_count(&self.board);
-        log::debug!("drop orderbook: {}", count);
-
-        if count <= 1 {
-            ALL_BOARD
-                .lock()
-                .unwrap()
-                .unregister(&OrderBookList::make_path_from_str(
-                    &self.exchage,
-                    &self.category,
-                    &self.symbol,
-                ));
-        }
     }
 }
 

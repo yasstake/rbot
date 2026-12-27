@@ -1,5 +1,7 @@
 use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4};
 use std::str::FromStr;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
 
 use futures::Stream;
 
@@ -22,6 +24,12 @@ pub struct BroadcastMessage {
     pub exchange: String,
     pub category: String,
     pub symbol: String,
+    /// Main net or test net. Both use the same names. None: the sender did not say.
+    #[serde(default)]
+    pub production: Option<bool>,
+    /// The `start_proxy` that relayed this, 0 inside one process.
+    #[serde(default)]
+    pub source: u64,
     pub msg: MarketMessage,
 }
 
@@ -36,6 +44,15 @@ impl BroadcastMessage {
 impl From<BroadcastMessage> for MarketMessage {
     fn from(val: BroadcastMessage) -> Self {
         val.msg
+    }
+}
+
+/// For messages to the user.
+pub fn environment(production: Option<bool>) -> &'static str {
+    match production {
+        Some(true) => "the main net (production=True)",
+        Some(false) => "the test net (production=False)",
+        None => "an unknown environment (is it another version of rbot?)",
     }
 }
 
@@ -109,6 +126,8 @@ impl UdpSender {
             exchange,
             category,
             symbol,
+            production: None,
+            source: 0,
             msg: message.clone(),
         };
 
@@ -263,11 +282,16 @@ impl UdpReceiver {
         Ok(market_message)
     }
 
+    /// Messages of one market in one environment. A message of the other environment ends the
+    /// channel with an `ErrorMessage`, because it would go on as if it were the same market.
+    /// `source` always holds the proxy of the newest message, 0 before the first.
     pub fn open_channel(
         exchange: &str,
         category: &str,
         symbol: &str,
         agent_id: &str,
+        production: bool,
+        source: Arc<AtomicU64>,
     ) -> anyhow::Result<Receiver<MarketMessage>> {
         let exchange = exchange.to_string();
         let category = category.to_string();
@@ -289,6 +313,16 @@ impl UdpReceiver {
             };
 
             if msg.filter(&exchange, &category, &symbol) {
+                if msg.production != Some(production) {
+                    let _ = tx.send(MarketMessage::ErrorMessage(format!(
+                        "start_proxy relays {} of {exchange} {symbol}, but this run needs {}",
+                        environment(msg.production), environment(Some(production)))));
+                    break;
+                }
+                let old = source.swap(msg.source, Ordering::Relaxed);
+                if old != 0 && old != msg.source {
+                    log::warn!("another start_proxy relays {exchange} {symbol} now. Trades in between are missing");
+                }
                 let market_message = msg.msg.clone();
 
                 match market_message {
@@ -365,6 +399,41 @@ mod test_udp {
         }
     }
 
+    #[test]
+    fn a_channel_goes_on_with_a_new_proxy_but_not_with_another_environment() {
+        use super::BroadcastMessage;
+        use crate::common::MarketMessage;
+        use std::sync::atomic::{AtomicU64, Ordering};
+        use std::{sync::Arc, time::Duration};
+
+        let wait = Duration::from_secs(5);
+        for (i, wrong) in [Some(false), None].into_iter().enumerate() {
+            // Other tests send to the same port.
+            let exchange = format!("ENV{i}-{}", std::process::id());
+            let source = Arc::new(AtomicU64::new(0));
+            let channel = super::UdpReceiver::open_channel(&exchange, "spot", "A", "", true, source.clone()).unwrap();
+            let sender = super::UdpSender::open();
+            let send = |production, source, text: &str| sender.send_message(&BroadcastMessage {
+                exchange: exchange.clone(), category: "spot".into(), symbol: "A".into(),
+                production, source, msg: MarketMessage::make_message(text),
+            }).unwrap();
+            for proxy in [1, 2] {
+                send(Some(true), proxy, "ok");
+                assert_eq!(channel.recv_timeout(wait).unwrap(), MarketMessage::make_message("ok"));
+                assert_eq!(source.load(Ordering::Relaxed), proxy);
+            }
+            send(wrong, 3, "wrong");
+            send(Some(true), 2, "late");
+            let MarketMessage::ErrorMessage(error) = channel.recv_timeout(wait).unwrap() else { panic!() };
+            assert!(error.contains(super::environment(wrong)), "{error}");
+            assert!(channel.recv_timeout(wait).is_err(), "nothing follows the error");
+            assert_eq!(source.load(Ordering::Relaxed), 2);
+        }
+        // What versions without the marks send.
+        let old = r#"{"exchange":"a","category":"b","symbol":"c","msg":{"Message":"x"}}"#;
+        assert_eq!(serde_json::from_str::<BroadcastMessage>(old).unwrap().production, None);
+    }
+
     #[tokio::test]
     async fn receive_test3() {
         init_debug_log();
@@ -399,7 +468,7 @@ mod test_udp {
     async fn test_open_channel() -> anyhow::Result<()> {
         init_debug_log();
 
-        let receiver = super::UdpReceiver::open_channel("EXA", "linear", "BCTUSD", "AGENTID")?;
+        let receiver = super::UdpReceiver::open_channel("EXA", "linear", "BCTUSD", "AGENTID", true, Default::default())?;
 
         spawn(async move {
             for i in 0..10 {

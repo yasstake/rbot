@@ -207,6 +207,8 @@ def on_tick(session, *args): pass
                 exchange: exchange.clone(),
                 category: category.clone(),
                 symbol: symbol.clone(),
+                production: None,
+                source: 0,
                 msg: MarketMessage::Trade(Trade::new(SEC(100), OrderSide::Sell, dec!(100), dec!(1),
                     LogStatus::UnFix, "1")),
             }).unwrap();

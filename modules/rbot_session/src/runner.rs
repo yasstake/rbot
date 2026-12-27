@@ -1,6 +1,7 @@
 // Copyright(c) 2022-2024. yasstake. All rights reserved.
 
 use crossbeam_channel::{Receiver, RecvTimeoutError};
+use std::sync::{atomic::AtomicU64, Arc};
 use std::time::{Duration, Instant};
 use pyo3::{
     pyclass, pymethods,
@@ -111,6 +112,8 @@ pub struct Runner {
 
     feed_stats: std::collections::BTreeMap<String, multi::FeedStats>,
     record: record::Record,
+    /// The `start_proxy` that sent the newest trade.
+    relay_source: Arc<AtomicU64>,
 }
 
 #[pymethods]
@@ -149,6 +152,7 @@ impl Runner {
             symbol: "".to_string(),
             feed_stats: Default::default(),
             record: Default::default(),
+            relay_source: Default::default(),
         }
     }
 
@@ -439,8 +443,7 @@ impl Runner {
         let agent_id = self.agent_id.clone();
 
         if client {
-            let receiver =
-                UdpReceiver::open_channel(&exchange_name, &category, &symbol, &agent_id)?;
+            let receiver = self.open_relay(exchange)?;
 
             self.run(
                 exchange,
@@ -506,8 +509,7 @@ impl Runner {
 
         if client {
             Session::require_streams(exchange, market)?;
-            let receiver =
-                UdpReceiver::open_channel(&exchange_name, &category, &symbol, &agent_id)?;
+            let receiver = self.open_relay(exchange)?;
 
             self.run(
                 exchange,
@@ -541,11 +543,16 @@ impl Runner {
     ///
     /// Order books are served on 127.0.0.1:8080. It is an error if that port is taken, for
     /// example by another `start_proxy`, and then nothing is relayed.
+    ///
+    /// A receiver whose `production` differs from the relayed market ends with an error. Use the
+    /// same version of rbot on both sides.
     pub fn start_proxy(&mut self, py: Python) -> anyhow::Result<()> {
         self.execute_mode = ExecuteMode::Real;
 
+        // The time tells proxies apart, because only one can hold the port at a time.
+        let source = NOW() as u64;
         // Before the first trade is sent: two proxies would send every trade twice.
-        let boards = BoardServer::start(BOARD_ADDRESS)?;
+        let boards = BoardServer::start(BOARD_ADDRESS, source)?;
         let receiver = MARKET_HUB.subscribe_all()?;
         let sender = UdpSender::open();
 
@@ -557,9 +564,12 @@ impl Runner {
                 let checked = Instant::now();
                 while let Some(wait) = STREAM_CHECK.checked_sub(checked.elapsed()) {
                     match receiver.recv_timeout(wait) {
-                        Ok(message) => if let Err(e) = sender.send_message(&message) {
-                            log::warn!("Failed to send message: {e}: {message:?}");
-                        },
+                        Ok(mut message) => {
+                            message.source = source;
+                            if let Err(e) = sender.send_message(&message) {
+                                log::warn!("Failed to send message: {e}: {message:?}");
+                            }
+                        }
                         Err(RecvTimeoutError::Timeout) => break,
                         Err(e) => return Err(e),
                     }
@@ -576,6 +586,14 @@ const MAX_WARMUP_STEPS: i64 = 500;
 const STREAM_CHECK: Duration = Duration::from_secs(1);
 
 impl Runner {
+    /// The trades that `start_proxy` sends from another process.
+    fn open_relay(&mut self, exchange: &Bound<PyAny>) -> anyhow::Result<Receiver<MarketMessage>> {
+        let production = exchange.getattr("production")?.extract()?;
+        self.relay_source = Default::default();
+        UdpReceiver::open_channel(&self.exchange_name, &self.category, &self.symbol, &self.agent_id,
+            production, self.relay_source.clone())
+    }
+
     pub fn agent_id(&self) -> String {
         "".to_string()
     }
@@ -798,6 +816,7 @@ impl Runner {
                 Some(&session_name),
                 log_memory,
             )?;
+            session.relay_source = self.relay_source.clone();
             self.record.apply_price_slip(&session_name, &mut session);
 
             if let Some(log_file) = log_file {
@@ -1000,6 +1019,7 @@ impl Runner {
                     },
                 };
                 match event {
+                    Ok(MarketMessage::ErrorMessage(e)) => anyhow::bail!("market data stream ended: {e}"),
                     Ok(message) => return Ok(Some(message)),
                     Err(RecvTimeoutError::Disconnected) => {
                         anyhow::bail!("market data stream closed unexpectedly")

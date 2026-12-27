@@ -6,6 +6,7 @@ mod performance;
 mod recovery;
 mod simulation;
 pub(crate) use simulation::Simulation;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 use std::{collections::VecDeque, sync::Arc};
 
@@ -120,6 +121,8 @@ pub struct Session {
     dummy_q: Mutex<VecDeque<Vec<Order>>>,
 
     client_mode: bool,
+    /// The `start_proxy` that sent the newest trade, 0 if none did.
+    pub(crate) relay_source: Arc<AtomicU64>,
 
     market_buy_count: i64,
     market_sell_count: i64,
@@ -133,6 +136,12 @@ pub struct Session {
 
 #[pymethods]
 impl Session {
+    /// The environment of another market is not checked, because only this one's is known.
+    fn relayed_board(&self, config: &MarketConfig) -> anyhow::Result<rbot_lib::common::OrderBook> {
+        let own = OrderBookList::make_path(config) == OrderBookList::make_path(&self.market_config);
+        get_rest_orderbook(config, own.then_some(self.production), self.relay_source.load(Ordering::Relaxed))
+    }
+
     #[getter]
     pub fn get_catalog_version(&self) -> &'static str {
         rbot_lib::common::catalog_version()
@@ -234,6 +243,7 @@ impl Session {
             performance: Default::default(),
         
             client_mode,
+            relay_source: Default::default(),
 
             log: Logger::new(log_memory),
         };
@@ -373,7 +383,7 @@ impl Session {
         };
 
         let orderbook = if self.client_mode {
-            get_rest_orderbook(board_config)?
+            self.relayed_board(board_config)?
         } else {
             let path = OrderBookList::make_path(board_config);
             get_orderbook(&path)?
@@ -627,7 +637,7 @@ impl Session {
         self.market_config.check_size(order_side, size)
             .map_err(|e| rbot_lib::common::OrderValidationError::new_err(e.to_string()))?;
         let mut orderbook = if self.client_mode {
-            get_rest_orderbook(&self.market_config)?
+            self.relayed_board(&self.market_config)?
         } else {
             let path = OrderBookList::make_path(&self.market_config);
             get_orderbook(&path)?
