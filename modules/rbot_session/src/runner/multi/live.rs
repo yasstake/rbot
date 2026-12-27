@@ -403,7 +403,7 @@ agent = Agent()")).unwrap();
         -> (Runner, anyhow::Result<Py<PyDict>>)
     {
         let mut runner = Runner::new();
-        let result = runner.dry_run_multi(markets, agent, sec, latency, true, 0.0, delay, true, false, true, None, false, None);
+        let result = runner.dry_run_multi(markets, agent, sec, latency, true, 0.0, delay, true, false, true, None, false, None, None);
         (runner, result)
     }
 

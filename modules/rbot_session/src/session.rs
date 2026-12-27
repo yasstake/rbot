@@ -663,6 +663,7 @@ impl Session {
             return Err(rbot_lib::common::OrderValidationError::new_err("no reference price: no trade of this side yet"));
         }
         let execute_price = self.calc_dummy_execute_price_by_slip(order_side);
+        self.check_fill_price(execute_price).map_err(rbot_lib::common::OrderValidationError::new_err)?;
         self.market_config.validate_market_order(&side, size, execute_price)?;
         self.check_feed()?;
         let local_id = self.new_order_id();

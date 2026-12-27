@@ -155,6 +155,7 @@ class RunsTest(unittest.TestCase):
         self.assertEqual((info["mode"], info["note"], info["agent"]["name"]), ("back_test", "first", "Swing"))
         self.assertEqual(info["agent"]["params"], dict(low=101, size=1, flip=False))
         self.assertEqual(info["agent"]["file"], "test_runs.py")
+        self.assertEqual(set(info["environment"]), {"rbot", "python", "catalog"})  # nothing about the computer
         self.assertEqual(len(info["agent"]["git"]["commit"]) if info["agent"]["git"] else 40, 40)
         self.assertEqual(info["period"], [START, START + 2 * DAY])
         market, = info["markets"]
@@ -172,6 +173,86 @@ class RunsTest(unittest.TestCase):
         kept = runs.get_run(info["run_id"])
         self.assertEqual(kept["result"]["markets"]["SOL/USDC:USDC"]["daily"], result["daily"])
         self.assertEqual(runs.list_runs()[0]["run_id"], info["run_id"])
+
+    def test_every_own_file_of_a_strategy_counts(self):
+        source = {
+            "bot.py": "import json, orders, pkg.tools, polars\nfrom signals import breakout\n"
+                      "class Bot:\n    params = dict(n=3)\n    def on_tick(self, s, side, price, size):\n"
+                      "        import lazy\n        return breakout(price), orders.buy(), pkg.tools.f(), lazy.X\n",
+            "signals.py": "def breakout(p): return p\ndef unused(): return 1\n",
+            "orders.py": "import importlib, deep\nimportlib.import_module('named')\ndef buy(): return deep.X\n",
+            "deep.py": "X = 1\n", "lazy.py": "import missing_library\nX = 1\n", "named.py": "import bot\nX = 1\n",
+            "pkg/__init__.py": "X = 1\n", "pkg/tools.py": "from . import near\nfrom .sub.far import X\ndef f(): return X\n",
+            "pkg/near.py": "X = 1\n", "pkg/sub/far.py": "from ..near import X\n", "other.py": "X = 1\n"}
+        script = ("import sys, json; sys.path.insert(0, sys.argv[1])\nimport bot, rbot\n"
+                  "about = rbot.describe_agent(bot.Bot())\n"
+                  "print('lazy' in sys.modules, json.dumps(about), sep='\\n')")
+
+        def start(change=None, text=""):
+            folder = Path(tempfile.mkdtemp(dir=self.root))
+            for name, body in source.items():
+                (folder / name).parent.mkdir(parents=True, exist_ok=True)
+                (folder / name).write_text(body + (text if name == change else ""))
+            return folder, subprocess.Popen([sys.executable, "-I", "-c", script, str(folder)], stdout=subprocess.PIPE,
+                                            stderr=subprocess.DEVNULL, text=True)
+
+        def read(started):
+            folder, process = started
+            loaded, about = process.communicate(timeout=60)[0].splitlines()[-2:]
+            self.assertEqual(loaded, "False")  # describing imports nothing
+            self.assertNotIn(folder.name, about)
+            return json.loads(about)
+
+        base = read(start())
+        self.assertEqual(set(base["files"]), {*source} - {"other.py"})
+        self.assertEqual((base["not_compared"], base["file"]), ([], "bot.py"))
+        cases = [(name, "Y = 2\n") for name in source] + [("deep.py", "# a comment\n"),
+                                                           ("deep.py", "import importlib\ndef g(x): importlib.import_module(x)\n")]
+        found = []
+        for i in range(0, len(cases), 4):
+            found += [read(p) for p in [start(*case) for case in cases[i:i + 4]]]
+        for (name, text), about in zip(cases, found):
+            with self.subTest(name=name, text=text):
+                # Unused lines of the agent's own file do not count, the period may be there.
+                same = name in ("bot.py", "other.py") or text.startswith("#")
+                self.assertEqual(about["code_sha256"] == base["code_sha256"], same)
+                self.assertEqual({k for k in base["files"] if base["files"][k] != about["files"][k]}, {name} - {"other.py"})
+        self.assertEqual(found[-1]["not_compared"], ["import_module in deep.py"])
+
+    def test_modules_imported_by_a_call_count_or_are_named(self):
+        script = ("import sys, json; sys.path.insert(0, sys.argv[1])\nimport rbot, pkg.bot, strategy\n"
+                  "print(json.dumps([rbot.describe_agent(m.Bot()) for m in (strategy, pkg.bot)]))")
+
+        def start(call, x):
+            folder = Path(tempfile.mkdtemp(dir=self.root))
+            (folder / "pkg").mkdir()
+            body = ("import importlib\nfrom importlib import import_module as load\nBASE = 'pkg'\n"
+                    "class Bot:\n    def on_tick(self, *args): return %s.X\n" % call)
+            for name, text in {"strategy.py": body, "pkg/__init__.py": "", "pkg/bot.py": body,
+                               "pkg/signal.py": "X = %d\n" % x}.items():
+                (folder / name).write_text(text)
+            return subprocess.Popen([sys.executable, "-I", "-c", script, str(folder)], stdout=subprocess.PIPE,
+                                    stderr=subprocess.DEVNULL, text=True)
+
+        named = ["import_module in strategy.py"], ["import_module in pkg/bot.py"]
+        clear = [], []
+        cases = [("importlib.import_module('.signal', 'pkg')", clear), ("load('.signal', package='pkg')", clear),
+                 ("load(name='pkg.signal')", clear), ("load('.signal', __package__)", (named[0], [])),
+                 ("load('.signal', BASE)", named), ("load(BASE + '.signal')", named), ("load(*args)", named),
+                 ("__import__('signal', globals(), locals(), [], 1)", named)]
+        for i in range(0, len(cases), 2):
+            started = [(case, [start(case[0], x) for x in (1, 22)]) for case in cases[i:i + 2]]
+            for (call, unclear), processes in started:
+                old, new = [json.loads(p.communicate(timeout=60)[0].splitlines()[-1]) for p in processes]
+                for a, b, expected in zip(old, new, unclear):
+                    with self.subTest(call=call, file=a["file"]):
+                        self.assertEqual(a["not_compared"], expected)
+                        if not expected:
+                            self.assertIn("pkg/signal.py", a["files"])
+                            self.assertNotEqual(a["code_sha256"], b["code_sha256"])
+        cell = {"__name__": "__main__"}
+        exec("import importlib\nclass Bot:\n    def on_tick(self, *args): return importlib.import_module('x')", cell)
+        self.assertEqual(rbot.describe_agent(cell["Bot"]())["not_compared"], ["import_module in Bot.on_tick"])
 
     def test_the_valued_profit_matches_the_fills(self):
         agent = Swing()
@@ -578,6 +659,62 @@ class RunsTest(unittest.TestCase):
         self.assertIn("duplicate_markets", runs.compare_runs(twice, twice)["not_comparable"])
         self.assertEqual(runs.compare_runs(first, first)["not_comparable"], [])
 
+    def test_the_slippage_can_be_chosen_and_is_recorded(self):
+        common = dict(start_time=START)
+
+        def single(**kwargs):
+            with quiet():
+                return Runner().back_test(exchange=self.exchange, market=self.sol, agent=Swing(),
+                                          end_time=START + DAY - 1, **common, **kwargs)
+
+        def multi(**kwargs):
+            with quiet():
+                return Runner().back_test_multi(markets={"SOL": (self.exchange, self.sol), "ETH": (self.exchange, self.eth)},
+                                                agent=Swings(), end_time=START + DAY, **common, **kwargs)
+
+        def seen(session, name="SOL"):
+            market, = [m for m in session.run_info["markets"] if m["name"].startswith(name)]
+            filled = session.log.orders.filter(session.log.orders["status"] == "Filled")
+            return market["market_order_price_slip"], [round(p, 4) for p in filled["execute_price"].to_list()[:2]]
+
+        plain = single()
+        self.assertEqual(seen(plain), ("0.0002", [100.0003, 109.9998]))
+        wide = single(market_order_price_slip=0.5)
+        self.assertEqual(seen(wide), ("0.5", [100.5001, 109.5]))
+        self.assertEqual(seen(single(market_order_price_slip=0))[0], "0")
+        ids = [s.run_info["run_id"] for s in (plain, wide, single(market_order_price_slip=Decimal("0.50")),
+                                              single(market_order_price_slip="0.00020"))]
+        with runs._open() as db:
+            configs = [db.execute("SELECT config FROM runs WHERE run_id=?", (i,)).fetchone()[0] for i in ids]
+        self.assertEqual((configs[0] == configs[3], configs[1] == configs[2], configs[0] == configs[1]), (True, True, False))
+        self.assertEqual(runs.compare_runs(*ids[:2])["not_comparable"], ["costs"])
+        self.assertEqual(seen(single())[0], "0.0002")  # not kept for the next run
+
+        for latency in (0, 100):
+            sessions = multi(market_order_price_slip={"SOL": "0.5"}, order_latency_ms=latency)
+            slips = {name: seen(session, name)[0] for name, session in sessions.items()}
+            self.assertEqual((slips["SOL"], slips["ETH"]), ("0.5", seen(multi()["ETH"], "ETH")[0]))
+            self.assertEqual(seen(sessions["SOL"])[1][1], 109.5)
+        for call, value, error in ((single, -1, "0 or positive"), (multi, {"SOL": -1}, "0 or positive"),
+                                   (multi, {"BTC": 1}, "'BTC', which is not in markets")):
+            with self.assertRaisesRegex(Exception, error):
+                call(market_order_price_slip=value)
+        # A sale at a price of zero or less ends the run instead of entering the profit.
+        for call, value in ((single, 200), (multi, {"SOL": 200})):
+            with self.assertRaisesRegex(ValueError, "market_order_price_slip 200 is not below the price"):
+                call(market_order_price_slip=value)
+
+    def test_a_study_keeps_its_slippage(self):
+        with quiet():
+            result = self.new_study(require_approval=False, market_order_price_slip=0.50).run(Swing())
+        market, = runs.get_run(result["run_ids"][0])["markets"]
+        self.assertEqual(market["market_order_price_slip"], "0.5")
+        self.new_study(require_approval=False, market_order_price_slip=Decimal("0.5"))
+        with self.assertRaisesRegex(ValueError, "another split, market or fill model"):
+            self.new_study(require_approval=False)
+        with self.assertRaisesRegex(ValueError, "unknown arguments: order_latency_ms"):
+            self.new_study(order_latency_ms=1)
+
     def test_runs_of_another_length_or_with_a_missing_parameter(self):
         def run(**kwargs):
             agent = Swings()
@@ -596,6 +733,13 @@ class RunsTest(unittest.TestCase):
         self.assertEqual(runs.compare_runs(base, early)["not_comparable"], ["replayed"])
         compared = runs.compare_runs(base, run(params=dict(limit=None)))
         self.assertEqual((compared["not_comparable"], compared["params"]), ([], dict(limit=dict(candidate=None))))
+        self.assertEqual((compared["same_code"], compared["changed_files"]), (True, []))
+        with runs._open(write=True) as db:
+            db.execute("UPDATE runs SET info=json_set(info, '$.agent.files.\"part.py\"', 'x') WHERE run_id=?", (early,))
+        self.assertEqual(runs.compare_runs(base, early)["changed_files"], ["part.py"])
+        with runs._open(write=True) as db:
+            db.execute("UPDATE runs SET info=json_remove(info, '$.agent.files') WHERE run_id=?", (early,))
+        self.assertIsNone(runs.compare_runs(base, early)["changed_files"])
 
     def test_a_try_is_paid_together_with_its_result(self):
         s = self.new_study()

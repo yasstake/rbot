@@ -70,6 +70,8 @@ pub(super) struct Record {
     start: MicroSec,
     end: MicroSec,
     evaluate_from: MicroSec,
+    /// Slippage of market orders that the user chose, by market. A single market has the name of the agent.
+    price_slips: std::collections::BTreeMap<String, Decimal>,
     /// Time the back test covers, end excluded.
     period: Option<(MicroSec, MicroSec)>,
     /// One for every market.
@@ -118,6 +120,29 @@ impl Record {
                 Value::Null
             }
         });
+    }
+
+    pub(super) fn set_price_slips(&mut self, slips: impl IntoIterator<Item = (String, Decimal)>) -> anyhow::Result<()> {
+        for (name, slip) in slips {
+            anyhow::ensure!(Decimal::ZERO <= slip, "market_order_price_slip must be 0 or positive, got {slip}");
+            self.price_slips.insert(name, slip);
+        }
+        Ok(())
+    }
+
+    /// Before anything is read, so that a misspelled name does not run with the slippage of the catalog.
+    pub(super) fn check_price_slips(&self, markets: &[&str]) -> anyhow::Result<()> {
+        for name in self.price_slips.keys() {
+            anyhow::ensure!(markets.contains(&name.as_str()),
+                "market_order_price_slip has '{name}', which is not in markets ({})", markets.join(", "));
+        }
+        Ok(())
+    }
+
+    pub(super) fn apply_price_slip(&self, market: &str, session: &mut Session) {
+        if let Some(slip) = self.price_slips.get(market) {
+            session.set_market_order_price_slip(*slip);
+        }
     }
 
     /// `back_test` replays every day it touches, up to `execute_time`.

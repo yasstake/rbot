@@ -14,6 +14,7 @@ use polars::prelude::DynamicGroupOptions;
 use polars::prelude::NamedFrom;
 use polars::prelude::Series;
 use polars::prelude::SortMultipleOptions;
+use polars::series::IsSorted;
 
 use polars::lazy::prelude::IntoLazy;
 use polars::lazy::prelude::{col, LazyFrame};
@@ -187,6 +188,53 @@ pub fn select_df(df: &DataFrame, start_time: MicroSec, end_time: MicroSec) -> Da
 }
 */
 
+/// Mark the rows as ordered by time if they are. Selecting a period from a marked frame is a
+/// binary search instead of a scan, and so are its first and last time.
+pub fn mark_time_order(df: &mut DataFrame) -> anyhow::Result<()> {
+    let time = df.column(KEY::timestamp)?.i64()?;
+    if time.is_sorted_flag() == IsSorted::Ascending || time.null_count() != 0 {
+        return Ok(());
+    }
+    let mut last = MicroSec::MIN;
+    let ordered = time.downcast_iter().all(|chunk| {
+        chunk.values().iter().all(|t| {
+            let ordered = last <= *t;
+            last = *t;
+            ordered
+        })
+    });
+    if ordered {
+        let mut time = time.clone();
+        time.set_sorted_flag(IsSorted::Ascending);
+        df.with_column(time.into_column())?;
+    }
+    Ok(())
+}
+
+/// The rows from start_time to end_time (not included, 0 means open) of a frame that is marked as
+/// ordered by time. None if it is not, or if a time is relative to the end.
+fn slice_by_time(df: &DataFrame, start_time: MicroSec, end_time: MicroSec) -> Option<DataFrame> {
+    let time = df.column(KEY::timestamp).ok()?.i64().ok()?;
+    if start_time < 0 || end_time < 0 || time.is_sorted_flag() != IsSorted::Ascending || time.null_count() != 0 {
+        return None;
+    }
+    let rows_before = |limit: MicroSec| {
+        let mut rows = 0;
+        for chunk in time.downcast_iter() {
+            let found = chunk.values().partition_point(|t| *t < limit);
+            rows += found;
+            if found < chunk.len() {
+                break;
+            }
+        }
+        rows
+    };
+    let first = if start_time == 0 { 0 } else { rows_before(start_time) };
+    let end = if end_time == 0 { time.len() } else { rows_before(end_time) };
+
+    Some(df.slice(first as i64, end.saturating_sub(first)))
+}
+
 /// select df with lazy dataframe
 pub fn select_df_lazy(df: &DataFrame, start_time: MicroSec, end_time: MicroSec) -> LazyFrame {
     log::debug!(
@@ -194,6 +242,10 @@ pub fn select_df_lazy(df: &DataFrame, start_time: MicroSec, end_time: MicroSec) 
         time_string(start_time),
         time_string(end_time)
     );
+
+    if let Some(df) = slice_by_time(df, start_time, end_time) {
+        return df.lazy();
+    }
 
     let mut lazy_df = df.clone().lazy();
 
@@ -419,6 +471,67 @@ pub fn ohlcvv_df(
     }
 }
 
+/// The same bars as the query in `ohlcv_from_ohlcvv_df`, without the cost of a query. Strategies ask
+/// for a few bars at every clock. None if a column is not as expected.
+fn merge_bars(df: &DataFrame, time_window: i64) -> Option<DataFrame> {
+    if time_window <= 0 {
+        return None;
+    }
+    let mut df = df.clone();
+    df.rechunk_mut();
+    let time = |key: &str| df.column(key).ok()?.i64().ok()?.cont_slice().ok();
+    let float = |key: &str| df.column(key).ok()?.f64().ok()?.cont_slice().ok();
+    let (timestamp, first, last) = (time(KEY::timestamp)?, time(KEY::start_time)?, time(KEY::end_time)?);
+    let (open, high, low, close) = (float(KEY::open)?, float(KEY::high)?, float(KEY::low)?, float(KEY::close)?);
+    let volume = float(KEY::volume)?;
+    let volumes = df.column(KEY::volume).ok()?.f64().ok()?;
+    let count = df.column(KEY::count).ok()?.u32().ok()?.cont_slice().ok()?;
+
+    let window = SEC(time_window);
+    let mut bars: (Vec<MicroSec>, [Vec<f64>; 5], Vec<u32>) = Default::default();
+    let mut from = 0;
+    while from < timestamp.len() {
+        let start = timestamp[from].div_euclid(window) * window;
+        let rows = timestamp[from..].partition_point(|t| *t < start + window);
+        let (mut a, mut z) = (from, from);
+        let (mut top, mut bottom, mut trades) = (high[from], low[from], count[from]);
+        for i in from + 1..from + rows {
+            // On the same time the first row opens and the last row closes.
+            if first[i] < first[a] {
+                a = i;
+            }
+            if last[i] >= last[z] {
+                z = i;
+            }
+            top = top.max(high[i]);
+            bottom = bottom.min(low[i]);
+            trades += count[i];
+        }
+        let size = match rows {
+            1 => volume[from],
+            2 => volume[from] + volume[from + 1],
+            // The order of additions changes the last digit, so leave it to Polars.
+            _ => volumes.slice(from as i64, rows).sum()?,
+        };
+        bars.0.push(start);
+        for (values, value) in bars.1.iter_mut().zip([open[a], top, bottom, close[z], size]) {
+            values.push(value);
+        }
+        bars.2.push(trades);
+        from += rows;
+    }
+
+    let (timestamp, values, count) = bars;
+    let mut timestamp = Int64Chunked::from_vec(KEY::timestamp.into(), timestamp);
+    timestamp.set_sorted_flag(IsSorted::Ascending);
+    let mut columns = vec![timestamp.into_column()];
+    for (key, values) in [KEY::open, KEY::high, KEY::low, KEY::close, KEY::volume].into_iter().zip(values) {
+        columns.push(Float64Chunked::from_vec(key.into(), values).into_column());
+    }
+    columns.push(UInt32Chunked::from_vec(KEY::count.into(), count).into_column());
+    DataFrame::new_infer_height(columns).ok()
+}
+
 pub fn ohlcv_from_ohlcvv_df(
     df: &DataFrame,
     start_time: MicroSec,
@@ -434,6 +547,10 @@ pub fn ohlcv_from_ohlcvv_df(
     if df.shape().0 == 0 {
         log::debug!("empty ohlc");
         return Ok(make_empty_ohlcv());
+    }
+
+    if let Some(bars) = slice_by_time(df, start_time, end_time).and_then(|df| merge_bars(&df, time_window)) {
+        return Ok(bars);
     }
 
     let option = DynamicGroupOptions {
@@ -734,6 +851,68 @@ use rust_decimal::prelude::ToPrimitive;
 mod test_df {
     use super::*;
     use crate::common::{init_debug_log, DAYS};
+
+    /// Trades in the order of time, several at the same time, with sizes whose sum depends on the
+    /// order of additions, and with minutes without trades.
+    fn many_trades() -> DataFrame {
+        let mut seed = 7_u64;
+        let mut random = |n: u64| {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            (seed >> 33) % n
+        };
+        let mut time = DAYS(20_000);
+        let (mut times, mut sides, mut prices, mut sizes) = (vec![], vec![], vec![], vec![]);
+        for _ in 0..20_000 {
+            time += [0, 0, 1, 900_000, 20_000_000, 200_000_000][random(6) as usize];
+            times.push(time);
+            sides.push(["Buy", "Sell"][random(2) as usize]);
+            prices.push(100.0 + random(1000) as f64 / 7.0);
+            sizes.push(random(100_000) as f64 / 3_333.0);
+        }
+        df![KEY::timestamp => times, KEY::order_side => sides, KEY::price => prices, KEY::size => sizes].unwrap()
+    }
+
+    #[test]
+    fn bars_do_not_depend_on_the_mark() -> anyhow::Result<()> {
+        // An unmarked frame takes the Polars query.
+        let slow_bars = ohlcvv_df(&many_trades(), 0, 0, 60)?;
+        let mut slow_bars = slow_bars;
+        let time = slow_bars.column(KEY::timestamp)?.i64()?.clone();
+        let mut time = Int64Chunked::from_vec(KEY::timestamp.into(), time.into_no_null_iter().collect());
+        time.set_sorted_flag(IsSorted::Not);
+        slow_bars.with_column(time.into_column())?;
+        // Two chunks, as after an update of the cache.
+        let middle = slow_bars.height() as i64 / 2;
+        let mut bars = slow_bars.slice(0, middle as usize).vstack(&slow_bars.slice(middle, usize::MAX))?;
+        mark_time_order(&mut bars)?;
+        assert!(slice_by_time(&slow_bars, 0, 0).is_none());
+        assert!(slice_by_time(&bars, 0, 0).is_some());
+
+        let (first, last) = (start_time_df(&bars).unwrap(), end_time_df(&bars).unwrap());
+        for window in [60, 120, 300, 3600, 86_400, 7 * 86_400] {
+            for (start, end) in [
+                (0, 0), (first, last), (first + 1, last - 1), (first + DAYS(3), first + DAYS(4) + 17), (0, first + DAYS(1)),
+                (last, 0), (last + DAYS(1), last + DAYS(2)), (last, first), (-DAYS(1), 0),
+            ] {
+                let slow = ohlcv_from_ohlcvv_df(&slow_bars, start, end, window)?;
+                let fast = ohlcv_from_ohlcvv_df(&bars, start, end, window)?;
+                assert_eq!(slow.schema(), fast.schema());
+                assert!(slow.equals(&fast), "{window} {start} {end}: {slow} {fast}");
+                assert!(select_df_lazy(&slow_bars, start, end).collect()?
+                    .equals(&select_df_lazy(&bars, start, end).collect()?));
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn unordered_trades_are_not_marked() -> anyhow::Result<()> {
+        let mut trades = df![KEY::timestamp => [3_i64, 1, 2], KEY::price => [1.0, 2.0, 3.0]]?;
+        mark_time_order(&mut trades)?;
+        assert!(slice_by_time(&trades, 1, 3).is_none());
+        assert_eq!(select_df_lazy(&trades, 1, 3).collect()?.height(), 2);
+        Ok(())
+    }
 
     #[test]
     fn test_vap_by_side() -> anyhow::Result<()> {

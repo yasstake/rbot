@@ -178,7 +178,8 @@ impl Session {
             "quote_currency": config.quote_currency,
             "maker_fee": config.maker_fee,
             "taker_fee": config.taker_fee,
-            "market_order_price_slip": config.market_order_price_slip,
+            // 0.50 and 0.5 are the same setting.
+            "market_order_price_slip": config.market_order_price_slip.normalize(),
         })
     }
 

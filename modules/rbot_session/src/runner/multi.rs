@@ -162,6 +162,7 @@ impl Runner {
             self.check_requirements(&exchange, agent, false, no_download)?;
             entries.push((name, exchange, market));
         }
+        self.record.check_price_slips(&entries.iter().map(|(name, ..)| name.as_str()).collect::<Vec<_>>())?;
         Ok(entries)
     }
 
@@ -181,6 +182,7 @@ impl Runner {
             let mut session = Session::new(exchange, market, self.execute_mode.clone(), false,
                 Some(&format!("{}-{name}", self.agent_id)), log_memory)?;
             session.set_simulation(simulation.clone());
+            self.record.apply_price_slip(name, &mut session);
             if let Some(file) = files.as_ref().map(|files| &files[venues.len()]) {
                 session.open_log(file).map_err(|e| {
                     pyo3::exceptions::PyOSError::new_err(format!("cannot open log_file {file}: {e}"))
@@ -376,16 +378,27 @@ impl Runner {
         for venue in &engine.venues {
             venue.session.borrow_mut(py).advance_time(now);
         }
-        let events = engine.venues[index].session.borrow_mut(py)
-            .on_message(&MarketMessage::Trade(trade.clone()));
+        let (events, failed) = {
+            let mut session = engine.venues[index].session.borrow_mut(py);
+            let events = session.on_message(&MarketMessage::Trade(trade.clone()));
+            let failed = session.take_fill_error()
+                .map(|e| rbot_lib::common::OrderValidationError::new_err(format!("market '{}': {e}", engine.venues[index].name)));
+            (events, failed)
+        };
         self.last_timestamp = now;
         if engine.warming_up {
+            if let Some(e) = failed {
+                return Err(e.into());
+            }
             return self.multi_warm_up(py, engine, index, trade, events);
         }
 
         let mut settled = 0;
         let mut account_changed = false;
-        let called = self.multi_callbacks(py, engine, index, trade, &events, &mut settled, &mut account_changed);
+        let called = match failed {
+            Some(e) => Err(e.into()),
+            None => self.multi_callbacks(py, engine, index, trade, &events, &mut settled, &mut account_changed),
+        };
         if called.is_err() {
             // The positions already include every fill. Ctrl-C returns the sessions, so their
             // accounts must include them too.

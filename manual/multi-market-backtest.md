@@ -80,6 +80,6 @@ print(sessions["bitbank"].total_profit, sessions["bybit"].total_profit)
 - 残高不足による拒否、取引所間の送金、無期限の資金調達料、借入費用
 - 通貨換算。損益は市場ごとの決済通貨建てで、合算は利用者が換算する
 
-すぐ動かせる例は [example_multi.py](../python/rbot/ai/example_multi.py) にある。
+すぐ動かせる例は [example_multi.py](../python/rbot/ai/example_multi.py) にある。計算式と該当するコードは、開発者向けの[約定モデルの内部](../doc/fill-model.md)にある。
 
 AI と MCP から使う場合は [AI / MCP 連携](ai-mcp.md#2つの市場を比べる)を参照。

@@ -6,6 +6,14 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 This file should be updated periodically to reflect the current state of the project. If you make changes to the codebase, please update this file accordingly.
 
+## Pull Request Reviews
+
+After fixing something a pull request review or a failed CI check reported, always write a comment on the pull request, once the fix is pushed:
+
+- Reply in the thread of an inline finding, and resolve the thread. Findings without a thread (the text of a review, CI failures) get one comment on the pull request that lists them
+- Say in Japanese what was changed, with the commit hash and how it was tested. If a finding is not fixed, say why and leave its thread open
+- Comments written by Claude end with `_🤖 Addressed by [Claude Code](https://claude.com/claude-code)_`
+
 ## Project Overview
 
 rbot is a Python crypto trading bot framework written in Rust, designed for tick-based backtesting and live trading. The core architecture includes:
@@ -98,9 +106,9 @@ pytest -v test/
 - **Session**: Provides abstraction layer for market interaction, ordering, and data access
 - **Market**: API and database wrapper for specific trading pairs per exchange
 - **Runner**: Orchestrates session execution across different modes (back test / dry run / real run)
-- **Multi-market back test**: `Runner.back_test_multi` (`modules/rbot_session/src/runner/multi.rs`, fill model in `session/simulation.rs`, see `manual/multi-market-backtest.md`). Agents get a dict of sessions. A `Session` without a `Simulation` must keep the `back_test` behaviour
+- **Multi-market back test**: `Runner.back_test_multi` (`modules/rbot_session/src/runner/multi.rs`, fill model in `session/simulation.rs`, see `manual/multi-market-backtest.md`). Agents get a dict of sessions. A `Session` without a `Simulation` must keep the `back_test` behaviour. The formulas of simulated fills are in `doc/fill-model.md`; keep it and the `back_test` docstring in line with them
 - **Multi-market dry run**: `Runner.dry_run_multi` (`runner/multi/live.rs`, see `manual/multi-market-dry-run.md`) feeds live trades from `MARKET_HUB.subscribe_markets` to the same callbacks and fill model as `back_test_multi` (`multi_trade` / `multi_clock` in `multi.rs`). Change shared behaviour there, not in one of the two sources. No real orders
-- **Run records** (`manual/run-records.md`): `runner/record.rs` writes `meta` (first line) and `result` (last line) to the log of every session, in all run modes. `runner/run_info.py` (embedded) describes the agent: never record secrets, source text or exception messages there. `session/performance.rs` values open positions and must only measure. Never add a new `LogMessage` variant, because older versions cannot read such logs; add a field to `LogRecord`
+- **Run records** (`manual/run-records.md`): `runner/record.rs` writes `meta` (first line) and `result` (last line) to the log of every session, in all run modes. `runner/run_info.py` (embedded) describes the agent: never record secrets, source text, exception messages or anything about the computer (OS, machine, user, full paths) there. It follows the imports of the agent's file (`own_files`) by reading source, and must never import a module to do so. `session/performance.rs` values open positions and must only measure. Never add a new `LogMessage` variant, because older versions cannot read such logs; add a field to `LogRecord`
 - **Run history** (`python/rbot/runs.py`): owns `runs.sqlite` in the data root and counts tried settings. `Runner` calls `check_holdout` (before it opens a log file), `start` and `finish`. `finish` also pays the try of a study in the same transaction (`_study`). The built-in plans call `held_back` themselves, because their worker has its own data root. A failure there is a warning, except in `check_holdout`: a locked holdout, or a file that cannot be read, stops the back test. It also returns where the replay must stop, because `execute_time` counts from the first trade. Pass `record=False` for runs that are not the user's (`worker.py`)
 - **Study** (`python/rbot/study.py`): explore / evaluate / locked holdout, proposals the user must approve, and the try limit. The AI may propose freely, but `run` and `final` need the user's yes. Keep the steps in `capabilities.py` (`IMPROVE_STRATEGY`) and `example_study.py` in line with it. `run` and `final` check and reserve (table `running`) in one write transaction; keep it so. An agent with `not_compared` values never counts as a repeat. Mask user text with `mask_secrets` before saving it (knows the keys of the environment and of `~/.rusty-bot/.env`, but reads no file under `RBOT_PUBLIC_ONLY`)
 - A new top-level module in `python/rbot/` must be added to both lists in `scripts/check-release.py`, or release builds fail
@@ -130,6 +138,7 @@ pytest -v test/
 - Old Historical data stored in Parquet format (changed from SQLite in v0.4.0)
 - Recent(with in a day) historical data is stored in SQLite
 - Uses Polars for efficient data manipulation and analysis
+- `session.ohlcv` is called at every clock, so its path in `modules/rbot_lib/src/db/tradedf.rs` must not scan or read files each time. `cached_archive` remembers which archive days are in the cache (reset it whenever archive files change; DB trades are read at every call), `mark_time_order` lets selections use a binary search, and `merge_bars` (`df.rs`) must return exactly what the Polars query below it returns
 - Trades reach SQLite through a writer thread (`TradeSender`, `modules/rbot_lib/src/db/sqlite.rs`). After sending, await `flush()` before returning to the caller, so that the data can be read and write errors are reported
 
 ### HTTP and downloads

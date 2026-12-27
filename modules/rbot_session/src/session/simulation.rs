@@ -20,6 +20,8 @@ pub struct Simulation {
     in_flight: VecDeque<(MicroSec, Order)>,
     /// Market orders that arrived and still wait for trades.
     working: VecDeque<Order>,
+    /// Why a market order could not fill. Ends the run.
+    fill_error: Option<String>,
 }
 
 impl Simulation {
@@ -30,6 +32,7 @@ impl Simulation {
             max_price_age,
             in_flight: VecDeque::new(),
             working: VecDeque::new(),
+            fill_error: None,
         }
     }
 
@@ -46,6 +49,25 @@ impl Simulation {
 impl Session {
     pub(crate) fn set_simulation(&mut self, simulation: Simulation) {
         self.simulation = Some(simulation);
+    }
+
+    /// Replace the slippage of the market catalog for simulated market orders.
+    pub(crate) fn set_market_order_price_slip(&mut self, slip: Decimal) {
+        self.market_config.market_order_price_slip = slip;
+    }
+
+    /// A sale cannot cost money. A slippage above the price would book a loss that no market gives.
+    pub(super) fn check_fill_price(&self, price: Decimal) -> Result<(), String> {
+        if Decimal::ZERO < price {
+            return Ok(());
+        }
+        Err(format!("a market order of {} would fill at {price}, because market_order_price_slip {} is not below the price",
+            self.market_config.unified_symbol, self.market_config.market_order_price_slip))
+    }
+
+    /// Set if the last trade should have filled a market order but could not. The order still waits.
+    pub(crate) fn take_fill_error(&mut self) -> Option<String> {
+        self.simulation.as_mut()?.fill_error.take()
     }
 
     /// Move the clock without a trade of this market, e.g. when another market traded.
@@ -171,16 +193,19 @@ impl Session {
                 waiting.push_back(order);
                 continue;
             }
+            let price = if order.order_side == OrderSide::Buy { tick.price + slip } else { tick.price - slip };
+            // The price can fall below the slippage while the order is on its way.
+            if let Err(e) = self.check_fill_price(price) {
+                sim.fill_error = Some(e);
+                waiting.push_back(order);
+                continue;
+            }
             // Without the cap a market order may take more than the print. Resting orders
             // still get only what is left.
             available = (available - size).max(Decimal::ZERO);
             order.remain_size -= size;
             order.execute_size = size;
-            order.execute_price = if order.order_side == OrderSide::Buy {
-                tick.price + slip
-            } else {
-                tick.price - slip
-            };
+            order.execute_price = price;
             order.quote_vol = order.execute_price * size;
             order.status = if order.remain_size.is_zero() {
                 OrderStatus::Filled
@@ -255,6 +280,29 @@ mod tests {
             (OrderStatus::Filled, dec!(108), dec!(1)));
         assert_eq!(s.get_position(), 3.0);
         assert!(s.get_dummy_q().is_empty());
+    }
+
+    #[test]
+    fn a_market_sell_never_fills_at_zero_or_less() {
+        // 100 - 95 is a price when the order is sent, 95 - 95 and 90 - 95 are none when it arrives.
+        for price in [dec!(95), dec!(90)] {
+            let mut s = session(Some(Simulation::new(100_000, true, 0)));
+            s.set_market_order_price_slip(dec!(95));
+            tick(&mut s, 0, Buy, dec!(101), dec!(5));
+            tick(&mut s, 0, Sell, dec!(100), dec!(5));
+            s.market_order("Sell".into(), dec!(2)).unwrap();
+            assert!(tick(&mut s, 200, Sell, price, dec!(1)).is_empty());
+            assert!(s.take_fill_error().unwrap().contains("market_order_price_slip 95"));
+            assert_eq!((s.get_position(), s.get_dummy_q()[0][0].remain_size), (0.0, dec!(2)));
+            assert_eq!(tick(&mut s, 300, Sell, dec!(96), dec!(1))[0].execute_price, dec!(1));
+            assert!(s.take_fill_error().is_none());
+        }
+        let mut s = session(None);
+        s.set_market_order_price_slip(dec!(100));
+        tick(&mut s, 0, Buy, dec!(101), dec!(5));
+        tick(&mut s, 0, Sell, dec!(100), dec!(5));
+        assert!(s.market_order("Sell".into(), dec!(2)).is_err());
+        assert!(s.market_order("Buy".into(), dec!(2)).is_ok());
     }
 
     #[test]
