@@ -1,7 +1,6 @@
 // Copyright(c) 2022-2024. yasstake. All rights reserved.
 
 use crossbeam_channel::{Receiver, RecvTimeoutError};
-use std::sync::{atomic::{AtomicU64, Ordering}, Arc};
 use std::time::{Duration, Instant};
 use pyo3::{
     pyclass, pymethods,
@@ -112,8 +111,8 @@ pub struct Runner {
 
     feed_stats: std::collections::BTreeMap<String, multi::FeedStats>,
     record: record::Record,
-    /// The `start_proxy` that sent the trade in progress, not the newest in the queue. 0 before the first.
-    relay_source: Arc<AtomicU64>,
+    /// The `start_proxy` that sent the message in progress, 0 if it is from this process.
+    message_source: u64,
 }
 
 #[pymethods]
@@ -152,7 +151,7 @@ impl Runner {
             symbol: "".to_string(),
             feed_stats: Default::default(),
             record: Default::default(),
-            relay_source: Default::default(),
+            message_source: 0,
         }
     }
 
@@ -589,7 +588,6 @@ impl Runner {
     /// The trades that `start_proxy` sends from another process.
     fn open_relay(&mut self, exchange: &Bound<PyAny>) -> anyhow::Result<Receiver<BroadcastMessage>> {
         let production = exchange.getattr("production")?.extract()?;
-        self.relay_source = Default::default();
         UdpReceiver::open_channel(&self.exchange_name, &self.category, &self.symbol, &self.agent_id, production)
     }
 
@@ -815,7 +813,6 @@ impl Runner {
                 Some(&session_name),
                 log_memory,
             )?;
-            session.relay_source = self.relay_source.clone();
             self.record.apply_price_slip(&session_name, &mut session);
 
             if let Some(log_file) = log_file {
@@ -834,6 +831,18 @@ impl Runner {
         })
     }
 
+    /// From here on the agent sees the message, and boards of the proxy that sent it. Not before:
+    /// callbacks of earlier messages and `on_clock` still see the market of the proxy before.
+    fn update_session(&self, session: &mut Session, message: &MarketMessage) -> Vec<Order> {
+        if self.message_source != 0 {
+            let old = std::mem::replace(&mut session.relay_source, self.message_source);
+            if old != 0 && old != self.message_source {
+                log::warn!("another start_proxy relays the market now. Trades in between are missing");
+            }
+        }
+        session.on_message(message)
+    }
+
     pub fn execute_message_update_session(
         &mut self,
         py_session: &Py<Session>,
@@ -841,7 +850,7 @@ impl Runner {
     ) -> anyhow::Result<()> {
         Python::attach(|py| {
             let mut session = py_session.borrow_mut(py);
-            session.on_message(message);
+            self.update_session(&mut session, message);
             self.last_timestamp = session.get_timestamp();
 
             Ok(())
@@ -974,8 +983,7 @@ impl Runner {
         // Trades from here on belong to a study's holdout.
         let closed_from = std::cell::Cell::new(None::<MicroSec>);
         let held_back = std::cell::Cell::new(false);
-        let relay_source = self.relay_source.clone();
-        let receive = || -> anyhow::Result<Option<MarketMessage>> {
+        let receive = || -> anyhow::Result<Option<(u64, MarketMessage)>> {
             if backtest {
                 return match receiver.recv().map(|message| message.into().1) {
                     // The replay stops here, so the result would cover only a part of the period.
@@ -986,7 +994,7 @@ impl Runner {
                         held_back.set(true);
                         Ok(None)
                     }
-                    message => Ok(message.ok()),
+                    message => Ok(message.ok().map(|message| (0, message))),
                 };
             }
             let mut idle = false;
@@ -1020,17 +1028,7 @@ impl Runner {
                 };
                 match event {
                     Ok((_, MarketMessage::ErrorMessage(e))) => anyhow::bail!("market data stream ended: {e}"),
-                    Ok((source, message)) => {
-                        // Only now, when the callbacks of the message before are done: until then
-                        // they must not get a board of a newer proxy. 0 is a private event.
-                        if source != 0 {
-                            let old = relay_source.swap(source, Ordering::Relaxed);
-                            if old != 0 && old != source {
-                                log::warn!("another start_proxy relays the market now. Trades in between are missing");
-                            }
-                        }
-                        return Ok(Some(message));
-                    }
+                    Ok(message) => return Ok(Some(message)),
                     Err(RecvTimeoutError::Disconnected) => {
                         anyhow::bail!("market data stream closed unexpectedly")
                     }
@@ -1064,7 +1062,8 @@ impl Runner {
 
         // warm up loop
         let mut warm_up_step: i64 = 1;
-        while let Some(message) = receive()? {
+        while let Some((source, message)) = receive()? {
+            self.message_source = source;
             observe_trade(self, &message)?;
             self.execute_message_update_session(&py_session, &message)?;
 
@@ -1086,7 +1085,8 @@ impl Runner {
         let loop_start_time = NOW();
         started.set(Some(Instant::now()));
 
-        while let Some(message) = receive()? {
+        while let Some((source, message)) = receive()? {
+            self.message_source = source;
             //------- MAIN LOOP ---------
             observe_trade(self, &message)?;
             self.execute_message(&py_session, agent, &message, interval_sec)?;
@@ -1320,7 +1320,7 @@ impl Runner {
 
         // on_clockの後にsessionを更新する。
         let mut session = py_session.borrow_mut(*py);
-        let new_orders = session.on_message(message);
+        let new_orders = self.update_session(&mut session, message);
         self.last_timestamp = session.get_timestamp();
         drop(session);
 

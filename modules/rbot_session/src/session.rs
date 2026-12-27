@@ -6,7 +6,6 @@ mod performance;
 mod recovery;
 mod simulation;
 pub(crate) use simulation::Simulation;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 use std::{collections::VecDeque, sync::Arc};
 
@@ -121,8 +120,8 @@ pub struct Session {
     dummy_q: Mutex<VecDeque<Vec<Order>>>,
 
     client_mode: bool,
-    /// The `start_proxy` that sent the trade in progress, 0 before the first.
-    pub(crate) relay_source: Arc<AtomicU64>,
+    /// The `start_proxy` that sent the last trade of this session, 0 before the first.
+    pub(crate) relay_source: u64,
 
     market_buy_count: i64,
     market_sell_count: i64,
@@ -237,7 +236,7 @@ impl Session {
             performance: Default::default(),
         
             client_mode,
-            relay_source: Default::default(),
+            relay_source: 0,
 
             log: Logger::new(log_memory),
         };
@@ -888,7 +887,7 @@ impl Session {
     /// The environment of another market is not checked, because only this one's is known.
     fn relayed_board(&self, config: &MarketConfig) -> anyhow::Result<rbot_lib::common::OrderBook> {
         let own = OrderBookList::make_path(config) == OrderBookList::make_path(&self.market_config);
-        get_rest_orderbook(config, own.then_some(self.production), self.relay_source.load(Ordering::Relaxed))
+        get_rest_orderbook(config, own.then_some(self.production), self.relay_source)
     }
 
     /// Period of the latest bars: trades before now, or before the clock in on_clock.

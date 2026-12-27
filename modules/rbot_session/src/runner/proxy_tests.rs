@@ -50,12 +50,15 @@ fn boards_follow_the_trade_that_the_agent_handles(py: Python) {
     let mock = PyModule::from_code(py, c"
 production = False
 seen = []
-def on_tick(session, side, price, size):
+def read_board(session, name):
     try:
         session.market_order('Buy', 1)  # reads the board, and needs no Python polars
-        seen.append((int(price), 'ok'))
+        seen.append((name, 'ok'))
     except Exception as e:
-        seen.append((int(price), str(e)))
+        seen.append((name, str(e)))
+def on_init(session): session.clock_interval_sec = 1
+def on_clock(session, time): read_board(session, 'clock')
+def on_tick(session, side, price, size): read_board(session, f'proxy {int(price)}')
 ", c"restart.py", c"proxy_restart").unwrap();
     let config = config();
     mock.setattr("config", config.clone()).unwrap();
@@ -68,7 +71,9 @@ def on_tick(session, side, price, size):
     let _boards = BoardServer::start(BOARD_ADDRESS, 2).unwrap();
     let receiver = runner.open_relay(&mock).unwrap();
     let sender = UdpSender::open();
-    // The first two are for the warm-up.
+    // The first two are for the warm-up. The first trade of 2 moves the clock, and on_clock comes
+    // before the session has that trade.
+    let start = FLOOR_SEC(NOW(), 1);
     let trades = [(1, OrderSide::Buy, 1), (1, OrderSide::Sell, 1), (1, OrderSide::Buy, 1), (1, OrderSide::Sell, 1),
         (2, OrderSide::Buy, 2), (2, OrderSide::Sell, 2)];
     for (source, side, price) in trades {
@@ -78,7 +83,7 @@ def on_tick(session, side, price, size):
             symbol: config.trade_symbol.clone(),
             production: Some(false),
             source,
-            msg: MarketMessage::Trade(Trade::new(NOW(), side, price.into(), dec!(1), LogStatus::UnFix, "1")),
+            msg: MarketMessage::Trade(Trade::new(start + SEC(source as i64 - 1), side, price.into(), dec!(1), LogStatus::UnFix, "1")),
         }).unwrap();
     }
     // All of them have arrived before the agent sees the first.
@@ -89,12 +94,11 @@ def on_tick(session, side, price, size):
     assert_eq!(receiver.len(), trades.len());
     runner.run(&mock, &mock, &receiver, &mock, true, true, None, &mut |_, _| {}).unwrap();
 
-    let seen: Vec<(i64, String)> = mock.getattr("seen").unwrap().extract().unwrap();
-    for source in [1, 2] {
-        assert!(seen.iter().any(|(price, _)| *price == source), "{seen:?}");
-    }
-    for (source, board) in &seen {
-        assert!(if *source == 1 { board.contains("another start_proxy") } else { board == "ok" }, "{seen:?}");
+    let seen: Vec<(String, String)> = mock.getattr("seen").unwrap().extract().unwrap();
+    let names: Vec<&str> = seen.iter().map(|(name, _)| name.as_str()).collect();
+    assert_eq!(names, ["proxy 1", "proxy 1", "clock", "proxy 2", "proxy 2"], "{seen:?}");
+    for (name, board) in &seen {
+        assert!(if name == "proxy 2" { board == "ok" } else { board.contains("another start_proxy") }, "{seen:?}");
     }
 }
 
