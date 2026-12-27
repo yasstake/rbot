@@ -229,7 +229,7 @@ validate_strategy_plan に次の JSON を渡す。Bitbank・Bybit の現物で�
 - 仮想約定は各ティックの数量を上限とし、残量を次へ繰り越す。観測価格に不利な方向のスリッページと手数料を適用する。Session の注文処理とは独立した簡易モデルで、板、取引所の最小発注条件、通信遅延は再現しない。
 - split は評価期間の最初の日。start より後、end 以前を指定する。split で資産とポジションをリセットし、過去の指標は引き継ぐ。期末は最終価格で時価評価する。return_ratio と max_drawdown は比率、損益と手数料は決済通貨単位。評価期間で両案が最低取引数に達し、候補の収益率が基準を上回り、最大下落率が許容内なら historical_criteria_met。以前の実行期間と評価期間が重なる新しい案は exploratory_only。事前の閲覧履歴は追跡しないため、未使用期間の確保は別途必要。
 - end の日を含まなかった版で保存した実行も、list_runs、trace_order、compare_runs では今の表し方（end の日を含む）に直して返す。
-- list_runs、trace_order、compare_runs は既定では同じ保存先の ai-research.sqlite に記録した組み込み戦略を参照する。自作戦略は list_runs の source="runner" で一覧でき、その run_id を compare_runs に渡せる。[実行記録](run-records.md)を参照。時間切れや失敗で終わった組み込み戦略の実行は failed_attempts に出る。評価の応答の trials は、同じ市場と重なる期間で評価した計画の数。trace_order の order_id は期間・戦略ごとに1から始まる。各仮想約定の trade_id を get_ticks で照合できる。比較は最初に注文が異なる箇所を返す。
+- list_runs、trace_order、compare_runs は既定では同じ保存先の ai-research.sqlite に記録した組み込み戦略を参照する。自作戦略は list_runs の source="runner" で一覧でき、その run_id を compare_runs に渡せる。[実行記録](run-records.md)を参照。時間切れや失敗で終わった組み込み戦略の実行は failed_attempts に出る。評価の応答の trials は、同じ市場と重なる期間で評価した計画の数。trace_order の order_id は期間・戦略ごとに1から始まる。各仮想約定の trade_id を get_ticks で照合できる。組み込み戦略どうしの比較は、最初に注文が異なる箇所を返す。自作戦略（source="runner"）の比較は注文の差を返さず、パラメーター、成績の差、試行回数を返す。Study が holdout にしている期間に触れる計画は、保存済みの結果も含めて評価せず、HELD_BACK_BY_STUDY を返す。
 - 評価は固定コードの別プロセスで行う。制限は実時間180秒、macOS と Linux の CPU 150秒、Linux の仮想メモリ4 GiB、保存100実行、各戦略・期間1万約定。作業コピーは10 GB と空き容量の半分の小さい方まで。大規模データでは短い期間から試す。サーバー起動時に管理者が RBOT_AI_LONG_REPLAY=1 を指定すると実時間720秒、macOS と Linux の CPU 600秒まで延長できる。MCP クライアント側も応答待ちの時間を調整する。OS レベルの通信遮断は行わない。実行失敗や件数不足を利益の証拠として扱わない。
 
 ### 2つの市場を比べる

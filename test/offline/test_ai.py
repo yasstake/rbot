@@ -65,6 +65,17 @@ class Local(unittest.TestCase):
         result = evaluate_strategy_plan(plan)
         self.assertEqual(result["status"], "rejected", result)
         self.assertEqual(evaluate_strategy_plan(plan),result)
+        # A study keeps its holdout from new plans and from saved results.
+        from rbot import runs, study
+        first = interval(DATES["start"], DATES["end"])[0]
+        with runs._open(write=True) as db:
+            db.execute("INSERT INTO studies VALUES('s','',?,'locked',NULL)", (json.dumps(dict(
+                markets=["BINANCE:spot:"+plan["symbol"]], holdout_from=first+DAY, end=first+2*DAY)),))
+        held = evaluate_strategy_plan(plan)
+        self.assertEqual((held["status"],held["errors"]),("not_evaluated",["HELD_BACK_BY_STUDY"]))
+        self.assertNotIn("results",held)
+        study.release("s")
+        self.assertEqual(evaluate_strategy_plan(plan),result)
         run = result["run_id"]
         self.assertEqual(list_runs()["items"][0]["run_id"],run)
         trace = trace_order(run,"1")

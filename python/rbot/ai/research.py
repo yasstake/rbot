@@ -86,6 +86,16 @@ def evaluate_strategy_plan(plan: Dict[str, Any]) -> Dict[str, Any]:
     if not check["valid"]:
         return dict(**check,status="not_evaluated")
     pair = plan["strategy"] == arbitrage.ENGINE
+    # Before a saved result is returned, and here because the worker has a data root of its own.
+    first,_,last = periods(plan)
+    configs = [json.loads(repr(MarketCatalog.market(leg.get("exchange","binance"),leg["symbol"])))
+               for leg in plan.get("legs",[plan])]
+    try:
+        runs.held_back([runs.market_id(dict(exchange=c["exchange_name"],production=True,category=c["trade_category"],
+                                            symbol=c["unified_symbol"])) for c in configs],first,last)
+    except (ValueError,RuntimeError) as error:
+        return dict(check,valid=False,errors=["HELD_BACK_BY_STUDY" if isinstance(error,ValueError)
+                                              else "RUN_HISTORY_UNREADABLE"],reason=str(error),status="not_evaluated")
     symbol = arbitrage.label(plan) if pair else plan["symbol"]
     # The same two markets in the other order are the same data.
     swapped = arbitrage.label(dict(plan, legs=plan["legs"][::-1])) if pair else symbol
@@ -252,7 +262,8 @@ def compare_runs(base_run_id: str,candidate_run_id: str) -> Dict[str, Any]:
     """Compare two runs on the same data. Built-in strategies: also the same split and capital. For runs
     of source "runner": differing parameters, results of the candidate minus the base, and trials_now,
     the number of settings tried on the data. Tell the user that number."""
-    ids = [len(i) == 32 for i in (base_run_id,candidate_run_id)]
+    # IDs of the built-in strategies have 64 characters. The others may be shortened, as in next_step.
+    ids = [len(i) <= 32 for i in (base_run_id,candidate_run_id)]
     if all(ids):
         return dict(runs.compare_runs(base_run_id,candidate_run_id),schema_version=1)
     if any(ids):

@@ -878,7 +878,7 @@ impl Logger {
         Ok(())
     }
 
-    fn log_path(file_name: &str) -> String {
+    pub(crate) fn log_path(file_name: &str) -> String {
         
 
         if file_name.ends_with(".log") {

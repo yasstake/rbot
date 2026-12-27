@@ -25,7 +25,7 @@ use rbot_server::start_board_server;
 mod missing;
 mod multi;
 mod record;
-pub use record::describe_agent;
+pub use record::{describe_agent, mask_secrets};
 
 /// Live runs in tests depend on time, and `run` keeps the GIL while it waits.
 #[cfg(test)]

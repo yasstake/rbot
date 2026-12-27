@@ -39,6 +39,7 @@ fn rbot(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(get_orderbook, m)?)?;
 
     m.add_function(wrap_pyfunction!(rbot_session::describe_agent, m)?)?;
+    m.add_function(wrap_pyfunction!(rbot_session::mask_secrets, m)?)?;
 
     // time util
     m.add_function(wrap_pyfunction!(time_string, m)?)?;

@@ -21,15 +21,18 @@ class A:
         self.api_key = fake
         self.label = 'x S3cr3tValue y'
         self.nested = {'token': fake, 'n': 1}
+        self.accounts = {'S3cr3tValue': 1}
+        setattr(self, 'S3cr3tValue', 2)
         self.nan = float('nan')
         self.model = object()
         self._hidden = 1
     def on_tick(self, *args): pass
 agent = A()");
         assert_eq!(info["params"], json!({"size": 0.5, "api_key": "***", "label": "***",
-            "nested": {"token": "***", "n": 1}, "nan": "nan"}));
+            "nested": {"token": "***", "n": 1}, "nan": "nan", "accounts": {"***": 1}, "***": "***"}));
+        assert_eq!(mask_secrets(py, "my key is S3cr3tValue.").unwrap(), "my key is ***.");
         assert_eq!(info["params_unrecorded"], json!(["model"]));
-        assert_eq!(info["not_compared"], json!(["api_key", "label", "model", "nested"]));
+        assert_eq!(info["not_compared"], json!(["***", "accounts", "api_key", "label", "model", "nested"]));
         assert_eq!((&info["file_sha256"], &info["git"]), (&Value::Null, &Value::Null));
         assert!(!info.to_string().contains("AKfake") && !info.to_string().contains("S3cr3t"));
         let info = about("declared", "
@@ -65,6 +68,29 @@ agent = A()");
 }
 
 #[test]
+fn the_code_hash_covers_data_of_the_classes_it_uses() {
+    Python::initialize();
+    Python::attach(|py| {
+        let hash = |size: &str, side: &str| {
+            let body = format!("
+import enum, collections
+class Base: SIZE = {size}
+class Limits(Base): pass
+class Side(enum.Enum): BUY = {side}
+class A:
+    def on_tick(self, *args): return Limits.SIZE, Side.BUY, collections.OrderedDict()
+agent = A()");
+            let about = describe(&agent(py, "classes", &body)).unwrap()["agent"].clone();
+            assert_eq!(about["not_compared"], json!([]));
+            about["code_sha256"].clone()
+        };
+        assert_eq!(hash("1", "1"), hash("1", "1"));
+        assert_ne!(hash("1", "1"), hash("2", "1"));
+        assert_ne!(hash("1", "1"), hash("1", "2"));
+    });
+}
+
+#[test]
 fn a_hash_covers_long_constants_or_names_them() {
     Python::initialize();
     Python::attach(|py| {
@@ -96,6 +122,7 @@ agent = A()");
 fn each_market_gets_its_own_log_file() {
     use super::super::multi::log_files;
     assert_eq!(log_files("d/run.log", &["a", "BTC/JPY"]).unwrap(), ["d/run-a.log", "d/run-BTC_JPY.log"]);
-    assert_eq!(log_files("run", &["a"]).unwrap(), ["run-a"]);
+    assert_eq!(log_files("run", &["a"]).unwrap(), ["run-a.log"]);
+    assert!(log_files("run", &["a", "A.log"]).is_err());
     assert!(log_files("run.log", &["A/b", "a_B"]).is_err());
 }

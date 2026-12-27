@@ -51,6 +51,8 @@ def _open(write=False):
             db.execute("BEGIN IMMEDIATE")
             for statement in SCHEMA.split(";"):
                 db.execute(statement)
+        else:
+            db.execute("BEGIN")  # all reads see the same state
         yield db
         if write:
             db.execute("COMMIT")
@@ -64,7 +66,8 @@ def _has(db, table):
 
 
 def market_id(market: Dict[str, Any]) -> str:
-    return "%s%s:%s:%s" % (market["exchange"], "" if market["production"] else "-testnet",
+    # The catalog writes exchanges in lower case, open markets in upper case.
+    return "%s%s:%s:%s" % (market["exchange"].upper(), "" if market["production"] else "-testnet",
                            market["category"], market["symbol"])
 
 
@@ -80,7 +83,8 @@ def config_hash(info: Dict[str, Any]) -> str:
     """The same for runs that differ at most in their period. A run whose settings could not be read
     completely may differ from any other, so it is a setting of its own."""
     agent = info["agent"]
-    costs = sorted([market_id(m), m["maker_fee"], m["taker_fee"], m["market_order_price_slip"]]
+    # The names count: a strategy can buy on one and sell on the other.
+    costs = sorted([m["name"], market_id(m), m["maker_fee"], m["taker_fee"], m["market_order_price_slip"]]
                    for m in info["markets"])
     parts = [*_setting(agent), info["fill_model"], costs]
     if agent.get("not_compared"):
@@ -118,7 +122,14 @@ def check_holdout(text: str) -> Optional[int]:
     """Refuse a back test of data that a study holds back. Returns the start of the next such data
     after the period, where the replay must stop at the latest. An error if this cannot be known."""
     info = json.loads(text)
-    if info["mode"] != "back_test" or not info["period"] or not path().exists():
+    if info["mode"] != "back_test" or not info["period"]:
+        return None
+    return held_back(_market_ids(info), *info["period"])
+
+
+def held_back(markets: List[str], start: int, end: int) -> Optional[int]:
+    """`check_holdout` for data that is not replayed by a recorded run."""
+    if not path().exists():
         return None
     try:
         with _open() as db:
@@ -129,11 +140,10 @@ def check_holdout(text: str) -> Optional[int]:
             "cannot tell whether a study holds back this data, because %s cannot be read (%s). Try again if another "
             "process is using it. If it is damaged, restore it, or move it away to start a new history without the "
             "studies in it" % (path(), error)) from error
-    start, end = info["period"]
     limits = []
     for row in studies:
         plan = json.loads(row["plan"])
-        if not set(plan["markets"]) & set(_market_ids(info)) or _study.get() == (row["name"], True):
+        if not set(plan["markets"]) & set(markets) or _study.get() == (row["name"], True):
             continue
         if end <= plan["holdout_from"]:
             limits.append(plan["holdout_from"])
@@ -238,7 +248,11 @@ def compare_runs(base_run_id: str, candidate_run_id: str) -> Dict[str, Any]:
                     evaluate_from=run["settings"]["evaluate_from"])
 
     left, right = conditions(a), conditions(b)
-    different = [k for k in left if left[k] != right[k]]
+    # Live data has no period and no fingerprint, so nothing tells that it is the same.
+    unknown = [k for k in ("period", "data") if left[k] is None or None in (left[k].values() if k == "data" else ())]
+    different = [k for k in left if left[k] != right[k] or k in unknown]
+    if any(len(run["markets"]) != len({market_id(m) for m in run["markets"]}) for run in (a, b)):
+        different.append("duplicate_markets")  # which belongs to which is not known
     unfinished = [r["run_id"] for r in (a, b) if r["status"] != "completed"]
     pa, pb = (r["agent"].get("params") or {} for r in (a, b))
     keys = ("total_profit", "marked_profit", "max_drawdown", "orders", "fills")

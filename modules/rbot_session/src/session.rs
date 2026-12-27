@@ -1098,6 +1098,7 @@ impl Session {
             return false;
         }
 
+        self.begin_real_event();
         self.log_id += 1;
         order.log_id = self.log_id;
         // A terminal snapshot can include both a final fill and a release.
@@ -1121,10 +1122,12 @@ impl Session {
             }
             self.update_psudo_position(order);
         }
-        if matches!(order.status, OrderStatus::Filled | OrderStatus::PartiallyFilled)
-            && Decimal::ZERO < order.execute_size {
+        // A real cancel can report a last fill.
+        if Decimal::ZERO < order.execute_size && (matches!(order.status, OrderStatus::Filled | OrderStatus::PartiallyFilled)
+            || self.execute_mode == ExecuteMode::Real && order.status == OrderStatus::Canceled) {
             self.fill_count += 1;
         }
+        self.value_real_event();
         self.sync_open(order);
         if self.checkpoint("order_event", &order.order_id).is_err() {
             return false;

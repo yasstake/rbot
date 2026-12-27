@@ -27,15 +27,23 @@ fn given(time: MicroSec) -> Option<MicroSec> {
     (time != 0).then_some(time)
 }
 
-fn describe(agent: &Bound<PyAny>) -> anyhow::Result<Value> {
+fn helper(py: Python<'_>) -> PyResult<&Bound<'_, PyModule>> {
     static HELPER: PyOnceLock<Py<PyModule>> = PyOnceLock::new();
-    let py = agent.py();
-    let helper = HELPER.get_or_try_init(py, || {
+    Ok(HELPER.get_or_try_init(py, || {
         let code = std::ffi::CString::new(include_str!("run_info.py"))?;
         PyModule::from_code(py, &code, c"rbot_run_info.py", c"rbot_run_info").map(Bound::unbind)
-    })?;
-    let text: String = helper.bind(py).call_method1("describe", (agent,))?.extract()?;
+    })?.bind(py))
+}
+
+fn describe(agent: &Bound<PyAny>) -> anyhow::Result<Value> {
+    let text: String = helper(agent.py())?.call_method1("describe", (agent,))?.extract()?;
     Ok(serde_json::from_str(&text)?)
+}
+
+/// Text without the API keys of this process, for notes and quotes that are saved.
+#[pyo3::pyfunction]
+pub fn mask_secrets(py: Python, text: &str) -> PyResult<String> {
+    helper(py)?.call_method1("mask", (text,))?.extract()
 }
 
 /// What the log of a run says about its agent: name, hash of its code, and parameters.
@@ -154,7 +162,7 @@ impl Runner {
             ExecuteMode::Real => "real_run",
         });
         run["environment"]["catalog"] = json!(rbot_lib::common::catalog_version());
-        run["note"] = json!(record.note);
+        run["note"] = json!(record.note.as_deref().map(|note| mask_secrets(py, note)).transpose()?);
         run["settings"] = json!({
             "start_time": given(record.start),
             "end_time": given(record.end),

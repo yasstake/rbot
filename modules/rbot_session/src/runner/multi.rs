@@ -33,7 +33,9 @@ pub(super) fn log_files(file: &str, names: &[&str]) -> anyhow::Result<Vec<String
         let name: String = name.chars()
             .map(|c| if c.is_alphanumeric() || "-_.".contains(c) { c } else { '_' }).collect();
         let end = path.extension().and_then(|e| e.to_str()).map_or(String::new(), |e| format!(".{e}"));
-        let file = path.with_file_name(format!("{stem}-{name}{end}")).to_string_lossy().into_owned();
+        let file = path.with_file_name(format!("{stem}-{name}{end}"));
+        // As the logger names it, or "a" and "a.log" would end in one file.
+        let file = crate::Logger::log_path(&file.to_string_lossy());
         // Some file systems ignore the case.
         anyhow::ensure!(!files.iter().any(|f: &String| f.to_lowercase() == file.to_lowercase()),
             "two markets would share the log file {file}. Rename one of them");

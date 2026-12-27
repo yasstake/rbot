@@ -5,7 +5,7 @@
 //! measures: nothing here changes an order, a fill or what the agent sees.
 
 use super::*;
-use rbot_lib::common::FLOOR_DAY;
+use rbot_lib::common::{FLOOR_DAY, NOW};
 use serde_json::{json, Value};
 
 /// Largest fall of the equity from an earlier high. Both start at 0.
@@ -41,8 +41,11 @@ pub(super) struct Performance {
     /// Values at the start of the current part.
     base: Totals,
     equity: Decimal,
+    /// Last trade of the market. 0 before the first one.
+    price: Decimal,
     all: Drawdown,
     part: Drawdown,
+    /// The current day. 0 until something happens on it.
     day: MicroSec,
     /// Equity and position at the end of each UTC day with trades.
     daily: Vec<(MicroSec, Decimal, Decimal)>,
@@ -79,6 +82,13 @@ impl Session {
 
     /// Time reached `now`. Must be called before anything of that time is handled.
     pub(super) fn reach(&mut self, now: MicroSec) {
+        let day = self.performance.day;
+        if day != 0 && day < FLOOR_DAY(now) {
+            // Now, because a fill of the next day changes the position before the next trade is valued.
+            let row = (day, self.performance.equity, self.psudo_position);
+            self.performance.daily.push(row);
+            self.performance.day = 0;
+        }
         let start = self.performance.evaluate_from;
         if start == 0 || now < start || self.performance.explore.is_some() {
             return;
@@ -92,12 +102,38 @@ impl Session {
 
     /// Value the position at a trade whose fills are already in the profit.
     pub(super) fn value_at(&mut self, price: Decimal, time: MicroSec) {
-        let day = FLOOR_DAY(time);
-        if self.performance.day < day {
-            self.end_day();
-            self.performance.day = day;
+        self.performance.price = price;
+        self.open_day(time);
+        self.revalue();
+    }
+
+    /// Before an order or fee event of the exchange. Simulated fills come with a trade, which does this.
+    pub(super) fn begin_real_event(&mut self) {
+        if self.execute_mode == ExecuteMode::Real {
+            self.reach(NOW());
         }
-        let equity = if self.psudo_position.is_zero() {
+    }
+
+    /// After such an event. The run can end before the next trade.
+    pub(super) fn value_real_event(&mut self) {
+        if self.execute_mode == ExecuteMode::Real {
+            self.open_day(NOW());
+            self.revalue();
+        }
+    }
+
+    fn open_day(&mut self, time: MicroSec) {
+        let performance = &mut self.performance;
+        let last = performance.daily.last().map_or(0, |row| row.0);
+        performance.day = FLOOR_DAY(time).max(performance.day).max(last);
+        if performance.day == last {
+            performance.daily.pop(); // a late trade of a day that seemed to be over
+        }
+    }
+
+    fn revalue(&mut self) {
+        let price = self.performance.price;
+        let equity = if self.psudo_position.is_zero() || price.is_zero() {
             self.total_profit
         } else {
             self.total_profit + (price - self.average_price) * self.psudo_position
@@ -107,13 +143,6 @@ impl Session {
             performance.equity = equity;
             performance.all.add(equity);
             performance.part.add(equity);
-        }
-    }
-
-    fn end_day(&mut self) {
-        if self.performance.day != 0 {
-            let row = (self.performance.day, self.performance.equity, self.psudo_position);
-            self.performance.daily.push(row);
         }
     }
 

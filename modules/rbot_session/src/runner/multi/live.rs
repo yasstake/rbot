@@ -162,6 +162,7 @@ impl Runner {
         self.begin_record(agent, &logged)?;
         let engine = self.start_engine(agent, &sessions, venues);
         if engine.is_err() {
+            self.settle_period();
             self.end_record(py, &logged, &engine);
         }
         let mut engine = engine?;
@@ -172,6 +173,7 @@ impl Runner {
         let mut slow = (0, Duration::ZERO);
         let result = self.live_loop(py, &mut engine, &entries, &queue, &mut stats, clock_delay, latency, &mut slow);
         drop(ctrl_c);
+        self.settle_period();
         self.end_record(py, &logged, &result);
         for (venue, stat) in engine.venues.iter().zip(&mut stats) {
             stat.set_ready(true);
@@ -205,13 +207,16 @@ impl Runner {
                 println!("{}", stat.line(&venue.name));
             }
         }
-        // The run can end long after the last trade, or before the agent started.
+        self.print_run_result(started);
+        Ok(sessions.unbind())
+    }
+
+    /// The run can end long after the last trade, or before the agent started.
+    fn settle_period(&mut self) {
         self.last_timestamp = self.last_timestamp.max(NOW());
         if self.start_timestamp == 0 {
             self.start_timestamp = self.last_timestamp;
         }
-        self.print_run_result(started);
-        Ok(sessions.unbind())
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -678,7 +683,11 @@ market.__getattr__ = stop", Some(&[("market", &market)].into_py_dict(py).unwrap(
                 }
                 let before = NOW();
                 let (runner, result) = run(&markets, &agent, 1, 0, 0);
-                result.unwrap();
+                let sessions = result.unwrap();
+                let session = sessions.bind(py).get_item("a").unwrap().unwrap();
+                let info = session.getattr("run_info").unwrap().get_item("result").unwrap();
+                let time = |key| info.get_item(key).unwrap().extract::<MicroSec>().unwrap();
+                assert_eq!((time("first_time"), time("last_time")), (runner.start_timestamp, runner.last_timestamp));
                 assert_eq!(runner.loop_count, 0);
                 assert!(before <= runner.start_timestamp && runner.last_timestamp <= NOW());
                 assert_eq!((runner.last_timestamp - runner.start_timestamp) / SEC(1), i64::from(!stopped));

@@ -55,7 +55,7 @@ def check_archive(path, version, scan_dir):
         found.add(name)
         if wheel:
             allowed = re.fullmatch(
-                r"rbot/(?:__init__|ai/\w+)\.py|rbot/rbot(?:\.[\w-]+)*\.(?:so|pyd)"
+                r"rbot/(?:__init__|runs|study|ai/\w+)\.py|rbot/rbot(?:\.[\w-]+)*\.(?:so|pyd)"
                 r"|rbot\.libs/[^/]+|rbot-" + re.escape(version) +
                 r"\.dist-info/(?:METADATA|RECORD|WHEEL|entry_points.txt|licenses/LICENSE.txt|sboms/[^/]+\.json)",
                 name)
@@ -63,7 +63,7 @@ def check_archive(path, version, scan_dir):
         else:
             allowed = name in {"Cargo.toml", "Cargo.lock", "pyproject.toml", "README.md",
                                "doc/pypi.md", "LICENSE.txt", "PKG-INFO"} or re.fullmatch(
-                r"src/.+\.rs|python/rbot/(?:__init__|ai/\w+)\.py"
+                r"src/.+\.rs|python/rbot/(?:__init__|runs|study|ai/\w+)\.py"
                 r"|(?:modules/rbot_\w+|exchanges/\w+)/(?:Cargo.toml|.+\.(?:rs|py)|tests/orders.json|src/common/exchange.json)",
                 name)
         require(allowed, f"Unexpected file in {path.name}: {name}")

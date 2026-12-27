@@ -60,13 +60,14 @@ fn parse_retry_after(value: &str) -> Option<Duration> {
     Some((until.to_utc() - chrono::Utc::now()).to_std().unwrap_or_default())
 }
 
-/// Send once. Any status but 200 is an `HttpError`.
+/// Send once. Any status but 200 is an `HttpError`. For files (`any_2xx`) a proxy may answer 203.
 async fn send(
     method: Method,
     url: &str,
     headers: &[(&str, &str)],
     body: &str,
     timeout: Option<Duration>,
+    any_2xx: bool,
 ) -> anyhow::Result<Response> {
     let mut request = CLIENT.request(method.clone(), url);
     if let Some(timeout) = timeout {
@@ -87,7 +88,7 @@ async fn send(
         .with_context(|| format!("no response to {method} {}", without_query(url)))?;
 
     let status = response.status();
-    if status == StatusCode::OK {
+    if status == StatusCode::OK || any_2xx && status.is_success() {
         return Ok(response);
     }
     let retry_after = response
@@ -157,7 +158,7 @@ pub async fn do_rest_request(
 }
 
 async fn request_text(method: Method, url: &str, headers: &[(&str, &str)], body: &str) -> anyhow::Result<String> {
-    send(method, url, headers, body, Some(Duration::from_secs(30)))
+    send(method, url, headers, body, Some(Duration::from_secs(30)), false)
         .await?
         .text()
         .await
@@ -186,7 +187,7 @@ pub async fn do_rest_read(
 pub async fn check_exist(url: &str) -> anyhow::Result<bool> {
     let mut retry = Retry::new(Some(API_BUDGET));
     loop {
-        match send(Method::HEAD, url, &[], "", Some(Duration::from_secs(30))).await {
+        match send(Method::HEAD, url, &[], "", Some(Duration::from_secs(30)), true).await {
             Ok(_) => return Ok(true),
             Err(e) if http_status(&e) == Some(StatusCode::NOT_FOUND) => return Ok(false),
             Err(e) if retry.again(&e).await => continue,
@@ -224,7 +225,7 @@ where
 {
     use tokio::io::AsyncWriteExt;
 
-    let mut response = send(Method::GET, url, &[], "", None).await?;
+    let mut response = send(Method::GET, url, &[], "", None, true).await?;
     let size = response.content_length().unwrap_or_default() as i64;
     let name = response
         .url()
@@ -392,7 +393,7 @@ mod tests {
     async fn a_broken_download_starts_over() {
         let dir = tempfile::tempdir().unwrap();
         let cut = "HTTP/1.1 200 X\r\nContent-Length: 9\r\nConnection: close\r\n\r\nhalf".to_string();
-        let server = serve(vec![cut, reply(200, "", "whole")]);
+        let server = serve(vec![cut, reply(203, "", "whole")]);
         let file = download_file(&format!("{}/day.csv", server.url), dir.path(), |_, _| {}).await.unwrap();
         assert_eq!(file.file_name().unwrap(), "day.csv");
         assert_eq!(std::fs::read_to_string(file).unwrap(), "whole");

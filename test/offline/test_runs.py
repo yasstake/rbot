@@ -249,7 +249,7 @@ class RunsTest(unittest.TestCase):
                 "    run = '%s-%d' % (sys.argv[2], i)\n"
                 "    runs.start(json.dumps(dict(run_id=run, started_at='', mode='back_test', period=[1, 2], note=None,\n"
                 "        agent=dict(name='a', params=dict(i=run)), fill_model=None, settings=dict(evaluate_from=None),\n"
-                "        markets=[dict(exchange='x', production=True, category='c', symbol='s', maker_fee='0',\n"
+                "        markets=[dict(name='s', exchange='x', production=True, category='c', symbol='s', maker_fee='0',\n"
                 "                      taker_fee='0', market_order_price_slip='0')])))\n"
                 "    runs.finish(run, json.dumps(dict(status='completed')))\n")
         jobs = [subprocess.Popen([sys.executable, "-I", "-c", code, str(self.root), str(n)], stderr=subprocess.PIPE)
@@ -427,10 +427,102 @@ class RunsTest(unittest.TestCase):
             with self.assertRaises(KeyError):
                 s.final(Calls(fail), "yes")
             s.final(Calls(attempt(s.final, Calls(low=102), "yes")), "yes")
-            self.assertRegex(errors.pop(), "being used for another candidate")
+            self.assertRegex(errors.pop(), "taken by another candidate")
             self.assertEqual(errors, [])
             self.assertEqual(s.report()["final"]["params"]["low"], 101)
             self.assertEqual(s.report()["holdout"]["settings_that_saw_it"], 1)
+
+    def test_a_final_run_that_saw_data_binds_its_candidate(self):
+        class Stops(Swing):
+            stop = False
+
+            def on_tick(self, *args):
+                if Stops.stop:
+                    raise KeyboardInterrupt
+                super().on_tick(*args)
+        s = self.new_study()
+        self.approved(s)
+        with quiet():
+            s.run(Stops())
+            s.run(Stops(low=102))
+            # The hash of the code covers `stop`, so it changes on neither side of a comparison here.
+            with patch.object(study.Study, "_candidate", staticmethod(
+                    lambda agent, report: next(r for r in report["candidates"] if r["params"] == agent.params))):
+                Stops.stop = True
+                with self.assertRaises(KeyboardInterrupt):
+                    s.final(Stops(), "yes")
+                with self.assertRaisesRegex(ValueError, "taken by another candidate"):
+                    s.final(Stops(low=102), "yes")
+                with self.assertRaises(KeyboardInterrupt):
+                    s.final(Stops(), "yes")
+                self.assertEqual(len(s.report()["unfinished"]), 2)
+
+    def test_names_of_markets_are_part_of_the_setting(self):
+        def pair(sol, eth):
+            return {sol: (self.exchange, self.sol), eth: (self.exchange, self.eth)}
+
+        def trials(markets):
+            with quiet():
+                sessions = Runner().back_test_multi(markets=markets, agent=Swings(), start_time=START,
+                                                    end_time=START + DAY)
+            info = next(iter(sessions.values())).run_info
+            return info["run_id"], info["result"]["trials"]["market"]
+        first, count = trials(pair("buy", "sell"))
+        self.assertEqual(count, 1)
+        self.assertEqual(trials(pair("sell", "buy"))[1], 2)
+        self.assertEqual(trials(pair("buy", "sell"))[1], 2)
+        arguments = dict(exchange=None, market=None, require_approval=False)
+        self.new_study(markets=pair("buy", "sell"), **arguments)
+        with self.assertRaisesRegex(ValueError, "exists with another"):
+            self.new_study(markets=pair("sell", "buy"), **arguments)
+        # The same market twice cannot be matched with the other run.
+        twice, _ = trials({"a": (self.exchange, self.sol), "b": (self.exchange, self.sol)})
+        self.assertIn("duplicate_markets", runs.compare_runs(twice, twice)["not_comparable"])
+        self.assertEqual(runs.compare_runs(first, first)["not_comparable"], [])
+
+    def test_live_runs_are_not_the_same_data(self):
+        self.back_test(Swing())
+        with runs._open(write=True) as db:
+            row = db.execute("SELECT run_id, info FROM runs").fetchone()
+            info = dict(json.loads(row["info"]), mode="dry_run_multi", period=None)
+            info["markets"][0]["data"] = None
+            db.execute("UPDATE runs SET mode='dry_run', start=NULL, end=NULL, info=?", (json.dumps(info),))
+        compared = runs.compare_runs(row["run_id"], row["run_id"])
+        self.assertEqual((compared["not_comparable"], compared["candidate_minus_base"]), (["period", "data"], {}))
+        with runs._open() as db:
+            self.assertTrue(db.in_transaction)  # all counts of one answer see the same state
+
+    def test_the_daily_position_is_that_of_its_own_day(self):
+        class Overnight(Swing):
+            def on_tick(self, session, side, price, size):
+                hour = session.timestamp // (3600 * SEC) % 24
+                if hour == 23 and session.position <= 0:
+                    session.market_order("Buy", 1)
+
+            def on_clock(self, session, time):
+                pass
+        class Sells(Overnight):
+            def on_tick(self, session, side, price, size):
+                last = session.timestamp % DAY == DAY - 300 * SEC
+                if last and session.position > 0:
+                    session.market_order("Sell", 1)  # fills at the first trade of the next day
+                elif not last:
+                    super().on_tick(session, side, price, size)
+        self.assertEqual([row[2] for row in self.back_test(Overnight()).run_info["result"]["daily"]], ["1", "1"])
+        self.assertEqual(self.back_test(Sells(), days=(0, 1)).run_info["result"]["daily"][0][2], "1")
+        daily = self.back_test(Sells()).run_info["result"]["daily"]
+        self.assertEqual(daily[0][2], "1")
+
+    def test_saved_text_holds_no_key(self):
+        fake = "AKfake-12345"
+        s = self.new_study()
+        with patch.dict(os.environ, {"FAKE_API_KEY": fake}), quiet():
+            p = s.propose("use " + fake, fake, 1, code=True, params=dict(
+                low=[101], size=[1], flip=[False], label=[fake]))
+            s.approve(p["id"], "yes " + fake)
+            s.run(Swing(), note="with " + fake)
+        self.assertNotIn(fake.encode(), runs.path().read_bytes())
+        self.assertEqual(runs.list_runs()[0]["note"], "with ***")
 
     def test_a_killed_run_keeps_its_place_until_it_is_cleared(self):
         s = self.new_study()
@@ -515,6 +607,7 @@ class RunsTest(unittest.TestCase):
         ids = [r["run_id"] for r in list_runs(source="runner")["items"]]
         self.assertEqual(compare_runs(ids[1], ids[0])["trials_now"]["candidate"]["market"], 2)
         self.assertEqual(compare_runs(ids[0], "f" * 64)["status"], "INCOMPARABLE")
+        self.assertEqual(compare_runs(ids[1][:8], ids[0])["params"], dict(low=[101, 102]))
         self.assertEqual(get_study("s")["trials"], 2)
         self.assertEqual(get_study()["items"][0]["name"], "s")
         topic = get_capabilities("improve_strategy")

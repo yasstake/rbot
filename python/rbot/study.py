@@ -25,7 +25,7 @@ from statistics import NormalDist, mean, stdev
 from typing import Any, Dict, Optional
 
 from . import runs
-from .rbot import Runner, describe_agent
+from .rbot import Runner, describe_agent, mask_secrets
 
 DAY = 86_400_000_000
 MIN_FILLS = 30
@@ -70,7 +70,8 @@ def luck(tries: int, days: int) -> float:
 
 def clear_unfinished(name: str) -> None:
     """Give back the tries and the holdout that killed runs of a study still reserve. Only when no run of
-    the study is active: a run that is still going would then not be counted."""
+    the study is active: a run that is still going would then not be counted. If a final run was stopped
+    halfway, this also lets another candidate use a holdout whose result may already be known."""
     with runs._open(write=True) as db:
         db.execute("DELETE FROM running WHERE study=?", (name,))
 
@@ -120,7 +121,7 @@ class Study:
                 raise ValueError("%s lacks %d day(s) of the study: %s" % (ids[-1], len(missing), ", ".join(missing[:10])))
         if len(set(self._quotes.values())) > 1 and set(rates or {}) != set(self._quotes):
             raise ValueError("profits are in %s. Pass rates with one rate for each market" % self._quotes)
-        plan = dict(markets=sorted(ids), start=first, evaluate_from=evaluate, holdout_from=hold, end=stop,
+        plan = dict(markets=sorted(ids), names=dict(zip(pairs, ids)), start=first, evaluate_from=evaluate, holdout_from=hold, end=stop,
                     max_trials=max_trials, require_approval=require_approval, rates={k: str(Decimal(v)) for k, v in (rates or {}).items()},
                     fill_model=fill_model)
         with runs._open(write=True) as db:
@@ -159,10 +160,12 @@ class Study:
         for key, allowed in (params or {}).items():
             if not (isinstance(allowed, list) and allowed or isinstance(allowed, dict) and set(allowed) == {"min", "max"}):
                 raise ValueError("params['%s'] must be a list of values or {'min': x, 'max': y}" % key)
+        change, reason = mask_secrets(change), mask_secrets(reason)
+        params = json.loads(mask_secrets(json.dumps(params or {})))
         left = self.report()["trials_left"]
         if left < tries:
             raise ValueError("only %d tries of this study are left" % left)
-        body = dict(change=change, reason=reason, tries=tries, params=params or {}, code=code)
+        body = dict(change=change, reason=reason, tries=tries, params=params, code=code)
         with runs._open(write=True) as db:
             number = db.execute("INSERT INTO proposals(study, created_at, state, used, body) VALUES(?,?,'proposed',0,?)",
                                 (self.name, _now(), json.dumps(body))).lastrowid
@@ -190,7 +193,7 @@ class Study:
             raise ValueError("user_words must quote the user's answer")
         with runs._open(write=True) as db:
             if not db.execute("UPDATE proposals SET state=?, user_words=? WHERE id=? AND study=? AND state IN (?, ?)",
-                              (state, words, proposal, self.name, "proposed",
+                              (state, mask_secrets(words), proposal, self.name, "proposed",
                                "approved" if state == "rejected" else "proposed")).rowcount:
                 raise ValueError("study '%s' has no open proposal %s" % (self.name, proposal))
 
@@ -241,7 +244,7 @@ class Study:
                                  % (plan["max_trials"], self.name, _unfinished(before)))
             proposal = self._permit(agent, before)
             place = self._reserve(db, "run", agent, proposal)
-        run_id = self._reserved(place, agent, plan["start"], plan["holdout_from"], plan["evaluate_from"], note, False)
+        run_id = self._reserved(place, False, agent, plan["start"], plan["holdout_from"], plan["evaluate_from"], note, False)
         with runs._open(write=True) as db:  # a failed run showed nothing and raised above
             db.execute("UPDATE proposals SET used=used+1 WHERE id=?", (proposal,))
             db.execute("DELETE FROM running WHERE id=?", (place,))
@@ -261,13 +264,14 @@ class Study:
         if user_words:
             note = "%sapproved by the user: %s" % (note + "; " if note else "", user_words)
         plan = self._plan
-        run_id = self._reserved(place, agent, plan["holdout_from"], plan["end"], 0, note, True)
+        run_id = self._reserved(place, True, agent, plan["holdout_from"], plan["end"], 0, note, True)
         with runs._open(write=True) as db:
-            # An unfinished run shows nothing and leaves the holdout locked. If this fails, the
-            # reservation stays, so that only the same candidate can try again.
+            # If this fails, the reservation stays, so that only the same candidate can try again.
             if runs._row(db, run_id)["status"] == "completed":
-                db.execute("UPDATE studies SET holdout='used', final_run=? WHERE name=?", (run_id, self.name))
-            db.execute("DELETE FROM running WHERE id=?", (place,))
+                db.execute("UPDATE studies SET final_run=?, holdout=CASE holdout WHEN 'released' THEN holdout "
+                           "ELSE 'used' END WHERE name=?", (run_id, self.name))
+            # Also those of earlier runs of this candidate that were stopped.
+            db.execute("DELETE FROM running WHERE study=? AND kind='final'", (self.name,))
         return self.report()["final"]
 
     def _open_holdout(self, db, agent, user_words, force):
@@ -295,21 +299,28 @@ class Study:
                              % ", ".join(k for k, ok in candidate["checks"].items() if not ok))
         if db.execute("SELECT 1 FROM running WHERE study=? AND kind='final' AND setting!=?",
                       (self.name, _setting(about))).fetchone():
-            raise ValueError("the holdout is being used for another candidate. If that process was killed, the same "
-                             "candidate can call final() again, or see rbot.study.clear_unfinished('%s')" % self.name)
+            raise ValueError("the holdout is taken by another candidate, whose run has not ended or was stopped after "
+                             "it had seen data. That candidate can call final() again. Only if the user decides to "
+                             "free the holdout anyway: rbot.study.clear_unfinished('%s')" % self.name)
         return self._reserve(db, "final", agent, None)
 
     def _reserve(self, db, kind, agent, proposal):
         return db.execute("INSERT INTO running(study, started_at, kind, setting, proposal) VALUES(?,?,?,?,?)",
                           (self.name, _now(), kind, _setting(describe_agent(agent)), proposal)).lastrowid
 
-    def _reserved(self, place, *run):
-        """Back test, and give the reservation back if that fails. It stays if the process is killed."""
+    def _reserved(self, place, holdout, *run):
+        """Back test, and give the reservation back if that fails. It stays if the process is killed,
+        or if the agent saw a part of the holdout."""
+        with runs._open() as db:
+            before = db.execute("SELECT coalesce(max(rowid), 0) FROM runs").fetchone()[0]
         try:
             return self._back_test(*run)
         except BaseException:
             with runs._open(write=True) as db:
-                db.execute("DELETE FROM running WHERE id=?", (place,))
+                stopped = db.execute("SELECT result FROM runs WHERE rowid>? AND study=? AND start>=?",
+                                     (before, self.name, self._plan["holdout_from"])).fetchall()
+                if not holdout or all(r["result"] and json.loads(r["result"])["last_time"] is None for r in stopped):
+                    db.execute("DELETE FROM running WHERE id=?", (place,))
             raise
 
     @staticmethod
