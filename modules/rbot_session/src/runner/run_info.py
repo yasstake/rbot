@@ -351,5 +351,5 @@ def describe(agent):
     return json.dumps(dict(
         run_id=uuid.uuid4().hex,
         agent=about,
-        environment=dict(rbot=getattr(rbot, "__version__", None), python=platform.python_version(),
-                         os=sys.platform, machine=platform.machine())), allow_nan=False)
+        # Nothing about the computer or its user. Logs are passed on.
+        environment=dict(rbot=getattr(rbot, "__version__", None), python=platform.python_version())), allow_nan=False)

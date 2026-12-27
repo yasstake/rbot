@@ -155,6 +155,7 @@ class RunsTest(unittest.TestCase):
         self.assertEqual((info["mode"], info["note"], info["agent"]["name"]), ("back_test", "first", "Swing"))
         self.assertEqual(info["agent"]["params"], dict(low=101, size=1, flip=False))
         self.assertEqual(info["agent"]["file"], "test_runs.py")
+        self.assertEqual(set(info["environment"]), {"rbot", "python", "catalog"})  # nothing about the computer
         self.assertEqual(len(info["agent"]["git"]["commit"]) if info["agent"]["git"] else 40, 40)
         self.assertEqual(info["period"], [START, START + 2 * DAY])
         market, = info["markets"]

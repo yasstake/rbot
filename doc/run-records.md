@@ -21,7 +21,7 @@ session.run_info["result"]  # 結果
 | `markets` | 取引所、銘柄、手数料率、`market_order_price_slip`、使った日数、欠けた日、データの指紋 |
 | `fill_model` | `order_latency_ms`、`cap_to_trade_volume`、`max_price_age_sec`。実注文では None |
 | `settings`、`period` | 指定した期間、`evaluate_from`、バックテストで再生した期間（終わりは含まない） |
-| `environment` | rbot、Python、銘柄カタログの版、OS |
+| `environment` | rbot と Python の版、`catalog`（内蔵の銘柄カタログのハッシュ。手数料率や注文の刻みなどが同じ版かを確かめる）。OS や機種など PC の情報は残さない |
 | `result` | 状態、例外の型、損益、注文数、約定数、建玉、下の表の値、試行回数 `trials` |
 
 | `result` の値 | 意味 |
