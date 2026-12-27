@@ -60,6 +60,7 @@ print(sessions["bitbank"].total_profit, sessions["bybit"].total_profit)
 |---|---|---|
 | `order_latency_ms` | 100 | 注文と取消が取引所に届くまでの時間 |
 | `cap_to_trade_volume` | True | 成行の約定を、到着後の約定の数量までに制限する |
+| `market_order_price_slip` | None | 成行を不利にする値幅を市場ごとに指定する。`{"BTC/JPY": 5}` の形で、率ではなく価格の差。指定しない市場はカタログの値（価格の刻みの2倍） |
 | `max_price_age_sec` | 0 | 最終約定がこれより古い市場への新規注文を `ValueError` で拒否する。0 は無効 |
 | `log_file` | None | 市場ごとにログを保存する。`run.log` は `run-<市場名>.log` になる |
 | `evaluate_from` | 0 | この時刻の前後に分けた成績も記録する |
@@ -75,7 +76,7 @@ print(sessions["bitbank"].total_profit, sessions["bybit"].total_profit)
 - 残高不足による拒否、取引所間の送金、無期限の資金調達料、借入費用
 - 通貨換算。損益は市場ごとの決済通貨建てで、合算は利用者が換算する
 
-すぐ動かせる例は [example_multi.py](../python/rbot/ai/example_multi.py) にある。AI には get_capabilities がこの例と `Runner.back_test_multi` の docstring を返すので、引数や約定モデルを変えたら docstring も直す。
+すぐ動かせる例は [example_multi.py](../python/rbot/ai/example_multi.py) にある。計算式と該当するコードは [約定モデルの内部](fill-model.md) にある。AI には get_capabilities がこの例と `Runner.back_test_multi` の docstring を返すので、引数や約定モデルを変えたら docstring も直す。
 
 AI と MCP から使う場合は [全ティックを使うローカル MCP](ai-ticks.md) の「2つの市場を比べる」を参照。
 
