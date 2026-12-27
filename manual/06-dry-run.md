@@ -71,7 +71,7 @@ print(log.orders)
 
 30分の実行で分かるのは「動くこと」だけです。成績を見るには、数週間は動かしてください。
 
-複数の市場を使うときは [`dry_run_multi`](multi-market-dry-run.md) を使います。
+複数の市場を使うときは [`dry_run_multi`](multi-market-dry-run.md) を使います。複数のボットを同時に動かす考え方は[配信モード](streaming-mode.md)にあります。
 
 ---
 

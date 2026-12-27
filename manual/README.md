@@ -23,6 +23,7 @@ rbot そのものを開発する人向けの文書は [doc/](../doc/) にあり�
 | 約定モデル、手数料、遅延、過剰最適化、期間の分け方 | [バックテストの考え方](backtest-concepts.md) |
 | 設定を試した回数の記録、Study による改良 | [実行記録と Study](run-records.md) |
 | 複数の取引所や銘柄を同時に使う | [複数市場のバックテスト](multi-market-backtest.md)、[複数市場の模擬実行](multi-market-dry-run.md) |
+| 市場データの受信とボットを別のプロセスに分け、ボットだけを入れ替える | [配信モード](streaming-mode.md) |
 | 約定データの取得、保存場所、検査と修復 | [データの取得と保存](data.md) |
 | 取引所ごとの対応状況、銘柄名、価格と数量の刻み | [取引所と銘柄](markets.md) |
 | Hyperliquid の使い方 | [Hyperliquid](hyperliquid.md) |
@@ -46,5 +47,6 @@ rbot そのものを開発する人向けの文書は [doc/](../doc/) にあり�
 - 引数 `market_order_price_slip`（0.5.1 ではカタログの値に固定）
 - `market.download()` の戻り値（0.5.1 では `None`）
 - 同じ `log_file` を使ったときに前のログを残す動作（0.5.1 では消えます）
+- [配信モード](streaming-mode.md)（`start_proxy` と `client=True`。0.5.1 では約定が届きません）
 
 「はじめに」のコードは、これらを使わずに動くように書いています。入っている版は `python -c "import rbot; print(rbot.__version__)"` で分かりますが、開発中の版も同じ `0.5.1` と表示することがあります。`python -c "import rbot; print(hasattr(rbot, 'Study'))"` が `True` なら、上の機能を使えます。
