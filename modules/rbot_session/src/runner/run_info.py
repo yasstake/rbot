@@ -287,6 +287,8 @@ def loaded_code(agent, found, unclear):
         parts[name] = code(function.__code__)
         modules.add(function.__globals__.get("__name__"))
         modules.update(imported(function.__code__))
+        if IMPORTERS & names(function.__code__) and not os.path.isfile(function.__code__.co_filename):
+            unclear.add("import_module in " + name)  # a notebook: `own_files` cannot read its source
         for i, value in enumerate(function.__defaults__ or ()):
             add("%s default %d" % (name, i), "", value)
         for k, value in (function.__kwdefaults__ or {}).items():
@@ -316,9 +318,42 @@ def imported(c):
     return found
 
 
+IMPORTERS = {"import_module", "__import__"}
+
+
+def absolute(level, name, package):
+    """Full name of a relative import, None if it leaves the package."""
+    if not level:
+        return name
+    parents = package.split(".") if package else []
+    if len(parents) < level:
+        return None
+    return ".".join([*parents[:len(parents) - level + 1], *filter(None, [name])])
+
+
+def called_import(call, package):
+    """Module that a call of import_module or __import__ loads. None if only running it tells."""
+    given = dict(zip(("name", "package"), call.args), **{k.arg: k.value for k in call.keywords})
+    simple = getattr(call.func, "id", None) != "__import__" or len(call.args) + len(call.keywords) == 1
+    if not simple or not given.keys() <= {"name", "package"}:  # level and fromlist of __import__, or **options
+        return None
+    name, base = given.get("name"), given.get("package")
+    name = name.value if isinstance(name, ast.Constant) else None
+    if not isinstance(name, str):
+        return None
+    level = len(name) - len(name.lstrip("."))
+    if not level:
+        return name
+    if isinstance(base, ast.Name) and base.id == "__package__":
+        base = package
+    else:
+        base = base.value if isinstance(base, ast.Constant) else None
+    return absolute(level, name[level:], base) if isinstance(base, str) else None
+
+
 @functools.lru_cache(maxsize=MAX_FILES)
-def read_source(source):
-    """Hash of a source file without its comments and formatting, its imports as (level, name), and
+def read_source(source, package):
+    """Hash of a source file without its comments and formatting, the modules it imports, and
     whether it also imports modules whose names are known only when it runs."""
     try:
         with warnings.catch_warnings():
@@ -327,22 +362,22 @@ def read_source(source):
         digest = hashlib.sha256(ast.dump(tree).encode("utf-8", "replace")).hexdigest()
     except (SyntaxError, ValueError, RecursionError):
         return hashlib.sha256(source).hexdigest(), (), False
+    nodes = list(ast.walk(tree))
+    importers = IMPORTERS | {alias.asname for node in nodes if isinstance(node, ast.ImportFrom)
+                             for alias in node.names if alias.name in IMPORTERS and alias.asname}
     imports, dynamic = set(), False
-    for node in ast.walk(tree):
+    for node in nodes:
         if isinstance(node, ast.Import):
-            imports.update((0, alias.name) for alias in node.names)
+            imports.update(alias.name for alias in node.names)
         elif isinstance(node, ast.ImportFrom):
             module = node.module or ""
-            imports.add((node.level, module))
-            imports.update((node.level, (module + "." + alias.name).lstrip(".")) for alias in node.names)
-        elif isinstance(node, ast.Call) and getattr(node.func, "attr", getattr(node.func, "id", None)) in (
-                "import_module", "__import__"):
-            name = node.args[0].value if node.args and isinstance(node.args[0], ast.Constant) else None
-            if isinstance(name, str):
-                imports.add((len(name) - len(name.lstrip(".")), name.lstrip(".")))
-            else:
-                dynamic = True
-    return digest, tuple(sorted(imports)), dynamic
+            imports.add(absolute(node.level, module, package))
+            imports.update(absolute(node.level, (module + "." + alias.name).lstrip("."), package) for alias in node.names)
+        elif isinstance(node, ast.Call) and getattr(node.func, "attr", getattr(node.func, "id", None)) in importers:
+            name = called_import(node, package)
+            dynamic |= name is None
+            imports.add(name)
+    return digest, tuple(sorted(imports - {None})), dynamic
 
 
 def locate(name):
@@ -401,18 +436,12 @@ def own_files(modules, main, unclear):
         files[label] = digest = hashlib.sha256(source).hexdigest()
         imports, dynamic = (), False
         if path.endswith((".py", ".pyw")):
-            digest, imports, dynamic = read_source(source)
+            digest, imports, dynamic = read_source(source, package)
         if path != main:
             sources[label] = digest
         if dynamic:
             unclear.add("import_module in " + label)
-        for level, target in imports:
-            if level:
-                parents = package.split(".") if package else []
-                if len(parents) < level:
-                    continue
-                target = ".".join([*parents[:len(parents) - level + 1], *filter(None, [target])])
-            todo.append(target)
+        todo.extend(imports)
     return files, sources
 
 

@@ -219,6 +219,41 @@ class RunsTest(unittest.TestCase):
                 self.assertEqual({k for k in base["files"] if base["files"][k] != about["files"][k]}, {name} - {"other.py"})
         self.assertEqual(found[-1]["not_compared"], ["import_module in deep.py"])
 
+    def test_modules_imported_by_a_call_count_or_are_named(self):
+        script = ("import sys, json; sys.path.insert(0, sys.argv[1])\nimport rbot, pkg.bot, strategy\n"
+                  "print(json.dumps([rbot.describe_agent(m.Bot()) for m in (strategy, pkg.bot)]))")
+
+        def start(call, x):
+            folder = Path(tempfile.mkdtemp(dir=self.root))
+            (folder / "pkg").mkdir()
+            body = ("import importlib\nfrom importlib import import_module as load\nBASE = 'pkg'\n"
+                    "class Bot:\n    def on_tick(self, *args): return %s.X\n" % call)
+            for name, text in {"strategy.py": body, "pkg/__init__.py": "", "pkg/bot.py": body,
+                               "pkg/signal.py": "X = %d\n" % x}.items():
+                (folder / name).write_text(text)
+            return subprocess.Popen([sys.executable, "-I", "-c", script, str(folder)], stdout=subprocess.PIPE,
+                                    stderr=subprocess.DEVNULL, text=True)
+
+        named = ["import_module in strategy.py"], ["import_module in pkg/bot.py"]
+        clear = [], []
+        cases = [("importlib.import_module('.signal', 'pkg')", clear), ("load('.signal', package='pkg')", clear),
+                 ("load(name='pkg.signal')", clear), ("load('.signal', __package__)", (named[0], [])),
+                 ("load('.signal', BASE)", named), ("load(BASE + '.signal')", named), ("load(*args)", named),
+                 ("__import__('signal', globals(), locals(), [], 1)", named)]
+        for i in range(0, len(cases), 2):
+            started = [(case, [start(case[0], x) for x in (1, 22)]) for case in cases[i:i + 2]]
+            for (call, unclear), processes in started:
+                old, new = [json.loads(p.communicate(timeout=60)[0].splitlines()[-1]) for p in processes]
+                for a, b, expected in zip(old, new, unclear):
+                    with self.subTest(call=call, file=a["file"]):
+                        self.assertEqual(a["not_compared"], expected)
+                        if not expected:
+                            self.assertIn("pkg/signal.py", a["files"])
+                            self.assertNotEqual(a["code_sha256"], b["code_sha256"])
+        cell = {"__name__": "__main__"}
+        exec("import importlib\nclass Bot:\n    def on_tick(self, *args): return importlib.import_module('x')", cell)
+        self.assertEqual(rbot.describe_agent(cell["Bot"]())["not_compared"], ["import_module in Bot.on_tick"])
+
     def test_the_valued_profit_matches_the_fills(self):
         agent = Swing()
         session = self.back_test(agent, days=(0, 3), evaluate_from=START + DAY)
@@ -663,6 +698,10 @@ class RunsTest(unittest.TestCase):
         for call, value, error in ((single, -1, "0 or positive"), (multi, {"SOL": -1}, "0 or positive"),
                                    (multi, {"BTC": 1}, "'BTC', which is not in markets")):
             with self.assertRaisesRegex(Exception, error):
+                call(market_order_price_slip=value)
+        # A sale at a price of zero or less ends the run instead of entering the profit.
+        for call, value in ((single, 200), (multi, {"SOL": 200})):
+            with self.assertRaisesRegex(ValueError, "market_order_price_slip 200 is not below the price"):
                 call(market_order_price_slip=value)
 
     def test_a_study_keeps_its_slippage(self):

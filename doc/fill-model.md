@@ -27,6 +27,7 @@ slip は `market_order_price_slip`。率ではなく価格の差で、注文量�
 
 - 標準の値は `price_unit` の2倍（`modules/rbot_lib/src/common/ccxt_config.rs`）。約定ログから推定した値ではない。
 - `back_test(market_order_price_slip=5)`、`back_test_multi(market_order_price_slip={"BTC/JPY": 5})`、`dry_run_multi`、`Study` の引数で変えられる。負の値と、`markets` にない名前はエラー。
+- 売りの約定価格が0以下になるときは、約定させずに `OrderValidationError`（`ValueError` の一種）で実行を止める。注文時のほか、注文が届くまでに価格が下がった場合も確かめる。
 - 使った値は実行記録の `markets[].market_order_price_slip` に残る。違う値は別の設定と数え、`compare_runs` は `costs` が違うと答える。
 
 該当するコードは `calc_dummy_execute_price_by_slip`（`session.rs`）と `execute_simulated_tick`（`session/simulation.rs`）。
