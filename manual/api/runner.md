@@ -66,13 +66,15 @@ back_test_multi(*, markets, agent, start_time, end_time, execute_time=0, verbose
 
 ```text
 dry_run(*, exchange, market, agent, log_memory=False, execute_time=0, verbose=False,
-        log_file=None, client=False, no_download=False, record=True, note=None) -> Session
+        log_file=None, client=False, no_download=False, record=True, note=None,
+        proxy_timeout=10) -> Session
 ```
 
 | 引数 | 意味 |
 |---|---|
 | `no_download` | `True` なら、開始時に過去の約定を取得しない。市場の配信には接続する |
 | `client` | `True` なら、取引所ではなく、同じ PC の [`start_proxy`](#start_proxy) から配信を受ける |
+| `proxy_timeout` ※ | `client=True` のとき、配信元が止まってから、エラーで終わるまでの秒数。`0` なら待ち続ける。それ以外は3以上。[詳しく](../streaming-mode.md#配信元が止まったとき) |
 
 ## dry_run_multi
 
@@ -89,7 +91,8 @@ dry_run_multi(*, markets, agent, execute_time=0, order_latency_ms=100,
 
 ```text
 real_run(*, exchange, market, agent, log_memory=False, execute_time=0, verbose=False,
-         log_file=None, client=False, no_download=False, record=True, note=None) -> Session
+         log_file=None, client=False, no_download=False, record=True, note=None,
+         proxy_timeout=10) -> Session
 ```
 
 > **実際の注文を出し、実際のお金が動きます。** 先に `back_test` と `dry_run` で確かめ、[実取引を始める前に](../07-real-run.md)を読んでください。実際の取引所での注文の成立と取消は、まだ検証していません。

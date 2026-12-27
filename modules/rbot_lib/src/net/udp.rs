@@ -14,7 +14,7 @@ use serde_derive::Serialize;
 
 use async_stream::stream;
 
-use crate::common::{env_rbot_multicast_addr, env_rbot_multicast_port, MarketMessage};
+use crate::common::{env_rbot_multicast_addr, env_rbot_multicast_port, ControlMessage, MarketMessage};
 
 #[pyclass(from_py_object)]
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -32,6 +32,26 @@ pub struct BroadcastMessage {
 }
 
 impl BroadcastMessage {
+    /// What `start_proxy` sends every second, for all markets. `running` is false in its last message.
+    pub fn beat(source: u64, running: bool) -> Self {
+        Self {
+            exchange: String::new(),
+            category: String::new(),
+            symbol: String::new(),
+            production: None,
+            source,
+            msg: MarketMessage::Control(ControlMessage {
+                status: running,
+                operation: "start_proxy".into(),
+                message: String::new(),
+            }),
+        }
+    }
+
+    pub fn is_beat(&self) -> bool {
+        self.exchange.is_empty() && matches!(self.msg, MarketMessage::Control(_))
+    }
+
     pub fn filter(&self, exchange: &str, category: &str, symbol: &str) -> bool {
         (self.exchange == exchange || exchange.is_empty())
             && (self.category == category || category.is_empty())
@@ -296,6 +316,7 @@ impl UdpReceiver {
 
     /// Messages of one market in one environment. A message of the other environment ends the
     /// channel with an `ErrorMessage`, because it would go on as if it were the same market.
+    /// Beats of the proxy come too, whatever market it relays.
     /// The queue keeps the `source` of every message, because the reader can be far behind.
     pub fn open_channel(
         exchange: &str,
@@ -323,8 +344,9 @@ impl UdpReceiver {
                 Err(_) => break,
             };
 
-            if msg.filter(&exchange, &category, &symbol) {
-                if msg.production != Some(production) {
+            let beat = msg.is_beat();
+            if beat || msg.filter(&exchange, &category, &symbol) {
+                if !beat && msg.production != Some(production) {
                     let error = MarketMessage::ErrorMessage(format!(
                         "start_proxy relays {} of {exchange} {symbol}, but this run needs {}",
                         environment(msg.production), environment(Some(production))));
@@ -416,6 +438,11 @@ mod test_udp {
             for proxy in [1, 2] {
                 let message = channel.recv_timeout(wait).unwrap();
                 assert_eq!((message.source, message.msg), (proxy, MarketMessage::make_message("ok")));
+            }
+            for running in [true, false] {
+                sender.send_message(&BroadcastMessage::beat(2, running)).unwrap();
+                let beat = channel.recv_timeout(wait).unwrap();
+                assert!(beat.is_beat() && matches!(beat.msg, MarketMessage::Control(c) if c.status == running));
             }
             send(wrong, 3, "wrong");
             send(Some(true), 2, "late");
