@@ -1,4 +1,6 @@
-# 複数市場のフォワードテスト
+# 複数市場の模擬実行
+
+[目次](README.md)
 
 `Runner.dry_run_multi` は、[back_test_multi](multi-market-backtest.md) 用の Agent を、書き換えずにライブの相場と模擬注文で動かす。バックテストの結果が、実際の配信の遅れや途切れの中でも成り立つかを確かめる。
 
@@ -22,7 +24,7 @@ print(sessions["bitbank"].total_profit, runner.feed_stats)
 
 ## 引数
 
-`order_latency_ms`、`cap_to_trade_volume`、`max_price_age_sec` は [back_test_multi の約定モデル](multi-market-backtest.md#約定モデル) と同じ意味で、既定値も同じ。
+`order_latency_ms`、`cap_to_trade_volume`、`max_price_age_sec`、`market_order_price_slip` は [back_test_multi の約定モデル](multi-market-backtest.md#約定モデル) と同じ意味で、既定値も同じ。
 
 | 引数 | 既定値 | 意味 |
 |---|---|---|

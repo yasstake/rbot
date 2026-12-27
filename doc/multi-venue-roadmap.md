@@ -6,7 +6,7 @@
 
 Python で書いた一つの EA が、既存 CEX と板型 DEX の相場を同時に読み、確定足ごとに価格差を記録し、指定した一市場にだけ模擬注文を出せるようにする。同じ記録を再生して判断を追跡できることを初回リリースの条件とする。現物と無期限先物の差には資金調達や契約条件が影響するため、比較例では商品種別を明示し、利益とは扱わない。
 
-[現状の対応表](../README.md)では Bybit、Binance、Bitbank の機能差が大きい。[Market と注文の共通処理](../modules/rbot_market/src/market.rs)を再利用し、[Runner](../modules/rbot_session/src/runner.rs) の単一市場 API を維持する。[Hyperliquid の試作](../exchanges/hyperliquid/src)は [Cargo.toml](../Cargo.toml) で無効。再利用可否は公開データの変換テストで判定する。
+[現状の対応表](../manual/markets.md#対応状況)では Bybit、Binance、Bitbank の機能差が大きい。[Market と注文の共通処理](../modules/rbot_market/src/market.rs)を再利用し、[Runner](../modules/rbot_session/src/runner.rs) の単一市場 API を維持する。[Hyperliquid の試作](../exchanges/hyperliquid/src)は [Cargo.toml](../Cargo.toml) で無効。再利用可否は公開データの変換テストで判定する。
 
 ## 優先順位と完了条件
 

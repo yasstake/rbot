@@ -1,5 +1,7 @@
 # 複数市場のバックテスト
 
+[目次](README.md)
+
 `Runner.back_test_multi` は、複数の市場の約定を時刻順に合流させて一つの Agent に渡す。取引所をまたぐ価格差の検証に使う。同じ Agent は [dry_run_multi](multi-market-dry-run.md) で、ライブの相場と模擬注文でも動く。複数市場の実注文には対応していない。
 
 `back_test`、`dry_run`、`real_run` 用の Agent は変わらない。起動方法によって Agent の書き方が決まる。
@@ -60,13 +62,15 @@ print(sessions["bitbank"].total_profit, sessions["bybit"].total_profit)
 |---|---|---|
 | `order_latency_ms` | 100 | 注文と取消が取引所に届くまでの時間 |
 | `cap_to_trade_volume` | True | 成行の約定を、到着後の約定の数量までに制限する |
-| `market_order_price_slip` | None | 成行を不利にする値幅を市場ごとに指定する。`{"BTC/JPY": 5}` の形で、率ではなく価格の差。指定しない市場はカタログの値（価格の刻みの2倍） |
 | `max_price_age_sec` | 0 | 最終約定がこれより古い市場への新規注文を `ValueError` で拒否する。0 は無効 |
+| `market_order_price_slip` | None | 成行を不利にする値幅を市場ごとに指定する。`{"BTC/JPY": 5}` の形で、率ではなく価格の差。指定しない市場はカタログの値（価格の刻みの2倍）。`markets` にない名前と負の値はエラー。[計算と使い方](backtest-concepts.md#成行の価格とスリッページ) |
 | `log_file` | None | 市場ごとにログを保存する。`run.log` は `run-<市場名>.log` になる |
 | `evaluate_from` | 0 | この時刻の前後に分けた成績も記録する |
 | `record`、`note` | True、None | [実行記録](run-records.md)に残すか、とメモ |
 
-成行は到着後に同じ方向の約定が出たときに、その価格と `market_order_price_slip` で約定する。買いは買い約定だけを使う。残りは次の約定へ繰り越す。`market_order` の戻り値は `New` で、約定は `on_update` で受け取る。指値は到着した次の約定から対象になる。取消が届く前に約定することもある。成行の未約定の残りと、まだ届いていない注文も取り消せる。一つの約定の数量を、自分の成行と指値で二重に使わない（`cap_to_trade_volume=False` では成行は約定の数量を超えて全量約定し、指値は残った数量だけ約定する）。
+成行は到着後に同じ方向の約定が出たときに、その価格から `market_order_price_slip` だけ不利な価格（買いは足し、売りは引く）で約定する。買いは買い約定だけを使う。残りは次の約定へ繰り越す。`market_order` の戻り値は `New` で、約定は `on_update` で受け取る。指値は到着した次の約定から対象になる。取消が届く前に約定することもある。成行の未約定の残りと、まだ届いていない注文も取り消せる。一つの約定の数量を、自分の成行と指値で二重に使わない（`cap_to_trade_volume=False` では成行は約定の数量を超えて全量約定し、指値は残った数量だけ約定する）。
+
+指値に `market_order_price_slip` は使わない。
 
 `order_latency_ms=0, cap_to_trade_volume=False` にすると `back_test` と同じ約定になる。
 
@@ -76,17 +80,6 @@ print(sessions["bitbank"].total_profit, sessions["bybit"].total_profit)
 - 残高不足による拒否、取引所間の送金、無期限の資金調達料、借入費用
 - 通貨換算。損益は市場ごとの決済通貨建てで、合算は利用者が換算する
 
-すぐ動かせる例は [example_multi.py](../python/rbot/ai/example_multi.py) にある。計算式と該当するコードは [約定モデルの内部](fill-model.md) にある。AI には get_capabilities がこの例と `Runner.back_test_multi` の docstring を返すので、引数や約定モデルを変えたら docstring も直す。
+すぐ動かせる例は [example_multi.py](../python/rbot/ai/example_multi.py) にある。計算式と該当するコードは、開発者向けの[約定モデルの内部](../doc/fill-model.md)にある。
 
-AI と MCP から使う場合は [全ティックを使うローカル MCP](ai-ticks.md) の「2つの市場を比べる」を参照。
-
-## 過去の back_test の結果への影響
-
-以前の版では、分の途中（`on_tick` など）で `session.ohlcv` または `session.ohlcvv` から60秒の倍数の足を取ると、最後の足にその1分の残りの約定、つまり未来の約定が含まれていた。`session.vap` も終了時刻に未来や 0 を指定すると同様だった。いずれも修正済み。
-
-該当する Agent のバックテストは実際より良い結果だった可能性があるため、再計算して比べ直す。あわせて次の動作も変わる。
-
-- `on_clock` で60秒の倍数以外の足を取ると、直前の約定まで含む。以前は最後の1約定が抜けていた。
-- 同じ市場の足を繰り返し取ると、データの最後の約定が重複して数えられ、最後の足の出来高と件数が増えることがあった。これも修正済み。
-- `ohlcv` の最初の足は、足の長さの区切りから始まる。0.5.1 までは分の区切りから始めていたため、`session.ohlcv` で60秒の倍数以外の足を取ると、`count` より古い足が先頭に付くことがあった。`market.ohlcv` に区切りの途中の開始時刻を渡すと、1分より長い最初の足から約定が欠けることもあった。最後の足は変わらない。足の先頭や全体を使う Agent は再計算して比べ直す。`ohlcvv` は以前から正しい。
-- `market.ohlcv` と `market.ohlcvv` は、分の途中の終了時刻をそのまま守る。以前はその1分の終わりまで含んでいた。
+AI と MCP から使う場合は [AI / MCP 連携](ai-mcp.md#2つの市場を比べる)を参照。

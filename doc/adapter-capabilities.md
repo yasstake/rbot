@@ -1,37 +1,8 @@
 # 取引所アダプターの機能宣言
 
-## Pythonから確認する
+## 宣言の使われ方
 
-```python
-from rbot import Bitbank, ExchangeConfig
-
-exchange = Bitbank()
-config = ExchangeConfig.open_exchange_market("bitbank", "BTC/JPY")
-assert exchange.capabilities(config) == exchange.capabilities("BTC/JPY")
-entry = exchange.capabilities(config)["client_order_id"]
-assert entry["supported"] is False
-print(entry["code"], entry["reason"])
-
-class Agent:
-    required_capabilities = ["trade_stream", "board_stream"]
-
-    def on_tick(self, session, *args):
-        pass
-```
-
-照会は組み込みの銘柄一覧とアダプターの実装を調べる。通信、認証、取引所側の取扱状況や口座権限の確認は行わない。
-`supported` は対応、`unsupported` は理由が判明している非対応、`unverified` は未確認を表す。後者2つは実行できない。
-未登録の文字列は銘柄解決時にエラーになる。取引所、商品種別、統一シンボル、ネイティブIDが一致しない設定は未確認として扱う。
-
-| 操作名 | 用途 |
-|---|---|
-| `archive`, `recent_trades`, `trades_range`, `klines` | 履歴ファイル、直近約定、期間指定の実約定、ローソク足 |
-| `board_snapshot`, `board_stream`, `trade_stream` | 板の取得、板配信、約定配信 |
-| `limit_order`, `market_order`, `cancel_order`, `open_orders` | 指値、成行、取消、未約定注文 |
-| `client_order_id`, `account`, `user_stream` | 顧客指定注文ID、残高、口座と注文の更新 |
-| `swap_quote` | Swap見積もり。既存3社では非対応 |
-| `positions`, `funding`, `leverage` | 先物の建玉、資金調達料、レバレッジ設定。既存3社では非対応 |
-| `schedule_cancel` | 指定時刻に全注文を取り消す安全装置（Hyperliquid の `scheduleCancel`）。既存3社では非対応 |
+利用者向けの照会方法と操作名の一覧は[取引所と銘柄](../manual/markets.md#対応している操作を調べる)にある。
 
 `download()` は、アダプターが `archive` や `recent_trades` を非対応（unsupported）と宣言していればその部分を飛ばす。未確認（unverified）の場合はこれまでどおりエラーにする。Runner の dry_run / real_run も、この 2 つは宣言されていれば（対応でも非対応でも）通す。公開アーカイブのない取引所は `market.archive_recorded()` で記録データから日ごとのアーカイブを作れる。
 

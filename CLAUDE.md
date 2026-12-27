@@ -18,7 +18,7 @@ After fixing something a pull request review or a failed CI check reported, alwa
 
 rbot is a Python crypto trading bot framework written in Rust, designed for tick-based backtesting and live trading. The core architecture includes:
 
-- **Exchange modules** (`exchanges/`) - Exchange-specific implementations. Binance, Bybit, Bitbank and Hyperliquid (market data and local history, see `doc/hyperliquid.md`) are built into the Python package; Bitflyer is a workspace member but not linked into `rbot`
+- **Exchange modules** (`exchanges/`) - Exchange-specific implementations. Binance, Bybit, Bitbank and Hyperliquid (market data and local history, see `manual/hyperliquid.md`) are built into the Python package; Bitflyer is a workspace member but not linked into `rbot`
 - **Core library** (`modules/rbot_lib/`) - Common utilities, database, networking components
 - **Session management** (`modules/rbot_session/`) - Trading session, order management, and Python interface
 - **Market data** (`modules/rbot_market/`) - Market data handling and abstraction
@@ -26,6 +26,13 @@ rbot is a Python crypto trading bot framework written in Rust, designed for tick
 - **DEX signing** (`modules/rbot_wallet/`) - EVM key, EIP-712 signing, nonces and Hyperliquid L1 action signing for DEX adapters (see `doc/dex-signing.md`)
 
 The framework supports three execution modes: backtest, dry_run, and production, allowing bots to run without modification across different environments.
+
+## Documentation
+
+- `manual/` is for people who use rbot: Japanese, one topic per file, entry point `manual/README.md`. `01-` to `07-` are the tutorial and are read in order; `api/` lists classes and methods. A new page must be linked from the table of contents
+- `doc/` is for people who develop rbot: design, plans, investigations, adapters, release. Files that the package or published pages need also stay there (`doc/pypi.md` is the PyPI page; `doc/ai-ticks.md` and `doc/order-lifecycle.md` only point to `manual/`, because the PyPI page of 0.5.1 links to them)
+- Where to put a new document: if a user needs it to run something or to read a result, `manual/`; if only a reader of the source needs it, `doc/`. If both, split it and link. Do not repeat the same text in both
+- Change `manual/` together with the behaviour: `manual/api/` when a public signature or default changes, `manual/backtest-concepts.md` when a fill rule changes, `manual/changes.md` for every change a user can notice. Features that are not released yet are listed in `manual/README.md` (対象の版)
 
 ## Recent Testing Activities
 
@@ -99,9 +106,9 @@ pytest -v test/
 - **Session**: Provides abstraction layer for market interaction, ordering, and data access
 - **Market**: API and database wrapper for specific trading pairs per exchange
 - **Runner**: Orchestrates session execution across different modes (back test / dry run / real run)
-- **Multi-market back test**: `Runner.back_test_multi` (`modules/rbot_session/src/runner/multi.rs`, fill model in `session/simulation.rs`, see `doc/multi-market-backtest.md`). Agents get a dict of sessions. A `Session` without a `Simulation` must keep the `back_test` behaviour. The formulas of simulated fills are in `doc/fill-model.md`; keep it and the `back_test` docstring in line with them
-- **Multi-market dry run**: `Runner.dry_run_multi` (`runner/multi/live.rs`, see `doc/multi-market-dry-run.md`) feeds live trades from `MARKET_HUB.subscribe_markets` to the same callbacks and fill model as `back_test_multi` (`multi_trade` / `multi_clock` in `multi.rs`). Change shared behaviour there, not in one of the two sources. No real orders
-- **Run records** (`doc/run-records.md`): `runner/record.rs` writes `meta` (first line) and `result` (last line) to the log of every session, in all run modes. `runner/run_info.py` (embedded) describes the agent: never record secrets, source text, exception messages or anything about the computer (OS, machine, user, full paths) there. It follows the imports of the agent's file (`own_files`) by reading source, and must never import a module to do so. `session/performance.rs` values open positions and must only measure. Never add a new `LogMessage` variant, because older versions cannot read such logs; add a field to `LogRecord`
+- **Multi-market back test**: `Runner.back_test_multi` (`modules/rbot_session/src/runner/multi.rs`, fill model in `session/simulation.rs`, see `manual/multi-market-backtest.md`). Agents get a dict of sessions. A `Session` without a `Simulation` must keep the `back_test` behaviour. The formulas of simulated fills are in `doc/fill-model.md`; keep it and the `back_test` docstring in line with them
+- **Multi-market dry run**: `Runner.dry_run_multi` (`runner/multi/live.rs`, see `manual/multi-market-dry-run.md`) feeds live trades from `MARKET_HUB.subscribe_markets` to the same callbacks and fill model as `back_test_multi` (`multi_trade` / `multi_clock` in `multi.rs`). Change shared behaviour there, not in one of the two sources. No real orders
+- **Run records** (`manual/run-records.md`): `runner/record.rs` writes `meta` (first line) and `result` (last line) to the log of every session, in all run modes. `runner/run_info.py` (embedded) describes the agent: never record secrets, source text, exception messages or anything about the computer (OS, machine, user, full paths) there. It follows the imports of the agent's file (`own_files`) by reading source, and must never import a module to do so. `session/performance.rs` values open positions and must only measure. Never add a new `LogMessage` variant, because older versions cannot read such logs; add a field to `LogRecord`
 - **Run history** (`python/rbot/runs.py`): owns `runs.sqlite` in the data root and counts tried settings. `Runner` calls `check_holdout` (before it opens a log file), `start` and `finish`. `finish` also pays the try of a study in the same transaction (`_study`). The built-in plans call `held_back` themselves, because their worker has its own data root. A failure there is a warning, except in `check_holdout`: a locked holdout, or a file that cannot be read, stops the back test. It also returns where the replay must stop, because `execute_time` counts from the first trade. Pass `record=False` for runs that are not the user's (`worker.py`)
 - **Study** (`python/rbot/study.py`): explore / evaluate / locked holdout, proposals the user must approve, and the try limit. The AI may propose freely, but `run` and `final` need the user's yes. Keep the steps in `capabilities.py` (`IMPROVE_STRATEGY`) and `example_study.py` in line with it. `run` and `final` check and reserve (table `running`) in one write transaction; keep it so. An agent with `not_compared` values never counts as a repeat. Mask user text with `mask_secrets` before saving it (knows the keys of the environment and of `~/.rusty-bot/.env`, but reads no file under `RBOT_PUBLIC_ONLY`)
 - A new top-level module in `python/rbot/` must be added to both lists in `scripts/check-release.py`, or release builds fail
@@ -117,7 +124,7 @@ pytest -v test/
 - `MarketConfig.price_sig_figs` limits significant figures of limit prices on top of `price_unit`
 
 ### AI / MCP
-- `python/rbot/ai/` holds the `rbot-ai` CLI and stdio MCP server (see `doc/ai-ticks.md`)
+- `python/rbot/ai/` holds the `rbot-ai` CLI and stdio MCP server (see `manual/ai-mcp.md`)
 - `get_capabilities` (`capabilities.py`) tells an AI what this install can do. Availability is probed from the real objects. Its text comes from the `Runner` docstrings (`runner.rs`) and `example_single.py` / `example_multi.py`, so update those with the behaviour. A new public `Runner` method must be added to `_features()` or `INTERNAL`, or `test_ai.py` fails
 - The first paragraph of `INSTRUCTIONS` (`python/rbot/ai/__init__.py`) must stay within 512 characters and stand on its own, because clients may cut or hide the rest
 - `YYYY-MM-DD` periods in `rbot-ai` include the `end` day (`history.interval`); microsecond integers (`to_us`, `end_time`) stay exclusive. A plan's `split` is the first evaluation day (`history.periods`). The `runs` table's `end` column holds the day after the last one
