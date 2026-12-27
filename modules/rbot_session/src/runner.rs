@@ -20,7 +20,7 @@ use rbot_lib::{
     net::{UdpReceiver, UdpSender},
 };
 
-use rbot_server::start_board_server;
+use rbot_server::{BoardServer, BOARD_ADDRESS};
 
 mod missing;
 mod multi;
@@ -537,21 +537,35 @@ impl Runner {
     }
 
     /// Relay live market data to other processes on this machine that run with `client=True`.
-    /// Never returns.
-    pub fn start_proxy(&mut self) -> anyhow::Result<()> {
+    /// Open the market streams first. Runs until Ctrl-C.
+    ///
+    /// Order books are served on 127.0.0.1:8080. It is an error if that port is taken, for
+    /// example by another `start_proxy`, and then nothing is relayed.
+    pub fn start_proxy(&mut self, py: Python) -> anyhow::Result<()> {
         self.execute_mode = ExecuteMode::Real;
 
+        // Before the first trade is sent: two proxies would send every trade twice.
+        let boards = BoardServer::start(BOARD_ADDRESS)?;
         let receiver = MARKET_HUB.subscribe_all()?;
         let sender = UdpSender::open();
 
-        start_board_server()?;
-
         loop {
-            let message = receiver.recv()?;
-
-            if sender.send_message(&message).is_err() {
-                log::warn!("Failed to send message: {:?}", message);
-            }
+            // Python threads and Ctrl-C get their turn, also while trades arrive without a pause.
+            py.check_signals()?;
+            anyhow::ensure!(boards.is_running(), "the order book server stopped");
+            py.detach(|| {
+                let checked = Instant::now();
+                while let Some(wait) = STREAM_CHECK.checked_sub(checked.elapsed()) {
+                    match receiver.recv_timeout(wait) {
+                        Ok(message) => if let Err(e) = sender.send_message(&message) {
+                            log::warn!("Failed to send message: {e}: {message:?}");
+                        },
+                        Err(RecvTimeoutError::Timeout) => break,
+                        Err(e) => return Err(e),
+                    }
+                }
+                Ok(())
+            })?;
         }
     }
 }
@@ -1492,3 +1506,6 @@ impl Runner {
 
 #[cfg(test)]
 mod mode_tests;
+
+#[cfg(test)]
+mod proxy_tests;
