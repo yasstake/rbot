@@ -968,7 +968,8 @@ mod test_transaction_table {
 
     #[test]
     fn test_select_gap_chunks() -> anyhow::Result<()> {
-        let db_name = db_full_path("FTX", "SPOT", "BTC-PERP", false);
+        let dir = tempfile::tempdir().unwrap();
+        let db_name = dir.path().join("test.db");
         let db = TradeDataFrame::open(db_name.to_str().unwrap()).unwrap();
 
         let chunks = db.select_gap_chunks(NOW() - DAYS(1), NOW(), 1_000_000 * 13)?;
@@ -989,7 +990,8 @@ mod test_transaction_table {
 
     #[test]
     fn test_select_time_chunk_from() {
-        let db_name = db_full_path("FTX", "SPOT", "BTC-PERP", false);
+        let dir = tempfile::tempdir().unwrap();
+        let db_name = dir.path().join("test.db");
         let db = TradeDataFrame::open(db_name.to_str().unwrap()).unwrap();
 
         let chunks = db.find_time_chunk_from(NOW() - DAYS(1), NOW(), 1_000_000 * 10);
@@ -1003,7 +1005,8 @@ mod test_transaction_table {
 
     #[test]
     fn test_select_time_chunk_to() {
-        let db_name = db_full_path("FTX", "SPOT", "BTC-PERP", false);
+        let dir = tempfile::tempdir().unwrap();
+        let db_name = dir.path().join("test.db");
         let db = TradeDataFrame::open(db_name.to_str().unwrap()).unwrap();
 
         let chunks = db.find_time_chunk_to(NOW() - DAYS(1), NOW(), 1_000_000 * 120);
@@ -1017,7 +1020,8 @@ mod test_transaction_table {
 
     #[test]
     fn test_select_time_chunks() -> anyhow::Result<()> {
-        let db_name = db_full_path("FTX", "SPOT", "BTC-PERP", false);
+        let dir = tempfile::tempdir().unwrap();
+        let db_name = dir.path().join("test.db");
         let db = TradeDataFrame::open(db_name.to_str().unwrap()).unwrap();
 
         let chunks = db.select_time_chunks_in_db(NOW() - DAYS(1), NOW(), 1_000_000 * 10)?;

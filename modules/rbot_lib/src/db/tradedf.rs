@@ -11,7 +11,7 @@ use pyo3_polars::PyDataFrame;
 use crate::{
     common::{time_string, MarketConfig, MicroSec, Trade, DAYS, FLOOR_DAY, NOW, TODAY},
     db::{
-        append_df, end_time_df, make_empty_ohlcvv, merge_df, ohlcv_start, ohlcvv_df,
+        append_df, end_time_df, make_empty_ohlcvv, mark_time_order, merge_df, ohlcv_start, ohlcvv_df,
         start_time_df, TradeBuffer, select_df_lazy
     },
     net::RestApi,
@@ -62,6 +62,12 @@ pub struct TradeDataFrame {
 
     cache_df: DataFrame,
     cache_ohlcvv: DataFrame,
+    /// Period of the archive that is in the cache. Its files do not change while this holds, so
+    /// they are read once. Trades of the DB still arrive and are read at every call.
+    cached_archive: Option<(MicroSec, MicroSec)>,
+    /// First day of the archive when `cached_archive` was set. `rbot-ai sync` in another process
+    /// can add earlier days.
+    cached_archive_start: MicroSec,
 }
 
 impl TradeDataFrame {
@@ -104,10 +110,16 @@ impl TradeDataFrame {
         self.archive.clone()
     }
 
+    #[doc(hidden)]
+    pub fn expire_archive_check(&mut self) {
+        self.archive.expire_check();
+    }
+
     /// Replace the archive with one that was updated outside the DB lock
     /// (e.g. after `TradeArchive::download`).
     pub fn set_archive(&mut self, archive: TradeArchive) {
         self.archive = archive;
+        self.cached_archive = None;
     }
 
     pub fn start_time(&self) -> MicroSec {
@@ -187,6 +199,7 @@ impl TradeDataFrame {
         force: bool,
         allow_partial: bool,
     ) -> anyhow::Result<Vec<super::DayReport>> {
+        self.cached_archive = None;
         let first = if start > 0 { start } else { self.db.start_time(0) };
         let end = if end > 0 { end.min(TODAY()) } else { TODAY() };
         let mut reports = Vec::new();
@@ -221,6 +234,7 @@ impl TradeDataFrame {
     pub fn clear_cache(&mut self) {
         self.cache_df = TradeBuffer::new().to_dataframe();
         self.cache_ohlcvv = make_empty_ohlcvv();
+        self.cached_archive = None;
     }
 
     pub async fn download_archive<T>(
@@ -233,6 +247,7 @@ impl TradeDataFrame {
     where
         T: RestApi,
     {
+        self.cached_archive = None;
         self.archive.download(api, ndays, force, verbose).await
     }
 
@@ -305,6 +320,27 @@ impl TradeDataFrame {
 
         self.cache_df = select_df_lazy(&self.cache_df, forget_before, 0).collect()?;
         self.cache_ohlcvv = select_df_lazy(&self.cache_ohlcvv, forget_before, 0).collect()?;
+        self.cached_archive = self.cached_archive
+            .map(|(start, end)| (start.max(forget_before), end))
+            .filter(|(start, end)| start < end);
+
+        Ok(())
+    }
+
+    /// Read a period into the cache, and remember which part of it came from the archive.
+    fn load_cache(&mut self, start_time: MicroSec, end_time: MicroSec) -> anyhow::Result<()> {
+        let df = self.fetch_cache_df(start_time, end_time)?;
+        self._update_cache_df(&df)?;
+
+        let archive_end = self.get_archive_end_time();
+        let end = if end_time == 0 { archive_end } else { end_time.min(archive_end) };
+        if start_time < end {
+            self.cached_archive_start = self.archive.start_time();
+            self.cached_archive = Some(match self.cached_archive {
+                Some((s, e)) if start_time <= e && s <= end => (s.min(start_time), e.max(end)),
+                _ => (start_time, end),
+            });
+        }
 
         Ok(())
     }
@@ -318,6 +354,8 @@ impl TradeDataFrame {
 
         let ohlcvv = ohlcvv_df(df, 0, 0, OHLCV_WINDOW_SEC)?;
         self.cache_ohlcvv = merge_df(&self.cache_ohlcvv, &ohlcvv)?;
+        mark_time_order(&mut self.cache_df)?;
+        mark_time_order(&mut self.cache_ohlcvv)?;
 
         Ok(())
     }
@@ -346,19 +384,27 @@ impl TradeDataFrame {
         let df_end = end_time_df(&self.cache_df).unwrap_or(0);
 
         if force || df_start == 0 {
-            let df = self.fetch_cache_df(start_time, end_time)?;
-            self._update_cache_df(&df)?;
+            self.load_cache(start_time, end_time)?;
         }
         else {
+            // Looks at the directory from time to time. Without this, calls that the cache can
+            // answer would never notice days that another process added.
+            self.archive.end_time();
+            if self.archive.start_time() != self.cached_archive_start {
+                self.cached_archive = None;
+            }
+            // The archive up to here is in the cache.
+            let cached = self.cached_archive.filter(|(start, _)| *start <= start_time).map_or(0, |(_, end)| end);
+
             let start_time = if start_time <= df_start {
-                start_time
+                start_time.max(cached)
             }
             else {
                 if df_start < start_time - DAYS(4) {
                     self.expire_cache_df(FLOOR_DAY(start_time - DAYS(2)))?;
                 }
 
-                ohlcv_start(df_end)
+                ohlcv_start(df_end).max(cached)
             };
 
             let end_time = if df_end <= end_time || end_time == 0 {
@@ -369,8 +415,7 @@ impl TradeDataFrame {
             };
             
             if start_time < end_time || end_time == 0 {
-                let df = self.fetch_cache_df(start_time, end_time)?;
-                self._update_cache_df(&df)?;
+                self.load_cache(start_time, end_time)?;
             }
         };
 
@@ -715,6 +760,8 @@ impl TradeDataFrame {
 
             cache_df: df,
             cache_ohlcvv: ohlcv,
+            cached_archive: None,
+            cached_archive_start: 0,
         })
     }
 }

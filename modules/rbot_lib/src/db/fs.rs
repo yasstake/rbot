@@ -62,19 +62,16 @@ pub fn project_dir() -> String {
 
 
 
-pub fn db_path_root(exchange_name: &str, category: &str, symbol: &str, production: bool) -> PathBuf {
-    let project_dir = get_data_root();
-    let project_dir = PathBuf::from(project_dir);
-    
-    let exchange_dir = project_dir.join(exchange_name);
-    let category_dir = exchange_dir.join(category);
-    let symbol_dir = category_dir.join(symbol);
+fn market_dir(data_root: &str, exchange_name: &str, category: &str, symbol: &str, production: bool) -> PathBuf {
+    PathBuf::from(data_root)
+        .join(exchange_name)
+        .join(category)
+        .join(symbol)
+        .join(if production { "PRODUCTION" } else { "TEST" })
+}
 
-    let db_root = if production {
-        symbol_dir.join("PRODUCTION")        
-    } else {
-        symbol_dir.join("TEST")
-    };
+pub fn db_path_root(exchange_name: &str, category: &str, symbol: &str, production: bool) -> PathBuf {
+    let db_root = market_dir(&get_data_root(), exchange_name, category, symbol, production);
 
     let _ = fs::create_dir_all(&db_root);
 
@@ -106,15 +103,12 @@ mod test_fs {
     }
 
     #[test]
-    fn test_db_full_path() {
-        let db = db_full_path("FTX", "SPOT", "BTC-PERP",  false);
-        println!("{:?}", db);
+    fn test_market_dir() {
+        // Only builds the path. db_path_root would create it in the user's data folder.
+        let path = |production| market_dir("root", "bybit", "linear", "BTCUSDT", production);
+        let market = PathBuf::from("root").join("bybit").join("linear").join("BTCUSDT");
 
-        let db = db_full_path("FTX", "SPOT", "BTC-PERP",  true);
-        println!("{:?}", db);
-
-        let db = db_full_path("FTX", "SPOT", "BTC-PERP", false);
-        println!("{:?}", db);
-
+        assert_eq!(path(true), market.join("PRODUCTION"));
+        assert_eq!(path(false), market.join("TEST"));
     }
 }

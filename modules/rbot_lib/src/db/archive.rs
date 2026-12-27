@@ -338,7 +338,9 @@ impl TradeArchive {
         start_time: MicroSec,
         end_time: MicroSec,
     ) -> anyhow::Result<DataFrame> {
-        let dates = self.select_dates(start_time, end_time)?;
+        // The end is excluded, so an end at midnight needs nothing of that day.
+        let last = if 0 < end_time { end_time - 1 } else { 0 };
+        let dates = self.select_dates(start_time, last)?;
 
         let mut df = Self::make_empty_cachedf();
 
@@ -506,6 +508,12 @@ impl TradeArchive {
             self.analyze()?;
         }
         Ok(())
+    }
+
+    /// Look at the directory again at the next use, as after `ARCHIVE_CHECK_INTERVAL`. For tests.
+    #[doc(hidden)]
+    pub fn expire_check(&mut self) {
+        self.end_time_update_t = 0;
     }
 
     /// analyze archive directory, find start_time, end_time
