@@ -13,6 +13,7 @@ import warnings
 from datetime import datetime, timezone
 from decimal import Decimal
 from pathlib import Path
+from unittest.mock import patch
 
 import rbot
 from rbot import Hyperliquid, Logger, Runner, Study, runs, set_data_root, study
@@ -50,6 +51,31 @@ class Swing:
 
     def on_update(self, session, order):
         self.updates.append((order.update_time, str(order.status), str(order.order_side), Decimal(str(order.execute_price))))
+
+
+class Calls(Swing):
+    """Does something else in the middle of the run, as another process could."""
+    hook = None
+
+    def __init__(self, hook=None, **params):
+        super().__init__(**params)
+        self.hook = hook
+
+    def on_init(self, session):
+        if self.hook:
+            self.hook()
+
+
+class Sees(Swing):
+    def __init__(self, **params):
+        super().__init__(**params)
+        self.times = []
+
+    def on_tick(self, session, *args):
+        self.times.append(session.timestamp)
+
+    def on_backtest_trade(self, trade):
+        self.times.append(trade.time)
 
 
 class Swings:
@@ -234,13 +260,33 @@ class RunsTest(unittest.TestCase):
             self.assertEqual(db.execute("SELECT count(*), count(DISTINCT config) FROM runs WHERE status='completed'")
                              .fetchone(), (80, 80))
 
-    def test_a_broken_history_does_not_change_the_run(self):
-        good = Swing()
+    def test_a_history_that_cannot_be_written_does_not_change_the_run(self):
+        good, bad = Swing(), Swing()
         self.back_test(good)
-        runs.path().write_bytes(b"no database" * 100)
-        bad = Swing()
-        self.assertIsNone(self.back_test(bad).run_info["result"].get("trials"))
+        with patch.object(runs, "start", side_effect=sqlite3.OperationalError("full")):
+            self.assertIsNone(self.back_test(bad).run_info["result"].get("trials"))
         self.assertEqual(good.updates, bad.updates)
+
+    def test_a_back_test_stops_if_the_holdout_cannot_be_checked(self):
+        self.back_test(Swing())
+        runs.path().unlink()
+        with sqlite3.connect(str(runs.path())) as db:
+            db.execute("CREATE TABLE runs(run_id TEXT)")  # no study was ever saved
+        db.close()
+        self.back_test(Swing(), record=False)
+        runs.path().unlink()
+        self.new_study()
+        db = sqlite3.connect(str(runs.path()), isolation_level=None)
+        try:
+            db.execute("BEGIN EXCLUSIVE")
+            with patch.object(runs, "TIMEOUT", 0.1), self.assertRaisesRegex(RuntimeError, "Try again"):
+                self.back_test(Swing(), days=(10, 12), record=False)
+        finally:
+            db.close()
+        runs.path().write_bytes(b"no database" * 100)
+        for record in (True, False):
+            with self.assertRaisesRegex(RuntimeError, "move it away"):
+                self.back_test(Swing(), record=record)
 
     def test_every_market_has_its_own_record(self):
         markets = {"SOL": (self.exchange, self.sol), "ETH": (self.exchange, self.eth)}
@@ -334,6 +380,98 @@ class RunsTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "exists with another"):
             self.new_study(max_trials=500)
         self.assertEqual(self.new_study().report(), report)
+
+    def test_no_run_reaches_into_the_holdout(self):
+        hold = START + 11 * DAY
+
+        def last(days=(10, 12), **kwargs):
+            agent = Sees()
+            self.back_test(agent, days=days, execute_time=86400, **kwargs)
+            return max(agent.times)
+        self.assertGreaterEqual(last(), hold)  # the time counts from the end of the warm-up
+        self.new_study()
+        for record in (True, False):
+            self.assertEqual(last(record=record), hold - 300 * SEC)
+        study.release("s")
+        self.assertGreaterEqual(last(), hold)
+
+    def test_parallel_runs_cannot_share_the_holdout_or_a_try(self):
+        s = self.new_study(max_trials=3)
+        self.approved(s, tries=2)
+        errors = []
+
+        def attempt(call, *args):
+            def hook():
+                try:
+                    call(*args)
+                except (ValueError, PermissionError) as error:
+                    errors.append(str(error))
+            return hook
+        with quiet():
+            s.run(Calls())
+            # The second and last approved try is taken by a run that has not ended.
+            s.run(Calls(attempt(s.run, Calls(low=103)), low=102))
+            self.assertRegex(errors.pop(), "tries are used")
+            # So is the last try of the study, whatever is approved.
+            wide = s.propose("c", "r", 1, code=True, params=dict(low=[104], size=[1], flip=[False]))
+            s.approve(wide["id"], "yes")
+            with sqlite3.connect(str(runs.path())) as db:
+                db.execute("UPDATE proposals SET body=replace(body, '\"tries\": 1', '\"tries\": 9')")
+            db.close()
+            s.run(Calls(attempt(s.run, Calls(low=105)), low=104))
+            self.assertRegex(errors.pop(), "all 3 tries.*1 of them by runs that have not ended")
+            self.assertEqual((s.report()["trials"], s.report()["unfinished"]), (3, []))
+            # A failed run gives the holdout back. One that goes on keeps it.
+            def fail():
+                raise KeyError("x")
+            with self.assertRaises(KeyError):
+                s.final(Calls(fail), "yes")
+            s.final(Calls(attempt(s.final, Calls(low=102), "yes")), "yes")
+            self.assertRegex(errors.pop(), "being used for another candidate")
+            self.assertEqual(errors, [])
+            self.assertEqual(s.report()["final"]["params"]["low"], 101)
+            self.assertEqual(s.report()["holdout"]["settings_that_saw_it"], 1)
+
+    def test_a_killed_run_keeps_its_place_until_it_is_cleared(self):
+        s = self.new_study()
+        number = self.approved(s)
+        with quiet():
+            s.run(Swing())
+            s.run(Swing(low=102))
+            with runs._open(write=True) as db:
+                s._reserve(db, "final", Swing(), None)
+                s._reserve(db, "run", Swing(low=103), number)
+            report = s.report()
+            self.assertEqual((report["trials_left"], report["proposals"][0]["used"]), (47, 3))
+            self.assertEqual([r["kind"] for r in report["unfinished"]], ["final", "run"])
+            json.dumps(report, allow_nan=False)
+            with self.assertRaisesRegex(ValueError, "clear_unfinished"):
+                s.final(Swing(low=102), "yes")
+            study.clear_unfinished("s")
+            self.assertEqual((s.report()["trials_left"], s.report()["unfinished"]), (48, []))
+            self.assertEqual(s.final(Swing(low=102), "yes")["params"]["low"], 102)
+
+    def test_a_setting_that_cannot_be_told_apart_is_never_a_repeat(self):
+        class Weighted(Swing):
+            def __init__(self, weights):
+                super().__init__()
+                self.params["weights"] = weights
+        s = self.new_study()
+        self.approved(s, tries=2, params=dict(low=[101], size=[1], flip=[False]))
+        with quiet():
+            for n in range(2):
+                self.assertEqual(s.run(Weighted([n] * 101))["trials"], n + 1)
+            with self.assertRaisesRegex(PermissionError, "tries are used"):
+                s.run(Weighted([1] * 101))
+            for weights in ([1] * 101, "x" * 201):
+                with self.assertRaisesRegex(ValueError, "not recorded completely: weights"):
+                    s.final(Weighted(weights), "yes", force=True)
+            p = s.propose("c", "r", 2, params=dict(weights=[[1, 2]]))
+            s.approve(p["id"], "yes")
+            with self.assertRaisesRegex(PermissionError, "cannot be checked: weights"):
+                s.run(Weighted([1] * 101))
+            s.run(Weighted([1, 2]))
+            self.assertTrue(s.final(Weighted([1, 2]), "yes")["held_up"])
 
     def test_a_study_ends_and_can_be_given_up(self):
         s = self.new_study(max_trials=2, require_approval=False)

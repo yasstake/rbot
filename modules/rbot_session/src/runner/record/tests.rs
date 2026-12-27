@@ -29,6 +29,7 @@ agent = A()");
         assert_eq!(info["params"], json!({"size": 0.5, "api_key": "***", "label": "***",
             "nested": {"token": "***", "n": 1}, "nan": "nan"}));
         assert_eq!(info["params_unrecorded"], json!(["model"]));
+        assert_eq!(info["not_compared"], json!(["api_key", "label", "model", "nested"]));
         assert_eq!((&info["file_sha256"], &info["git"]), (&Value::Null, &Value::Null));
         assert!(!info.to_string().contains("AKfake") && !info.to_string().contains("S3cr3t"));
         let info = about("declared", "
@@ -60,6 +61,34 @@ agent = A()");
         assert_ne!(base, hash("h", "2", "1", "pass"));
         assert_ne!(base, hash("h", "1", "2", "pass"));
         assert_ne!(base, hash("h", "1", "1", "print()"));
+    });
+}
+
+#[test]
+fn a_hash_covers_long_constants_or_names_them() {
+    Python::initialize();
+    Python::attach(|py| {
+        let about = |constant: &str| {
+            let body = format!("
+import logging
+from array import array
+log = logging.getLogger('x')
+DATA = {constant}
+class Base:
+    def on_tick(self, *args): pass
+class A(Base):
+    names = {{'a', 'b'}}
+    def on_tick(self, *args):
+        super().on_tick(*args)
+        log.info(DATA)
+agent = A()");
+            describe(&agent(py, "long", &body)).unwrap()["agent"].clone()
+        };
+        let (a, b) = (about("[0] * 500"), about("[0] * 499 + [1]"));
+        assert_ne!(a["code_sha256"], b["code_sha256"]);
+        assert_eq!(a["not_compared"], json!([]));
+        assert_ne!(about("'x' * 500")["code_sha256"], about("'x' * 499 + 'y'")["code_sha256"]);
+        assert_eq!(about("array('d', [1])")["not_compared"], json!(["DATA"]));
     });
 }
 

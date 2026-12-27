@@ -21,6 +21,7 @@ from enum import Enum
 
 MAX_TEXT = 200
 MAX_ITEMS = 100
+MAX_HASHED = 100_000
 MAX_DEPTH = 4
 MASK = "***"
 SECRET_NAME = re.compile(r"key|secret|token|passw|passphrase|credential|private|auth|mnemonic|seed_?phrase", re.I)
@@ -37,15 +38,31 @@ def secret_values():
     return {v for k, v in os.environ.items() if SECRET_NAME.search(k) and 8 <= len(v)}
 
 
-def plain(value, secrets, depth=0):
+class Reader:
+    """Limits for reading values. `partial` tells that a value was masked or cut, so that two
+    different values can look the same."""
+
+    def __init__(self, items=MAX_ITEMS, text=MAX_TEXT):
+        self.items, self.text, self.partial = items, text, False
+        self.secrets = secret_values()
+
+    def mask(self):
+        self.partial = True
+        return MASK
+
+    def cut(self, text):
+        text = text.encode("utf-8", "replace").decode()
+        self.partial |= self.text < len(text)
+        return text[:self.text]
+
+
+def plain(value, reader, depth=0):
     if value is None or isinstance(value, bool):
         return value
     if isinstance(value, Enum):
-        return plain(value.value, secrets, depth)
+        return plain(value.value, reader, depth)
     if isinstance(value, str):
-        if any(secret in value for secret in secrets):
-            return MASK
-        return value.encode("utf-8", "replace").decode()[:MAX_TEXT]
+        return reader.mask() if any(secret in value for secret in reader.secrets) else reader.cut(value)
     if isinstance(value, Decimal):
         return str(value)
     if isinstance(value, numbers.Integral):
@@ -58,11 +75,13 @@ def plain(value, secrets, depth=0):
         raise Unrecorded
     if dataclasses.is_dataclass(value) and not isinstance(value, type):
         value = {f.name: getattr(value, f.name) for f in dataclasses.fields(value)}
-    if isinstance(value, dict) and len(value) <= MAX_ITEMS:
-        return {str(k)[:MAX_TEXT]: MASK if SECRET_NAME.search(str(k)) else plain(v, secrets, depth + 1)
+    if isinstance(value, dict) and len(value) <= reader.items:
+        return {reader.cut(str(k)): reader.mask() if SECRET_NAME.search(str(k)) else plain(v, reader, depth + 1)
                 for k, v in value.items()}
-    if isinstance(value, (list, tuple)) and len(value) <= MAX_ITEMS:
-        return [plain(v, secrets, depth + 1) for v in value]
+    if isinstance(value, (list, tuple)) and len(value) <= reader.items:
+        return [plain(v, reader, depth + 1) for v in value]
+    if isinstance(value, (set, frozenset)) and len(value) <= reader.items:  # its order differs between processes
+        return sorted((plain(v, reader, depth + 1) for v in value), key=repr)
     raise Unrecorded
 
 
@@ -80,7 +99,6 @@ def attributes(agent):
 
 
 def parameters(agent):
-    secrets = secret_values()
     declared = getattr(agent, "params", None)
     source = "attributes"
     if declared is not None and not callable(declared):
@@ -91,17 +109,21 @@ def parameters(agent):
             declared = {k: v for k, v in getattr(declared, "__dict__", {}).items() if not k.startswith("_")}
     else:
         declared = attributes(agent)
-    values, unrecorded = {}, []
+    values, unrecorded, partial = {}, [], []
     for name, value in declared.items():
         name = str(name)[:MAX_TEXT]
         if SECRET_NAME.search(name):
             values[name] = MASK
+            partial.append(name)
             continue
+        reader = Reader()
         try:
-            values[name] = plain(value, secrets)
+            values[name] = plain(value, reader)
         except Exception:
             unrecorded.append(name)
-    return dict(params=values, params_from=source, params_unrecorded=sorted(unrecorded))
+        if reader.partial:
+            partial.append(name)
+    return dict(params=values, params_from=source, params_unrecorded=sorted(unrecorded)), {*unrecorded, *partial}
 
 
 def class_functions(cls):
@@ -141,13 +163,19 @@ def code(c):
     return [c.co_code.hex(), [constant(v) for v in c.co_consts], c.co_names, c.co_varnames]
 
 
-def setting(name, value):
-    if SECRET_NAME.search(name):
-        return MASK
+def setting(name, value, unclear, where=None):
+    """A value for the hash of the code. Goes into nothing else, so it is read further than a parameter.
+    Adds the name to `unclear` if the hash cannot tell another value from this one."""
+    reader = Reader(MAX_HASHED, sys.maxsize)
     try:
-        return plain(value, secret_values())
+        result = reader.mask() if SECRET_NAME.search(name) else plain(value, reader)
     except Exception:
-        return type(value).__name__
+        result = type(value).__name__
+        # Data, such as an array. A logger or a lock decides nothing.
+        reader.partial |= hasattr(type(value), "__len__")
+    if reader.partial:
+        unclear.add(where or name)
+    return result
 
 
 def installed(path):
@@ -166,14 +194,14 @@ def names(c):
     return found
 
 
-def loaded_code(agent, found):
+def loaded_code(agent, found, unclear):
     """Hash of the code that runs: the callbacks, and the helpers and module constants they use.
     Works in a notebook too. Comments and formatting do not change it, another Python version does."""
     if not found:
         return None
     # Class attributes too, because declared params need not contain them.
     parts = {} if isinstance(agent, types.ModuleType) else {
-        base.__qualname__ + "." + k: setting(k, v) for base in type(agent).__mro__[:-1]
+        base.__qualname__ + "." + k: setting(k, v, unclear) for base in type(agent).__mro__[:-1]
         for k, v in vars(base).items() if not k.startswith("__") and not callable(v)
         and not isinstance(v, (property, staticmethod, classmethod, types.MemberDescriptorType, types.GetSetDescriptorType))}
     todo, seen = list(found), set()
@@ -183,8 +211,9 @@ def loaded_code(agent, found):
             continue
         seen.add((name, id(function)))
         cells = [c.cell_contents for c in function.__closure__ or () if c != types.CellType()]
-        parts[name] = [code(function.__code__),
-                       [setting("", v) for v in (function.__defaults__ or (), function.__kwdefaults__, cells)]]
+        inputs = [*(function.__defaults__ or ()), *cells]
+        parts[name] = [code(function.__code__), [setting("", v, unclear, name) for v in inputs],
+                       {k: setting(k, v, unclear) for k, v in (function.__kwdefaults__ or {}).items()}]
         for used in sorted(names(function.__code__)):
             if used not in function.__globals__:
                 continue
@@ -201,7 +230,7 @@ def loaded_code(agent, found):
                 if path and not installed(path):
                     parts[where] = file_hash(path)
             elif not callable(value):
-                parts[where] = setting(used, value)
+                parts[where] = setting(used, value, unclear)
     return hashlib.sha256(json.dumps(parts, sort_keys=True).encode()).hexdigest()
 
 
@@ -251,15 +280,19 @@ def describe_agent(agent):
     if digest is None:
         path = None  # a notebook, or code without a file
     name = module.__name__ if module is agent else type(agent).__name__
+    params, unclear = parameters(agent)
+    code_sha256 = loaded_code(agent, found, unclear)
+    if code_sha256 is None and digest is None:
+        unclear.add("code")
     return dict(name=name, file=os.path.basename(path) if path else None, file_sha256=digest,
-                code_sha256=loaded_code(agent, found), git=git_state(path, digest), **parameters(agent))
+                code_sha256=code_sha256, git=git_state(path, digest), not_compared=sorted(unclear), **params)
 
 
 def describe(agent):
     try:
         about = describe_agent(agent)
     except Exception as error:  # a strange agent must not stop its run
-        about = dict(name=type(agent).__name__, unreadable=type(error).__name__)
+        about = dict(name=type(agent).__name__, unreadable=type(error).__name__, not_compared=["agent"])
     rbot = sys.modules.get("rbot")
     return json.dumps(dict(
         run_id=uuid.uuid4().hex,

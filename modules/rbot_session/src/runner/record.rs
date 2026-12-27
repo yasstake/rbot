@@ -60,6 +60,8 @@ pub(super) struct Record {
     /// One for every market.
     data: Vec<Value>,
     run_id: Option<String>,
+    /// Start of the data after the period that a study holds back.
+    pub(super) closed_from: Option<MicroSec>,
 }
 
 impl Record {
@@ -133,7 +135,7 @@ impl Runner {
         let py = agent.py();
         let mut run = describe(agent).unwrap_or_else(|e| {
             log::error!("the agent could not be described: {e:#}");
-            json!({ "agent": { "name": self.agent_id } })
+            json!({ "agent": { "name": self.agent_id, "not_compared": ["agent"] } })
         });
         let record = &self.record;
         let markets: Vec<Value> = sessions.iter().enumerate().map(|(i, (name, session))| {
@@ -166,7 +168,7 @@ impl Runner {
         let history = history(py);
         if let Some(history) = &history {
             // Refuses the data that a study holds back, also when the run is not kept.
-            history.call_method1("check_holdout", (run.to_string(),))?;
+            self.record.closed_from = history.call_method1("check_holdout", (run.to_string(),))?.extract()?;
         }
         for (name, session) in sessions {
             // Every market has its own log, which also tells what it ran together with.

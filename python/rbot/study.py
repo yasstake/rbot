@@ -68,6 +68,13 @@ def luck(tries: int, days: int) -> float:
     return ((1 - gamma) * z(1 - 1 / tries) + gamma * z(1 - 1 / (tries * math.e))) / math.sqrt(days)
 
 
+def clear_unfinished(name: str) -> None:
+    """Give back the tries and the holdout that killed runs of a study still reserve. Only when no run of
+    the study is active: a run that is still going would then not be counted."""
+    with runs._open(write=True) as db:
+        db.execute("DELETE FROM running WHERE study=?", (name,))
+
+
 def release(name: str) -> None:
     """Give up the holdout of a study, so that other back tests may use its data."""
     with runs._open(write=True) as db:
@@ -202,8 +209,8 @@ class Study:
             known = about.get("code_sha256") and any(about["code_sha256"] == r["code_sha256"] for r in tried)
             if not proposal["code"] and not known:
                 outside.append("the code is new")
-            if not proposal["code"] and about.get("params_unrecorded"):
-                outside.append("these attributes cannot be checked: " + ", ".join(about["params_unrecorded"]))
+            if not proposal["code"] and about.get("not_compared"):
+                outside.append("these values cannot be checked: " + ", ".join(about["not_compared"]))
             names = {*params, *(name for r in tried for name in r["params"] or {})}
             for name in sorted(names):
                 value = params.get(name)
@@ -224,16 +231,20 @@ class Study:
     def run(self, agent, note: Optional[str] = None) -> Dict[str, Any]:
         """Back test a new agent object on the explore and evaluate parts. `note` says what was
         changed and why. An approved proposal must cover it. Returns its row of the report, with `trials` and the next step."""
-        before = self.report()
-        if before["trials"] >= self._plan["max_trials"]:
-            raise ValueError("all %d tries of study '%s' are used. More tries make a lucky result more likely: "
-                             "take a passing candidate to final(), or stop" % (before["trials"], self.name))
         plan = self._plan
-        proposal = self._permit(agent, before)
-        run_id = self._back_test(agent, plan["start"], plan["holdout_from"], plan["evaluate_from"], note, False)
-        if proposal:
-            with runs._open(write=True) as db:  # a failed run showed nothing and raised above
-                db.execute("UPDATE proposals SET used=used+1 WHERE id=?", (proposal,))
+        # The check and the reservation are one step, so that parallel runs cannot share the last try.
+        with runs._open(write=True) as db:
+            before = self.report()
+            if not before["trials_left"]:
+                raise ValueError("all %d tries of study '%s' are used%s. More tries make a lucky result more likely: "
+                                 "take a passing candidate to final(), or stop"
+                                 % (plan["max_trials"], self.name, _unfinished(before)))
+            proposal = self._permit(agent, before)
+            place = self._reserve(db, "run", agent, proposal)
+        run_id = self._reserved(place, agent, plan["start"], plan["holdout_from"], plan["evaluate_from"], note, False)
+        with runs._open(write=True) as db:  # a failed run showed nothing and raised above
+            db.execute("UPDATE proposals SET used=used+1 WHERE id=?", (proposal,))
+            db.execute("DELETE FROM running WHERE id=?", (place,))
         after = self.report()
         row = next((r for r in after["candidates"] if run_id in r["run_ids"]), None)
         if row is None:
@@ -244,38 +255,69 @@ class Study:
         """Open the holdout for one candidate, after the user agreed to exactly that. `user_words`
         quotes their answer. The candidate must have passed `run` with the same code and
         parameters (`force` accepts one that failed the checks). Only the same one can repeat it."""
-        with runs._open() as db:
-            row = db.execute("SELECT holdout, final_run FROM studies WHERE name=?", (self.name,)).fetchone()
+        # Reserved in the same step as the check, so that no other process can open it for another candidate.
+        with runs._open(write=True) as db:
+            place = self._open_holdout(db, agent, user_words, force)
+        if user_words:
+            note = "%sapproved by the user: %s" % (note + "; " if note else "", user_words)
+        plan = self._plan
+        run_id = self._reserved(place, agent, plan["holdout_from"], plan["end"], 0, note, True)
+        with runs._open(write=True) as db:
+            # An unfinished run shows nothing and leaves the holdout locked. If this fails, the
+            # reservation stays, so that only the same candidate can try again.
+            if runs._row(db, run_id)["status"] == "completed":
+                db.execute("UPDATE studies SET holdout='used', final_run=? WHERE name=?", (run_id, self.name))
+            db.execute("DELETE FROM running WHERE id=?", (place,))
+        return self.report()["final"]
+
+    def _open_holdout(self, db, agent, user_words, force):
+        """Reserve the holdout for this agent, or say why not."""
+        row = db.execute("SELECT holdout, final_run FROM studies WHERE name=?", (self.name,)).fetchone()
         if row["holdout"] == "released":
             raise ValueError("the holdout of this study was given up")
         if self._plan["require_approval"] and not user_words.strip():
             raise PermissionError("ask the user before opening the holdout, and quote their yes in user_words")
+        about = describe_agent(agent)
+        if about.get("not_compared"):
+            raise ValueError("cannot tell whether this is the agent that was tried, because these values are not "
+                             "recorded completely: %s. Pass them as short plain values in params, run() it, and "
+                             "then call final()" % ", ".join(about["not_compared"]))
         candidate = self._candidate(agent, self.report())
         if candidate is None:
             raise ValueError("run this agent in the study first, with the same code and parameters")
-        if user_words:
-            note = "%sapproved by the user: %s" % (note + "; " if note else "", user_words)
         if row["final_run"]:
-            with runs._open() as db:
-                used = runs._row(db, row["final_run"])["config"]
+            used = runs._row(db, row["final_run"])["config"]
             if used != candidate["config"]:
                 raise ValueError("the holdout was used for another candidate. Choosing between candidates with it "
                                  "would make it a part of the search. Start a new study on later data")
         elif not candidate["passes"] and not force:
             raise ValueError("this candidate fails: %s. The holdout can be used once"
                              % ", ".join(k for k, ok in candidate["checks"].items() if not ok))
-        plan = self._plan
-        run_id = self._back_test(agent, plan["holdout_from"], plan["end"], 0, note, True)
-        with runs._open(write=True) as db:
-            # An unfinished run shows nothing and leaves the holdout locked.
-            if runs._row(db, run_id)["status"] == "completed":
-                db.execute("UPDATE studies SET holdout='used', final_run=? WHERE name=?", (run_id, self.name))
-        return self.report()["final"]
+        if db.execute("SELECT 1 FROM running WHERE study=? AND kind='final' AND setting!=?",
+                      (self.name, _setting(about))).fetchone():
+            raise ValueError("the holdout is being used for another candidate. If that process was killed, the same "
+                             "candidate can call final() again, or see rbot.study.clear_unfinished('%s')" % self.name)
+        return self._reserve(db, "final", agent, None)
+
+    def _reserve(self, db, kind, agent, proposal):
+        return db.execute("INSERT INTO running(study, started_at, kind, setting, proposal) VALUES(?,?,?,?,?)",
+                          (self.name, _now(), kind, _setting(describe_agent(agent)), proposal)).lastrowid
+
+    def _reserved(self, place, *run):
+        """Back test, and give the reservation back if that fails. It stays if the process is killed."""
+        try:
+            return self._back_test(*run)
+        except BaseException:
+            with runs._open(write=True) as db:
+                db.execute("DELETE FROM running WHERE id=?", (place,))
+            raise
 
     @staticmethod
     def _candidate(agent, report):
         """The row of the report with the same code and parameters as this agent."""
         about = describe_agent(agent)
+        if about.get("not_compared"):
+            return None  # the values that differ may be those that were not recorded
         for row in report["candidates"]:
             if row["config"] == runs.config_hash(dict(runs.get_run(row["run_ids"][-1]), agent=about)):
                 return row
@@ -283,6 +325,18 @@ class Study:
 
     def report(self) -> Dict[str, Any]:
         return report(self.name)
+
+
+def _setting(about):
+    """Code and parameters as text. None if they could not be read completely."""
+    return None if about.get("not_compared") else json.dumps(runs._setting(about), sort_keys=True)
+
+
+def _unfinished(report):
+    count = len(report["unfinished"])
+    return "" if not count else (
+        ", %d of them by runs that have not ended. If their process was killed, see rbot.study.clear_unfinished('%s')"
+        % (count, report["name"]))
 
 
 def _daily(result, plan):
@@ -320,16 +374,17 @@ def report(name: str) -> Dict[str, Any]:
     if not runs.path().exists():
         raise ValueError("NOT_FOUND")
     with runs._open() as db:
-        try:
-            study = db.execute("SELECT * FROM studies WHERE name=?", (name,)).fetchone()
-        except runs.sqlite3.Error:
-            study = None
+        study = db.execute("SELECT * FROM studies WHERE name=?", (name,)).fetchone() if runs._has(db, "studies") else None
         if study is None:
             raise ValueError("NOT_FOUND")
         plan = json.loads(study["plan"])
         rows = db.execute("SELECT * FROM runs WHERE study=? ORDER BY rowid", (name,)).fetchall()
         proposals = [dict(json.loads(r["body"]), id=r["id"], state=r["state"], used=r["used"], user_words=r["user_words"])
                      for r in db.execute("SELECT * FROM proposals WHERE study=? ORDER BY id", (name,))]
+        running = [dict(r) for r in db.execute("SELECT * FROM running WHERE study=? ORDER BY id", (name,))] \
+            if runs._has(db, "running") else []
+        for proposal in proposals:
+            proposal["used"] += sum(r["proposal"] == proposal["id"] for r in running)
         # Runs outside the study taught something about the same data too.
         trials = len(runs._seen(db, plan["markets"], plan["start"], plan["holdout_from"]))
         seen = len(runs._seen(db, plan["markets"], plan["evaluate_from"], plan["holdout_from"]))
@@ -337,7 +392,7 @@ def report(name: str) -> Dict[str, Any]:
     split = runs.day(plan["evaluate_from"])
     explore_days = (plan["evaluate_from"] - plan["start"]) // DAY
     chance = luck(trials, explore_days)
-    found, final = {}, None
+    found, final, settings = {}, None, set()
     for row in rows:
         if row["status"] != "completed":
             continue
@@ -349,6 +404,7 @@ def report(name: str) -> Dict[str, Any]:
                 final = dict(run_id=row["run_id"], params=info["agent"].get("params"), **part,
                              held_up=Decimal(part["profit"]) > 0 and part["fills"] > 0)
             continue
+        settings.add(_setting(info["agent"]))
         if row["config"] in found:
             found[row["config"]]["run_ids"].append(row["run_id"])
             continue
@@ -362,10 +418,12 @@ def report(name: str) -> Dict[str, Any]:
             evaluate_profit=evaluate is not None and Decimal(evaluate["profit"]) > 0 and evaluate["fills"] > 0)
         found[row["config"]] = dict(
             config=row["config"], code_sha256=info["agent"].get("code_sha256"), run_ids=[row["run_id"]], agent=row["agent"], params=info["agent"].get("params"),
-            params_unrecorded=info["agent"].get("params_unrecorded"), note=info["note"], explore=explore,
+            not_compared=info["agent"].get("not_compared"), note=info["note"], explore=explore,
             evaluate=evaluate, checks=checks, passes=all(checks.values()))
     candidates = sorted(found.values(), key=lambda r: r["explore"]["daily_sharpe"] or -math.inf, reverse=True)
-    left = max(0, plan["max_trials"] - trials)
+    # Runs that have not ended take a try, except repeats of a setting that is counted already.
+    pending = [r["setting"] for r in running if r["kind"] == "run" and (r["setting"] is None or r["setting"] not in settings)]
+    left = max(0, plan["max_trials"] - trials - pending.count(None) - len({*pending} - {None}))
     passing = [r["run_ids"][0][:8] for r in candidates if r["passes"]]
     if final:
         step = ("The candidate also earned on the holdout. This is no proof. Try it on live data with Runner.dry_run "
@@ -393,6 +451,7 @@ def report(name: str) -> Dict[str, Any]:
         holdout=dict(period=[runs.day(plan["holdout_from"]), runs.day(plan["end"] - 1)], state=study["holdout"],
                      settings_that_saw_it=held),
         trials=trials, trials_left=left, settings_that_saw_evaluate=seen,
+        unfinished=[dict(kind=r["kind"], started_at=r["started_at"], proposal=r["proposal"]) for r in running],
         failed_runs=sum(row["status"] == "failed" for row in rows),
         best_daily_sharpe_by_luck=chance, proposals=proposals, candidates=candidates, final=final, next_step=step)
 
@@ -401,7 +460,5 @@ def list_studies():
     if not runs.path().exists():
         return []
     with runs._open() as db:
-        try:
-            return [dict(row) for row in db.execute("SELECT name, created_at, holdout FROM studies ORDER BY rowid DESC")]
-        except runs.sqlite3.Error:
-            return []
+        return [dict(row) for row in db.execute("SELECT name, created_at, holdout FROM studies ORDER BY rowid DESC")] \
+            if runs._has(db, "studies") else []

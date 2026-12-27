@@ -899,11 +899,20 @@ impl Runner {
         let execute_time = self.execute_time;
         let started = std::cell::Cell::new(None::<Instant>);
         let checked = std::cell::Cell::new(Instant::now());
+        // Trades from here on belong to a study's holdout.
+        let closed_from = std::cell::Cell::new(None::<MicroSec>);
+        let held_back = std::cell::Cell::new(false);
         let receive = || -> anyhow::Result<Option<MarketMessage>> {
             if backtest {
                 return match receiver.recv() {
                     // The replay stops here, so the result would cover only a part of the period.
                     Ok(MarketMessage::ErrorMessage(e)) => anyhow::bail!("back test data is incomplete: {e}"),
+                    // Before any callback, or the agent would see it. `execute_time` counts from the
+                    // first trade after the warm-up, so a replay can go on after its period.
+                    Ok(MarketMessage::Trade(trade)) if closed_from.get().is_some_and(|limit| limit <= trade.time) => {
+                        held_back.set(true);
+                        Ok(None)
+                    }
                     message => Ok(message.ok()),
                 };
             }
@@ -950,6 +959,7 @@ impl Runner {
 
         let sessions = vec![(self.config.unified_symbol.clone(), py_session.clone_ref(exchange.py()))];
         self.begin_record(agent, &sessions)?;
+        closed_from.set(self.record.closed_from);
         let result = (|| -> anyhow::Result<()> {
         self.call_agent_on_init(agent, &py_session)?;
         let interval_sec = self.get_clock_interval(&py_session)?;
@@ -1065,6 +1075,9 @@ impl Runner {
             bar.print(&line);
         }
 
+        if held_back.get() {
+            println!("WARNING: the run stopped before execute_time was over, because a study holds back the data after it");
+        }
         self.print_run_result(loop_start_time);
         Ok(())
         })();

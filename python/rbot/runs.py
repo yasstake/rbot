@@ -23,7 +23,11 @@ CREATE INDEX IF NOT EXISTS runs_period ON runs(mode, start, end);
 CREATE TABLE IF NOT EXISTS studies(name TEXT PRIMARY KEY, created_at TEXT, plan TEXT, holdout TEXT, final_run TEXT);
 CREATE TABLE IF NOT EXISTS proposals(id INTEGER PRIMARY KEY, study TEXT, created_at TEXT, state TEXT, used INTEGER,
     user_words TEXT, body TEXT);
+CREATE TABLE IF NOT EXISTS running(id INTEGER PRIMARY KEY, study TEXT, started_at TEXT, kind TEXT, setting TEXT,
+    proposal INTEGER);
 """
+#: Seconds to wait while another process writes.
+TIMEOUT = 10
 #: Set by Study while it runs an agent: (study name, whether the held back data may be used).
 _study: "ContextVar[Any]" = ContextVar("study", default=None)
 
@@ -36,9 +40,10 @@ def path() -> Path:
 def _open(write=False):
     if write:
         path().parent.mkdir(parents=True, exist_ok=True)
-        db = sqlite3.connect(str(path()), timeout=10, isolation_level=None)
+        db = sqlite3.connect(str(path()), timeout=TIMEOUT, isolation_level=None)
     else:
-        db = sqlite3.connect(path().absolute().as_uri() + "?mode=ro", uri=True, timeout=10, isolation_level=None)
+        db = sqlite3.connect(path().absolute().as_uri() + "?mode=ro", uri=True, timeout=TIMEOUT,
+                             isolation_level=None)
     db.row_factory = sqlite3.Row
     try:
         if write:
@@ -53,6 +58,11 @@ def _open(write=False):
         db.close()  # also rolls back
 
 
+def _has(db, table):
+    """Whether the file has a table. A file of runs only, or of an older version, may lack some."""
+    return db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (table,)).fetchone() is not None
+
+
 def market_id(market: Dict[str, Any]) -> str:
     return "%s%s:%s:%s" % (market["exchange"], "" if market["production"] else "-testnet",
                            market["category"], market["symbol"])
@@ -62,14 +72,19 @@ def _market_ids(info):
     return sorted(market_id(market) for market in info["markets"])
 
 
+def _setting(agent):
+    return [agent.get("code_sha256") or agent.get("file_sha256") or agent["name"], agent.get("params")]
+
+
 def config_hash(info: Dict[str, Any]) -> str:
-    """The same for runs that differ at most in their period. Without readable code the
-    parameters alone decide."""
+    """The same for runs that differ at most in their period. A run whose settings could not be read
+    completely may differ from any other, so it is a setting of its own."""
     agent = info["agent"]
     costs = sorted([market_id(m), m["maker_fee"], m["taker_fee"], m["market_order_price_slip"]]
                    for m in info["markets"])
-    parts = [agent.get("code_sha256") or agent.get("file_sha256") or agent["name"], agent.get("params"),
-             info["fill_model"], costs]
+    parts = [*_setting(agent), info["fill_model"], costs]
+    if agent.get("not_compared"):
+        parts.append(info["run_id"])
     return hashlib.sha256(json.dumps(parts, sort_keys=True).encode()).hexdigest()
 
 
@@ -99,24 +114,35 @@ def _trials(db, row):
 
 # Called by Runner ---------------------------------------------------------------------------
 
-def check_holdout(text: str) -> None:
+def check_holdout(text: str) -> Optional[int]:
+    """Refuse a back test of data that a study holds back. Returns the start of the next such data
+    after the period, where the replay must stop at the latest. An error if this cannot be known."""
     info = json.loads(text)
     if info["mode"] != "back_test" or not info["period"] or not path().exists():
-        return
+        return None
     try:
         with _open() as db:
-            studies = db.execute("SELECT name, plan FROM studies WHERE holdout='locked'").fetchall()
-    except sqlite3.Error:
-        return  # no study was ever saved
+            studies = db.execute("SELECT name, plan FROM studies WHERE holdout='locked'").fetchall() \
+                if _has(db, "studies") else []
+    except sqlite3.Error as error:
+        raise RuntimeError(
+            "cannot tell whether a study holds back this data, because %s cannot be read (%s). Try again if another "
+            "process is using it. If it is damaged, restore it, or move it away to start a new history without the "
+            "studies in it" % (path(), error)) from error
     start, end = info["period"]
+    limits = []
     for row in studies:
         plan = json.loads(row["plan"])
-        if (set(plan["markets"]) & set(_market_ids(info)) and start < plan["end"] and plan["holdout_from"] < end
-                and _study.get() != (row["name"], True)):
+        if not set(plan["markets"]) & set(_market_ids(info)) or _study.get() == (row["name"], True):
+            continue
+        if end <= plan["holdout_from"]:
+            limits.append(plan["holdout_from"])
+        elif start < plan["end"]:
             raise ValueError(
                 "study '%s' holds back %s to %s of this market to check its final candidate. Set end_time before "
                 "that, use Study.final for the check, or give the data up with rbot.study.release('%s')"
                 % (row["name"], day(plan["holdout_from"]), day(plan["end"] - 1), row["name"]))
+    return min(limits, default=None)
 
 
 def start(text: str) -> None:
