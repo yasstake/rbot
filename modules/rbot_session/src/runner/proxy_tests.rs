@@ -52,7 +52,7 @@ production = False
 seen = []
 def on_tick(session, side, price, size):
     try:
-        session.board
+        session.market_order('Buy', 1)  # reads the board, and needs no Python polars
         seen.append((int(price), 'ok'))
     except Exception as e:
         seen.append((int(price), str(e)))
