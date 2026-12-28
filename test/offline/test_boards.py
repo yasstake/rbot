@@ -6,6 +6,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 import uuid
@@ -189,7 +190,74 @@ class Boards(unittest.TestCase):
         rows = self.rows()
         self.assertEqual(rows.pop("good")["status"], "complete")
         self.assertEqual({row["status"] for row in rows.values()}, {"unreadable"})
+        write(self.root/"gap", gaps=[dict(start=1e400, end=1, reason="x")])
+        write(self.root/"rows", board_rows=float("nan"))
+        rows = list_board_captures()
+        json.dumps(rows, allow_nan=False)  # The command prints it this way.
+        self.assertEqual({row["status"] for row in rows["items"] if row["capture_id"] in ("gap", "rows")}, {"unreadable"})
         self.assertEqual(capture_board("binance", "BTC/USDT")["status"], "complete")
+
+    def test_a_capture_without_a_note_field(self):
+        folder = write(self.root/"a")
+        meta = json.loads((folder/"meta.json").read_text())
+        del meta["note"]
+        (folder/"meta.json").write_text(json.dumps(meta))
+        row = self.rows()["a"]
+        self.assertEqual((row["status"], row["note"]), ("complete", None))
+        self.assertTrue(keep_board_capture("a")["keep"])
+
+    def test_keep_waits_for_the_deletion_of_expired_captures(self):
+        write(self.root/"old", time.time()-8*DAY)
+        answers = []
+        def keep():
+            try:
+                answers.append(keep_board_capture("old"))
+            except ValueError as exc:
+                answers.append(str(exc))
+        other = threading.Thread(target=keep)
+        remove = boards.shutil.rmtree
+        def slow(folder, *args, **kwargs):  # All checks are done. Now somebody wants to keep it.
+            other.start()
+            other.join(0.5)
+            self.assertEqual(answers, [], "must not say that it is kept")
+            remove(folder, *args, **kwargs)
+        with patch.object(boards.shutil, "rmtree", slow):
+            self.assertEqual(capture_board("binance", "BTC/USDT")["deleted_expired"], ["old"])
+        other.join(10)
+        self.assertRegex(answers[0], "UNKNOWN_CAPTURE")
+
+    def test_a_living_recorder_loses_nothing(self):
+        # The computer slept for days: by its files the recorder looks killed, but it goes on.
+        write(self.root/"slept.partial", time.time()-8*DAY, silent=8*DAY)
+        with boards._recording("slept"):
+            self.assertTrue(self.rows()["slept"]["expired"])
+            with self.assertRaisesRegex(ValueError, "CAPTURE_IS_RECORDING"):
+                delete_board_captures(["slept"], True)
+            self.assertEqual(capture_board("binance", "BTC/USDT")["deleted_expired"], [])
+            self.assertIn("slept", self.rows())
+        # A killed one leaves its lock file, but not the lock.
+        code = "import os,sys,rbot; rbot.set_data_root(sys.argv[1]); from rbot.ai import boards\n" \
+               "with boards._recording('slept'): os._exit(9)"
+        done = subprocess.run([sys.executable, "-I", "-c", code, self.tmp.name], capture_output=True, timeout=120)
+        self.assertEqual(done.returncode, 9)
+        self.assertTrue((self.root/"slept.lock").exists())
+        self.assertTrue(delete_board_captures(["slept"], True)["deleted"])
+        self.assertEqual([p.name for p in self.root.iterdir() if p.is_file()], [".lock"])
+
+    def test_the_recorder_holds_its_lock(self):
+        class Asleep(Recorder):
+            def _capture_board(self, symbol, folder, seconds, note=None):
+                name = Path(folder).name
+                write(Path(folder + ".partial"), silent=300)
+                try:
+                    delete_board_captures([name], True)
+                except ValueError as exc:
+                    found.append(str(exc))
+                Path(folder + ".partial").rename(folder)
+        found = []
+        with patch.object(rbot, "Binance", Asleep):
+            capture_board("binance", "BTC/USDT")
+        self.assertEqual(found, ["CAPTURE_IS_RECORDING"])
 
     def test_delete(self):
         for name in "abc":

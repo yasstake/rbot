@@ -122,15 +122,17 @@ rbot-ai delete_board_captures '{"capture_ids":["bybit-linear-BTCUSDT-20261228T03
 | `trades.parquet` | 同じ期間の約定 |
 | `ranges.parquet` | 板が確かに分かる価格の範囲 |
 
-価格と数量は整数です。`整数 / 10^桁` で元の値に戻ります。次のコードは、最後の時点の最良気配を表示します。
+価格と数量は整数です。`整数 / 10^桁` で元の値に戻ります。次のコードは、最後に分かっていた最良気配を表示します。
 
 ```python
 import json
+from datetime import datetime, timezone
 from pathlib import Path
 import polars as pl
 
 folder = Path("一覧の path")
-scale = json.loads((folder / "meta.json").read_text(encoding="utf-8"))["scale"]
+meta = json.loads((folder / "meta.json").read_text(encoding="utf-8"))
+scale = meta["scale"]
 rows = pl.read_parquet(folder / "board.parquet")
 
 # 最後の全量から後の変化を、価格ごとに最後の値だけ残す
@@ -139,6 +141,10 @@ book = (rows.filter(pl.col("seq") >= start)
         .group_by("side", "price", maintain_order=True).last()
         .filter(pl.col("size") > 0)
         .with_columns(pl.col("price") / 10 ** scale["price"], pl.col("size") / 10 ** scale["size"]))
+# 切断したまま終わった採取では、板が分かるのは切断の時点まで
+lost = meta["gaps"] and meta["gaps"][-1]["end"] is None
+until = meta["gaps"][-1]["start"] if lost else meta["ended"]
+print(datetime.fromtimestamp(until / 1e6, timezone.utc), "切断の直前" if lost else "採取の終わり")
 print("買い", book.filter(pl.col("side") == 0)["price"].max())
 print("売り", book.filter(pl.col("side") == 1)["price"].min())
 ```
