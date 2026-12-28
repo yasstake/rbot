@@ -36,4 +36,12 @@ git rm -q sample.txt
 git commit -qm cleanup
 check HEAD
 expect_failure HEAD "$base"
+# After a force-push the old head is not in the clone. Look back to main, or at everything.
+gone=1111111111111111111111111111111111111111
+expect_failure HEAD "$gone"
+git update-ref refs/remotes/origin/main "$base"
+expect_failure HEAD "$gone"
+git update-ref refs/remotes/origin/main HEAD
+check HEAD "$gone"
+if check HEAD no-such-ref 2> /dev/null; then exit 1; fi
 echo "Snapshot, history and output redaction checks passed."
