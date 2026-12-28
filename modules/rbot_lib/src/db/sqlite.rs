@@ -46,6 +46,8 @@ pub fn ohlcv_end(t: MicroSec) -> MicroSec {
 
 pub enum DbRequest {
     Trades(Vec<Trade>),
+    /// Take the place of the trades made from candles in these periods.
+    ReplaceVirtual(Vec<(MicroSec, MicroSec)>, Vec<Trade>),
     /// Answered when everything sent before it was handled.
     Flush(oneshot::Sender<Result<(), String>>),
 }
@@ -62,6 +64,11 @@ impl TradeSender {
 
     pub fn send(&self, trades: Vec<Trade>) -> anyhow::Result<()> {
         self.0.send(DbRequest::Trades(trades)).map_err(|_| anyhow!("trade DB writer has stopped"))
+    }
+
+    /// Put `trades` in the place of the trades made from candles in `periods` (end exclusive).
+    pub fn replace_virtual(&self, periods: Vec<(MicroSec, MicroSec)>, trades: Vec<Trade>) -> anyhow::Result<()> {
+        self.0.send(DbRequest::ReplaceVirtual(periods, trades)).map_err(|_| anyhow!("trade DB writer has stopped"))
     }
 
     /// Wait until everything sent so far can be read from the DB. Fails if any trades could not
@@ -91,7 +98,7 @@ pub struct StreamGap {
     pub filled: String,
     /// Number of real trades that were added.
     pub trades: i64,
-    /// The part that is made from candles, 0 if none is.
+    /// The period that has trades made from candles, 0 if there are none. It can have real ones too.
     pub candles_from: MicroSec,
     pub candles_to: MicroSec,
 }
@@ -232,6 +239,17 @@ impl TradeDb {
         log::debug!("expire control: {:?}", trades);
 
         trades
+    }
+
+    /// In one transaction, so that no reader sees the periods empty.
+    fn replace_virtual(&mut self, periods: &[(MicroSec, MicroSec)], trades: &Vec<Trade>) -> anyhow::Result<()> {
+        let tx = self.begin_transaction()?;
+        for (start, end) in periods {
+            Self::delete_virtual_data(&tx, *start, *end)?;
+        }
+        Self::insert_transaction(&tx, trades)?;
+        tx.commit()?;
+        Ok(())
     }
 
     pub fn insert_records(&mut self, trades: &Vec<Trade>) -> anyhow::Result<i64> {
@@ -396,6 +414,12 @@ impl TradeDb {
                 match rx.recv() {
                     Ok(DbRequest::Flush(done)) => {
                         let _ = done.send(failed.take().map_or(Ok(()), Err));
+                    }
+                    Ok(DbRequest::ReplaceVirtual(periods, trades)) => {
+                        if let Err(e) = db.replace_virtual(&periods, &trades) {
+                            log::error!("replace error {e:?}");
+                            failed.get_or_insert(format!("{e:#}"));
+                        }
                     }
                     Ok(DbRequest::Trades(mut trades)) => {
                         if db.first_ws_message

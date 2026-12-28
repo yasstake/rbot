@@ -93,7 +93,7 @@ for gap in market.stream_gaps():
 | `start_time`、`end_time` | 最後に受け取った約定の時刻と、つなぎ直した時刻（UTC のマイクロ秒） |
 | `filled` | `trades`: 実際の約定だけで埋めた。`candles`: 一部かすべてを1分足で埋めた。`missing`: まだ埋まっていない |
 | `trades` | 追加した実際の約定の件数 |
-| `candles_from`、`candles_to` | 1分足で埋めた範囲。なければ `0` |
+| `candles_from`、`candles_to` | 1分足で埋めた範囲。なければ `0`。間に実際の約定が混ざることもある |
 
 日ごとのファイルがある期間は、ファイルが優先されるので出ません。
 

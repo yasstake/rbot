@@ -89,8 +89,9 @@ async fn stream(base: MicroSec) -> String {
 async fn trades_missed_while_reconnecting_are_filled() {
     let root = tempfile::tempdir().unwrap();
     rbot_lib::db::set_data_root(root.path().to_str().unwrap());
-    // Ten full minutes that are over.
-    let base = FLOOR_SEC(NOW(), 60) - SEC(1200);
+    // The stream comes back between trades 48 and 54, so the recent trades reach that time. What
+    // they do not have is in minutes that are over.
+    let base = FLOOR_SEC(NOW(), 60) - SEC(480);
     let server = ExchangeConfig::new("BITBANK", false, &rest(base, 33).await, "", &stream(base).await, "", "");
     let config = ExchangeConfig::open_exchange_market("bitbank", "MONA/JPY").unwrap();
     let mut market = BitbankMarket::async_new(&server, &config).await.unwrap();
