@@ -4,7 +4,8 @@
 //! Optional fill model used by `Runner.back_test_multi` and `Runner.dry_run_multi`.
 //!
 //! A `Session` without a `Simulation` keeps the original behaviour: a market order
-//! fills in full at the last seen price, and every order is confirmed on the next trade.
+//! fills in full at the last seen price, and every order settles right after the callback that
+//! sent it (`Session::settle_orders`), without a trade.
 
 use super::*;
 
@@ -83,11 +84,17 @@ impl Session {
         }
         let (latency, cap, age) = self.simulation.as_ref()
             .map_or((0, false, 0), |s| (s.latency, s.cap_to_trade_volume, s.max_price_age));
-        serde_json::json!({
+        let mut model = serde_json::json!({
             "order_latency_ms": latency / 1000,
             "cap_to_trade_volume": cap,
             "max_price_age_sec": age as f64 / 1e6,
-        })
+        });
+        // Up to 0.5.1 each order waited for a trade, so these results cannot be compared. Fills
+        // with a latency did not change, and must stay the same setting as before.
+        if !self.delays_fills() {
+            model["orders_settle"] = "at_once".into();
+        }
+        model
     }
 
     pub(super) fn delays_fills(&self) -> bool {
@@ -453,6 +460,36 @@ mod tests {
         Python::attach(|py| assert!(!s.cancel_order(&id).unwrap().is_none(py)));
         s.set_stream_ready(true);
         assert!(s.market_order("Buy".into(), dec!(1)).is_ok());
+    }
+
+    #[test]
+    fn orders_without_latency_settle_without_a_trade() {
+        for sim in [None, Some(Simulation::new(0, false, 0))] {
+            let mut s = session(sim);
+            tick(&mut s, 0, Sell, dec!(99), dec!(5));
+            tick(&mut s, 0, Buy, dec!(100), dec!(5));
+            s.market_order("Buy".into(), dec!(1)).unwrap();
+            s.market_order("Buy".into(), dec!(1)).unwrap();
+            let kept = s.limit_order("Sell".into(), dec!(101), dec!(1)).unwrap()[0].order_id.clone();
+            let gone = s.limit_order("Buy".into(), dec!(98), dec!(1)).unwrap()[0].order_id.clone();
+            s.cancel_order(&gone).unwrap(); // not in the book yet
+            s.cancel_order(&gone).unwrap();
+            assert_eq!(s.get_position(), 0.0);
+            let events = s.settle_orders();
+            let seen: Vec<_> = events.iter().map(|o| o.status).collect();
+            use OrderStatus::{Canceled, Filled, New};
+            assert_eq!(seen, [Filled, Filled, New, New, Canceled]);
+            assert!(events.iter().all(|o| o.update_time == SEC(100)));
+            let locked: Decimal = events.iter().map(|o| o.lock_home_change).sum();
+            assert_eq!(locked, dec!(0), "a repeated cancel must not release the funds twice");
+            assert_eq!(s.get_position(), 2.0);
+            assert_eq!((s.get_buy_orders().len(), s.get_sell_orders().len()), (0, 1));
+            assert!(s.get_dummy_q().is_empty() && s.settle_orders().is_empty());
+            // The next trade can already fill the limit order.
+            let fill = tick(&mut s, 10, Buy, dec!(102), dec!(5));
+            assert_eq!((fill.len(), &fill[0].order_id, fill[0].status), (1, &kept, Filled));
+            assert_eq!(s.get_position(), 1.0);
+        }
     }
 
     #[test]

@@ -235,6 +235,23 @@ class MultiMarketTest(unittest.TestCase):
         for key in ("position", "profit", "total_profit", "home_change", "foreign_change"):
             self.assertEqual(getattr(actual, key), getattr(expected, key), key)
 
+    def test_orders_without_latency_settle_in_every_market(self):
+        """An order for the other market must not wait for a trade of that market."""
+        seen = []
+
+        def trade(agent, sessions, name):
+            if len(agent.calls) == 100:
+                for session in sessions.values():
+                    session.market_order("Buy", Decimal(1))
+                    session.market_order("Buy", Decimal(1))
+            elif len(agent.calls) == 101:
+                seen.extend(session.position for session in sessions.values())
+        agent = Recorder(trade)
+        self.run_multi(agent, order_latency_ms=0, cap_to_trade_volume=False)
+        self.assertEqual(seen, [2, 2])
+        self.assertEqual([e[0] for e in agent.events], ["sol", "sol", "eth", "eth"])
+        self.assertEqual(len({e[5] for e in agent.events}), 1)
+
     def test_back_test_bars_have_no_future_trades(self):
         test = self
         checked = []

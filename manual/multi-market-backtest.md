@@ -72,7 +72,7 @@ print(sessions["bitbank"].total_profit, sessions["bybit"].total_profit)
 
 指値に `market_order_price_slip` は使わない。
 
-`order_latency_ms=0, cap_to_trade_volume=False` にすると `back_test` と同じ約定になる。
+`order_latency_ms=0, cap_to_trade_volume=False` にすると `back_test` と同じ約定になる。注文は、相手の市場の約定を待たずにすぐ反映される。
 
 次は再現しない。結果は概算として扱う。
 

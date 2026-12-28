@@ -256,6 +256,11 @@ impl Runner {
 
     /// Write how the run ended. Never hides the error of the run itself.
     pub(super) fn end_record<T>(&mut self, py: Python, sessions: &Sessions, result: &anyhow::Result<T>) {
+        for (_, session) in sessions {
+            if let Ok(mut session) = session.try_borrow_mut(py) {
+                session.settle_last_orders(self.has_account_update);
+            }
+        }
         let (status, error) = match result {
             Ok(_) => ("completed", None),
             Err(e) => match e.downcast_ref::<PyErr>() {

@@ -874,13 +874,72 @@ class RunsTest(unittest.TestCase):
             def on_tick(self, session, side, price, size):
                 last = session.timestamp % DAY == DAY - 300 * SEC
                 if last and session.position > 0:
-                    session.market_order("Sell", 1)  # fills at the first trade of the next day
+                    session.limit_order("Sell", 99, 1)  # fills at the first trade of the next day
                 elif not last:
                     super().on_tick(session, side, price, size)
         self.assertEqual([row[2] for row in self.back_test(Overnight()).run_info["result"]["daily"]], ["1", "1"])
         self.assertEqual(self.back_test(Sells(), days=(0, 1)).run_info["result"]["daily"][0][2], "1")
         daily = self.back_test(Sells()).run_info["result"]["daily"]
         self.assertEqual(daily[0][2], "1")
+
+    def test_orders_settle_without_the_next_trade(self):
+        class Last(Swing):
+            """Sends orders at one trade only. `reverse` answers each fill with the opposite order."""
+            def __init__(self, at, orders, reverse=False):
+                super().__init__()
+                self.at, self.orders, self.reverse, self.count, self.seen = at, orders, reverse, 0, []
+
+            def on_init(self, session):
+                session.clock_interval_sec = 300
+                if self.at is None:
+                    session.limit_order("Buy", 90, 1)
+
+            def on_clock(self, session, time):
+                self.seen.append((self.count, session.position))
+
+            def on_tick(self, session, side, price, size):
+                self.count += 1
+                if self.count == self.at:
+                    for order in self.orders:
+                        session.market_order(order, 1)
+
+            def on_update(self, session, order):
+                super().on_update(session, order)
+                if self.reverse:
+                    session.market_order("Sell" if str(order.order_side) == "Buy" else "Buy", 1)
+
+        trades = self.back_test(Last(-1, []), days=(0, 1)).run_info["result"]["trades"]
+        # The last trade of the data: the fills belong to the result.
+        agent = Last(trades, ["Buy", "Buy"])
+        session = self.back_test(agent, days=(0, 1))
+        result = session.run_info["result"]
+        self.assertEqual((session.position, result["fills"], result["position"]), (2, 2, "2"))
+        self.assertEqual(len(agent.updates), 2)
+        # on_clock comes before the next trade and knows the position.
+        agent = Last(10, ["Buy", "Buy"])
+        self.back_test(agent, days=(0, 1))
+        self.assertEqual([p for n, p in agent.seen if n in (9, 10)], [0, 2])
+        # Answering every fill with an order must not trade forever at one moment, and counts to the end.
+        agent = Last(10, ["Buy"], reverse=True)
+        result = self.back_test(agent, days=(0, 1)).run_info["result"]
+        # Per trade: before it, after on_clock, with it and after on_tick.
+        self.assertLessEqual(len(agent.updates), 4 * trades)
+        self.assertEqual(result["fills"], len(agent.updates) + 1)
+        # Orders of on_init are told once the agent starts.
+        agent = Last(None, [])
+        session = self.back_test(agent, days=(0, 1))
+        self.assertEqual([u[1] for u in agent.updates], ["New"])
+        self.assertEqual(len(session.buy_orders), 1)
+
+    def test_the_fill_model_tells_how_orders_settle(self):
+        info = self.back_test(Swing(), days=(0, 1)).run_info
+        self.assertEqual(info["fill_model"]["orders_settle"], "at_once")
+        old = dict(info, fill_model={k: v for k, v in info["fill_model"].items() if k != "orders_settle"})
+        self.assertNotEqual(runs.config_hash(info), runs.config_hash(old))
+        args = dict(markets={"sol": (self.exchange, self.sol)}, start_time=START, end_time=START + DAY)
+        with quiet():
+            delayed = Runner().back_test_multi(agent=Swings(), **args)["sol"].run_info
+        self.assertNotIn("orders_settle", delayed["fill_model"])
 
     def test_saved_text_holds_no_key(self):
         fake = "AKfake-12345"

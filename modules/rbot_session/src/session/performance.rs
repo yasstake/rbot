@@ -107,7 +107,12 @@ impl Session {
         self.revalue();
     }
 
-    /// Before an order or fee event of the exchange. Simulated fills come with a trade, which does this.
+    /// After simulated orders that settled without a trade: the last price still counts.
+    pub(super) fn revalue_at(&mut self, time: MicroSec) {
+        self.value_at(self.performance.price, time);
+    }
+
+    /// Before an order or fee event of the exchange. Simulated orders do this when they settle.
     pub(super) fn begin_real_event(&mut self) {
         if self.execute_mode == ExecuteMode::Real {
             self.reach(NOW());

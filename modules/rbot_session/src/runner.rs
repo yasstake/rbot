@@ -208,6 +208,11 @@ impl Runner {
     /// enough), up to the size of the trade. Not reproduced: order book depth, queue position,
     /// market impact, funding, borrowing and rejected balances.
     ///
+    /// Orders and cancels count as soon as the callback that sent them returns, without waiting
+    /// for a trade: `session.position` is up to date in the next callback, and the next trade can
+    /// fill a new limit order. Orders sent in `on_update` count at the latest with the next trade
+    /// or, without `on_update`, at the end of the run.
+    ///
     /// `execute_time` stops after that many seconds of data (0: no limit). `log_file` saves the
     /// session log, and an existing one is renamed, not overwritten. `catalog_version` fails if the embedded market catalog is another one.
     ///
@@ -414,7 +419,9 @@ impl Runner {
 
     /// Run one agent on one live market with simulated orders. Needs a network connection.
     ///
-    /// Takes the same agent as `back_test`. Downloads recent trades first unless `no_download`.
+    /// Takes the same agent as `back_test`. Market orders fill at the prices of the current order
+    /// book, and orders count as soon as the callback that sent them returns. Downloads recent
+    /// trades first unless `no_download`.
     /// `execute_time` stops after that many seconds (0: no limit). `client` reads the market
     /// data from a process running `start_proxy` instead of the exchange. The run ends with an
     /// error if that process, or its stream of the market, is gone for `proxy_timeout` seconds
@@ -905,13 +912,13 @@ impl Runner {
         &mut self,
         py_session: &Py<Session>,
         message: &MarketMessage,
-    ) -> anyhow::Result<()> {
+    ) -> anyhow::Result<Vec<Order>> {
         Python::attach(|py| {
             let mut session = py_session.borrow_mut(py);
-            self.update_session(&mut session, message);
+            let events = self.update_session(&mut session, message);
             self.last_timestamp = session.get_timestamp();
 
-            Ok(())
+            Ok(events)
         })
     }
 
@@ -1127,10 +1134,11 @@ impl Runner {
 
         // warm up loop
         let mut warm_up_step: i64 = 1;
+        let mut held = Vec::new(); // events of orders that on_init sent
         while let Some((source, message)) = receive()? {
             self.message_source = source;
             observe_trade(self, &message)?;
-            self.execute_message_update_session(&py_session, &message)?;
+            held.extend(self.execute_message_update_session(&py_session, &message)?);
 
             log::debug!("warm up loop {:?}:{:?}", warm_up_step, message);
 
@@ -1143,6 +1151,9 @@ impl Runner {
             }
 
             warm_up_step += 1;
+        }
+        if !real {
+            Python::attach(|py| self.tell_orders(&py, agent, &py_session, &held))?;
         }
 
         // main loop
@@ -1365,6 +1376,10 @@ impl Runner {
         interval_sec: i64,
     ) -> anyhow::Result<()> {
         let _config = self.config.clone();
+        let simulated = matches!(message, MarketMessage::Trade(_)) && self.execute_mode != ExecuteMode::Real;
+        if simulated {
+            self.settle_orders(py, agent, py_session)?; // sent in the last on_update
+        }
 
         // on clockはSession更新前に呼ぶ
         // こうすることでsession.curent_timestampより先の値でon_clockが呼ばれる.
@@ -1379,6 +1394,9 @@ impl Runner {
                     self.current_clock = new_clock;
 
                     self.call_agent_on_clock(py, agent, py_session, new_clock)?;
+                    if simulated {
+                        self.settle_orders(py, agent, py_session)?;
+                    }
                 }
             }
         }
@@ -1417,21 +1435,41 @@ impl Runner {
         }
 
         // otherwise, account message is created from session for simulation.
-        if matches!(message, MarketMessage::Trade(_)) && !new_orders.is_empty()
-            && (self.execute_mode == ExecuteMode::BackTest || self.execute_mode == ExecuteMode::Dry)
-        {
-            let mut account_change = false;
+        if simulated {
+            self.tell_orders(py, agent, py_session, &new_orders)?;
+            self.settle_orders(py, agent, py_session)?;
+        }
 
-            for order in &new_orders {
-                account_change |= self.update_psudo_account_by_order(py, py_session, order);
-                if self.has_on_update {
-                    self.call_agent_on_update(py, agent, py_session, order)?;
-                }
-            }
+        Ok(())
+    }
 
-            if account_change && self.has_account_update {
-                self.call_agent_on_account_update_backtest(py, agent, py_session)?;
+    /// Apply the simulated orders that the agent just sent and tell it. Orders that it sends in
+    /// `on_update` wait for the next call, of which there are only a few per trade. Otherwise an
+    /// agent that answers every fill with an order would trade forever at one moment.
+    fn settle_orders(&mut self, py: &Python, agent: &Bound<PyAny>, py_session: &Py<Session>) -> anyhow::Result<()> {
+        let events = py_session.borrow_mut(*py).settle_orders();
+        self.tell_orders(py, agent, py_session, &events)
+    }
+
+    /// Book simulated order events in the account and tell the agent.
+    fn tell_orders(
+        &mut self,
+        py: &Python,
+        agent: &Bound<PyAny>,
+        py_session: &Py<Session>,
+        orders: &[Order],
+    ) -> anyhow::Result<()> {
+        let mut account_change = false;
+
+        for order in orders {
+            account_change |= self.update_psudo_account_by_order(py, py_session, order);
+            if self.has_on_update {
+                self.call_agent_on_update(py, agent, py_session, order)?;
             }
+        }
+
+        if account_change && self.has_account_update {
+            self.call_agent_on_account_update_backtest(py, agent, py_session)?;
         }
 
         Ok(())

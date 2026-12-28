@@ -571,6 +571,9 @@ impl Session {
                     sim.waiting().find(|o| o.order_id == order_id && o.status != OrderStatus::Canceled)
                 }) {
                     order.clone()
+                } else if let Some(order) = self.dummy_q.get_mut().unwrap().iter().flatten()
+                    .find(|o| o.order_id == order_id && o.status == OrderStatus::New) {
+                    order.clone() // sent in the same callback
                 } else {
                     log::error!("dummy_cancel_order: order not found: {}", order_id);
                     return Ok(Python::None(py));
@@ -983,6 +986,8 @@ impl Session {
         match message {
             MarketMessage::Trade(trade) => {
                 log::debug!("on_message: trade={:?}", trade);
+                // Orders sent before this trade are in the market when it comes.
+                let settled = self.settle_orders();
                 self.reach(trade.time);
                 new_orders = self.on_tick(trade);
 
@@ -994,6 +999,9 @@ impl Session {
                     }
                 }
                 self.value_at(trade.price, trade.time);
+                if !settled.is_empty() {
+                    new_orders.splice(0..0, settled);
+                }
                 return new_orders;
             }
             MarketMessage::Fee(fee) => self.apply_trade_fee(fee),
@@ -1351,13 +1359,50 @@ impl Session {
             }
             return;
         }
-        let mut q = self.dummy_q.lock().unwrap();
-        q.push_back(message.clone());
+        let mut orders = message.clone();
+        let now = self.calc_log_timestamp();
+        for order in &mut orders {
+            order.update_time = now;
+        }
+        self.dummy_q.get_mut().unwrap().push_back(orders);
     }
 
-    fn pop_dummy_q(&mut self) -> Option<Vec<Order>> {
-        let mut q = self.dummy_q.lock().unwrap();
-        q.pop_front()
+    /// Apply the simulated orders sent since the last call, at the time they were sent. Does not
+    /// need a trade: a quiet market must not keep an order from the position or the book. Returns
+    /// the events that the agent has to be told. Orders with a latency are not in this queue.
+    pub(crate) fn settle_orders(&mut self) -> Vec<Order> {
+        let sent = std::mem::take(self.dummy_q.get_mut().unwrap());
+        let mut events = Vec::new();
+        for mut orders in sent {
+            // A second cancel of the same order must not release its funds again.
+            orders.retain(|o| o.status != OrderStatus::Canceled
+                || self.buy_orders.get_item_by_id(&o.order_id).is_some()
+                || self.sell_orders.get_item_by_id(&o.order_id).is_some());
+            let Some(time) = orders.first().map(|o| o.update_time) else { continue };
+            self.reach(time);
+            self.update_dummy_orders(&mut orders);
+            for order in &mut orders {
+                order.update_time = time;
+                self.on_order_update(order);
+            }
+            self.revalue_at(time);
+            events.extend(orders);
+        }
+        events
+    }
+
+    /// At the end of a run: orders that the agent sent in its last `on_update`.
+    pub(crate) fn settle_last_orders(&mut self, log_account: bool) {
+        let mut changed = false;
+        for order in self.settle_orders() {
+            changed |= self.update_psudo_account_by_order(&order);
+        }
+        if changed && log_account {
+            let account = self.get_account().extract_pair(&self.market_config);
+            if let Err(e) = self.log_account(&account) {
+                log::error!("could not log the account: {e}");
+            }
+        }
     }
 
     fn dummy_transaction_id(&mut self) -> String {
@@ -1383,15 +1428,6 @@ impl Session {
     fn execute_dummuy_tick(&mut self, tick: &Trade) -> Vec<Order> {
         if self.delays_fills() {
             return self.execute_simulated_tick(tick);
-        }
-
-        // process dummy order queue
-        let orders = self.pop_dummy_q();
-        if let Some(mut order_vec) = orders {
-            log::debug!("pop dummy order: {:?}", order_vec);
-            self.update_dummy_orders(&mut order_vec);
-
-            return order_vec;
         }
 
         // consume order
