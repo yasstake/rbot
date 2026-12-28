@@ -72,6 +72,7 @@ print(len(days), time_string(min(days)), time_string(max(days)))
 | 症状 | 原因と対処 |
 |---|---|
 | `stream ended and will not reconnect` | 配信が終わり、再接続できない。ネットワークを確かめて、始め直す |
+| `... missed trades from ... to ...` という警告 | 配信が切れていた間の約定を取り直せなかった。その間の足は欠けている。[詳しく](data.md#配信が切れていた間の約定) |
 | `start_proxy relays ...` | 配信元と `production` が違う。`unknown environment` なら rbot の版が違う。[両方をそろえる](streaming-mode.md#2-ボットを動かす) |
 | `start_proxy is gone` | 配信元が止まり、`proxy_timeout` 秒たっても戻らない。配信元を起動してから始め直す。[詳しく](streaming-mode.md#配信元が止まったとき) |
 | `start_proxy runs, but has had no stream of ...` | 配信元は動いているが、その市場の受信が終わったか、起動し直した配信元が市場を開いていない。配信元の画面を確かめ、市場を開いて起動し直す |
@@ -79,6 +80,7 @@ print(len(days), time_string(min(days)), time_string(max(days)))
 | `... is from another start_proxy than the trades` | 配信元が起動し直された。新しい配信元の約定に進めば読める。[詳しく](streaming-mode.md#知っておくべき弱点) |
 | 遅れの中央値が負という警告 | PC の時計が遅れている。時刻を合わせる |
 | `Order feature is disabled` | 注文の許可がない。`exchange.enable_order_with_my_own_risk = True` は[実取引の説明](07-real-run.md)を読んでから |
+| `RBOT_PUBLIC_ONLY was set for this process` | 実注文を禁止する設定で動いている。[意味と使いどころ](configuration.md#実注文を禁止する) |
 | `cannot open log_file` | フォルダーがない、または書き込めない |
 | 新しい注文が止まったまま | 結果の分からない注文が残っている。[保留を確認する](real-orders.md#保留を確認する) |
 | Ctrl-C で止めると、後の処理が動かない | 1市場の実行では、プログラムごと終わる。結果を残すには `log_file` を使うか、`execute_time` で終わらせる。`dry_run_multi` は Ctrl-C でも結果を返す |

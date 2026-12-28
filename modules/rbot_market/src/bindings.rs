@@ -315,6 +315,15 @@ macro_rules! python_market {
                 lock.verify_data(start, end)
             }
 
+            /// What the stream missed while it was reconnecting, and how it was filled. Only what
+            /// is newer than the archive.
+            #[pyo3(signature = (start=0, end=0))]
+            fn stream_gaps(&self, start: MicroSec, end: MicroSec) -> anyhow::Result<Vec<rbot_lib::db::StreamGap>> {
+                let db = MarketImpl::get_db(self);
+                let mut lock = db.lock().map_err(|_| anyhow::anyhow!("trade data lock failed"))?;
+                lock.stream_gaps(start, end)
+            }
+
             /// Archive the trades recorded in the DB, one parquet file per
             /// completed UTC day, for exchanges without a public archive.
             #[pyo3(signature = (start=0, end=0, *, force=false, allow_partial=false))]
@@ -507,6 +516,16 @@ macro_rules! market_adapter {
                     symbol: config.trade_symbol.clone(),
                     production: server_config.is_production(),
                 };
+                let gaps = {
+                    let filler = $crate::GapFiller {
+                        api: $api::new(&server_config),
+                        config: config.clone(),
+                        production: server_config.is_production(),
+                        db: self.db.clone(),
+                        writer: db_channel.clone(),
+                    };
+                    Arc::new($crate::StreamGaps::start(|found| filler.run(found)))
+                };
                 let feed = $crate::ManagedStream::start(
                     move || {
                         let server = server_config.clone();
@@ -523,9 +542,11 @@ macro_rules! market_adapter {
                         }
                     },
                     move |(mut ws, depth)| {
-                        let (config, db) = (config.clone(), db_channel.clone());
+                        let (config, db, gaps) = (config.clone(), db_channel.clone(), gaps.clone());
                         async move {
-                            $crate::publish_market_stream(config, db, depth, ws.open_stream().await).await;
+                            gaps.connected();
+                            let last = $crate::publish_market_stream(config, db, depth, ws.open_stream().await).await;
+                            gaps.disconnected(last);
                         }
                     },
                 ).await?;

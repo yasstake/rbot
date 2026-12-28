@@ -210,7 +210,7 @@ impl RestApi for BybitRestApi {
         // 終わり時間は、TICKの範囲にふくまれていれば全体がかえってくる。
         let end_time = FLOOR_SEC(end_time, self.klines_width());
 
-        println!("kline start_time {:?} / end_time {:?}", time_string(start_time), time_string(end_time));
+        log::debug!("kline start_time {:?} / end_time {:?}", time_string(start_time), time_string(end_time));
 
         if start_time == end_time {
             return Ok((vec![], RestPage::Done));

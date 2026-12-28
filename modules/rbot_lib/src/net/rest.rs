@@ -11,6 +11,7 @@ use pyo3::Python;
 use tempfile::tempdir;
 
 // use crossbeam_channel::Receiver;
+use crate::common::refuse_if_public_only;
 use crate::common::time_string;
 use crate::common::AccountCoins;
 use crate::common::ExchangeConfig;
@@ -199,6 +200,7 @@ pub trait RestApi {
         order_type: OrderType,
         client_order_id: Option<&str>,
     ) -> anyhow::Result<Vec<Order>> {
+        refuse_if_public_only("order")?;
         let caps = self.capabilities(Some(config));
         caps.require(match order_type {
             OrderType::Limit => Capability::LimitOrder,
@@ -232,6 +234,7 @@ pub trait RestApi {
         anyhow::bail!("adapter missing new_order implementation")
     }
     async fn cancel_order(&self, config: &MarketConfig, order_id: &str) -> anyhow::Result<Order> {
+        refuse_if_public_only("cancel")?;
         self.capabilities(Some(config)).require(Capability::CancelOrder)?;
         let mut order = self.send_cancel_order(RestDispatch(()), config, order_id).await?;
         config.normalize_order_symbol(&mut order);

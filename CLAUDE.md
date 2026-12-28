@@ -101,6 +101,7 @@ pytest -v test/
 - Database location can be overridden with `RBOT_DB_ROOT` environment variable
 - API key is stored in `{EXCHANGE_NAME}_API_KEY`
 - API secret is stored in `{EXCHANGE_NAME}_API_SECRET`
+- `RBOT_PUBLIC_ONLY` (any value): the process reads no keys and refuses real orders, cancels and `real_run`. `public_only()` (`modules/rbot_lib/src/common/env.rs`) keeps it once seen, and `import rbot` calls it, so ask `public_only()` and never the variable. A new path to a real order must call `refuse_if_public_only` first. Tests that set the variable need a process of their own
 
 ## Architecture Notes
 
@@ -153,6 +154,7 @@ pytest -v test/
 - Recent(with in a day) historical data is stored in SQLite
 - Uses Polars for efficient data manipulation and analysis
 - `session.ohlcv` is called at every clock, so its path in `modules/rbot_lib/src/db/tradedf.rs` must not scan or read files each time. `cached_archive` remembers which archive days are in the cache (reset it whenever archive files change; DB trades are read at every call), `mark_time_order` lets selections use a binary search, and `merge_bars` (`df.rs`) must return exactly what the Polars query below it returns
+- `GapFiller` (`modules/rbot_market/src/gaps.rs`, see `doc/websocket-lifecycle.md`) stores what a market stream missed while it reconnected: real trades first, then `LogStatus::Virtual` trades from candles less what is stored, so that nothing counts twice. When real trades are added to a minute that already has virtual ones, make that minute again (`replace_virtual`), and a reply that ends before the stream was back proves nothing about the rest. Never publish them to `MARKET_HUB`. Table `stream_gaps` keeps what was filled
 - Trades reach SQLite through a writer thread (`TradeSender`, `modules/rbot_lib/src/db/sqlite.rs`). After sending, await `flush()` before returning to the caller, so that the data can be read and write errors are reported
 
 ### HTTP and downloads

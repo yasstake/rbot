@@ -220,6 +220,12 @@ impl TradeDataFrame {
         Ok(reports)
     }
 
+    /// Gaps of the stream that overlap `[start, end)`. The archive replaces what was filled.
+    pub fn stream_gaps(&mut self, start: MicroSec, end: MicroSec) -> anyhow::Result<Vec<super::StreamGap>> {
+        let start = start.max(self.get_archive_end_time());
+        self.db.stream_gaps(start, end)
+    }
+
     pub fn verify_data(&self, start: i64, end: i64) -> anyhow::Result<Vec<super::DayReport>> {
         self.archive.verify_data(start, end)
     }

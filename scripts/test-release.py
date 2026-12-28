@@ -31,6 +31,11 @@ assert (importlib.util.find_spec('mcp') is not None) == (sys.version_info >= (3,
         subprocess.run([cli, "--help"], env=env, check=True)
         if not extra:
             for name in ("wheel", "recovery", "multi", "ai"):
+                # These two place orders at a fake exchange, which RBOT_PUBLIC_ONLY refuses.
+                if name in ("wheel", "recovery"):
+                    env.pop("RBOT_PUBLIC_ONLY", None)
+                else:
+                    env["RBOT_PUBLIC_ONLY"] = "1"
                 run(f"test/offline/test_{name}.py")
 
 

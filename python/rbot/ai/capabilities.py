@@ -136,7 +136,8 @@ def _features():
                "Needs a network connection. No API keys and no real orders. The user runs it; see topic "
                "multi_market_backtest."),
         runner("real_run", "real_run", "Run a one-market strategy with real orders",
-               "One market. Uses the user's API keys and money. Never start it for the user."),
+               "One market. Uses the user's API keys and money. Never start it for the user. "
+               "Refused in a process with RBOT_PUBLIC_ONLY set; never remove that setting."),
         runner("share_live_data", "start_proxy", "Relay live market data to several running strategies",
                "Only for dry_run and real_run with client=True."),
     ]

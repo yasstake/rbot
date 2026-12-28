@@ -46,7 +46,7 @@ Runner().back_test(exchange=exchange, market=market, agent=agent)
 - 約定のない時間帯がある日は `partial` として書かない。配信が止まっていた日も混ぜるなら `allow_partial=True`。既にある日は `force=True` で上書きする。
 - バックテストが読むのは、最新の日から途切れずに続いている範囲だけ。
 - `import_node_fills` は `node_fills_by_block`（1 行 1 ブロック）と古い `node_fills`（1 行 1 約定）を読む。約定は売り手と買い手の両方に記録されているので、テイカー側（`crossed: true`）だけを残し、`tid` で重複を除く。
-- 自前の記録には、配信の切断中の欠けや 1 分足からの補完分が混ざる。`virtual` と `max_gap_sec` で確かめてから使う。
+- 自前の記録には、1 分足からの補完分（配信の切断中を含む）や、補えなかった欠けが混ざる。`virtual` と `max_gap_sec` で確かめてから使う。
 - 公開アーカイブがある取引所（Binance など）では `archive_recorded` は使えない。
 
 ## 銘柄
