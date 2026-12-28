@@ -1,4 +1,8 @@
-use super::{journal::Journal, lifecycle::Lifecycle, *};
+use super::{
+    journal::Journal,
+    lifecycle::{Finished, Lifecycle},
+    *,
+};
 use pyo3::exceptions::PyRuntimeError;
 use serde_derive::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -110,8 +114,9 @@ impl Session {
         let active = !self.local_order_ids.is_empty()
             || !self.pending_ids().is_empty()
             || !self.cancel_ids().is_empty();
+        let (lifecycle, finished) = self.lifecycle.split_finished();
         let state = Snapshot {
-            lifecycle: self.lifecycle.clone(),
+            lifecycle,
             ids: self.local_order_ids.clone(),
             open,
             position: self.psudo_position,
@@ -127,7 +132,12 @@ impl Session {
                 .journal
                 .as_ref()
                 .ok_or_else(|| anyhow!("missing order journal"))?;
-            db.save(&serde_json::to_string(&state)?, active, event, reference)
+            let finished = finished
+                .iter()
+                .map(|(id, order)| Ok((id.clone(), serde_json::to_string(order)?)))
+                .collect::<anyhow::Result<Vec<_>>>()?;
+            let payload = serde_json::to_string(&state)?;
+            db.save(&payload, &finished, active, event, reference)
         })();
         if result.is_err() {
             self.recovery.failed = true;
@@ -136,7 +146,35 @@ impl Session {
                 "order journal write failed; trading suspended",
             ));
         }
+        self.lifecycle = state.lifecycle;
         Ok(())
+    }
+
+    /// Brings a finished order back into `lifecycle`, so that a late or repeated notice is
+    /// compared with it. The next `checkpoint` moves it out again. False if it cannot be read:
+    /// the notice must not be booked then, because it may have been counted already.
+    pub(super) fn recall_finished(&mut self, id: &str) -> bool {
+        if self.execute_mode != ExecuteMode::Real || self.lifecycle.tracks(id) {
+            return true;
+        }
+        let Some(journal) = self.recovery.journal.as_ref() else {
+            return true;
+        };
+        let found = journal.finished(id).and_then(|saved| {
+            Ok(saved
+                .map(|order| serde_json::from_str::<Finished>(&order))
+                .transpose()?)
+        });
+        match found {
+            Ok(Some(order)) => self.lifecycle.restore(id, order),
+            Ok(None) => {}
+            Err(_) => {
+                self.recovery.failed = true;
+                log::error!("Order journal read failed; trading suspended");
+                return false;
+            }
+        }
+        true
     }
 
     pub(super) fn verify_startup(&mut self, py: Python<'_>) -> PyResult<()> {

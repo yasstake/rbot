@@ -38,8 +38,60 @@ pub(super) struct Lifecycle {
     cancellations: HashSet<String>,
     // Final REST replies bar retries while we wait for accounting via stream.
     closed: HashSet<String>,
+    // Open orders, and finished ones until the next checkpoint moves them to the journal's
+    // `finished` table. Call `recall_finished` before asking whether an order is known.
     events: HashMap<String, Progress>,
     seen_fees: HashSet<(String, String)>,
+}
+
+/// What is needed to recognize a repeated notice of a finished order.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub(super) struct Finished {
+    progress: Progress,
+    fee_trades: Vec<String>,
+}
+
+impl Lifecycle {
+    pub(super) fn tracks(&self, id: &str) -> bool {
+        self.events.contains_key(id)
+    }
+
+    /// The state without its finished orders, and those orders.
+    pub(super) fn split_finished(&self) -> (Self, HashMap<String, Finished>) {
+        let mut open = self.clone();
+        let (done, events): (HashMap<_, _>, _) = std::mem::take(&mut open.events)
+            .into_iter()
+            .partition(|(_, p)| terminal(p.status));
+        open.events = events;
+        let mut finished: HashMap<_, _> = done
+            .into_iter()
+            .map(|(id, progress)| {
+                let fee_trades = vec![];
+                let order = Finished {
+                    progress,
+                    fee_trades,
+                };
+                (id, order)
+            })
+            .collect();
+        if !finished.is_empty() {
+            open.seen_fees
+                .retain(|(id, trade)| match finished.get_mut(id) {
+                    Some(order) => {
+                        order.fee_trades.push(trade.clone());
+                        false
+                    }
+                    None => true,
+                });
+        }
+        (open, finished)
+    }
+
+    pub(super) fn restore(&mut self, id: &str, order: Finished) {
+        self.events.insert(id.to_owned(), order.progress);
+        self.seen_fees
+            .extend(order.fee_trades.into_iter().map(|t| (id.to_owned(), t)));
+    }
 }
 
 fn terminal(status: OrderStatus) -> bool {
@@ -59,6 +111,7 @@ impl Session {
                 .eq_ignore_ascii_case("bitbank")
             || self.market_config.trade_category != "spot"
             || self.market_config.trade_symbol != fee.symbol
+            || !self.recall_finished(&fee.order_id)
             || !(self.local_order_ids.contains_key(&fee.order_id)
                 || self.lifecycle.events.contains_key(&fee.order_id))
             || !self
@@ -235,8 +288,8 @@ impl Session {
     }
 
     /// Whether an event of this exchange order id was already accepted.
-    pub(super) fn seen_order(&self, id: &str) -> bool {
-        self.lifecycle.events.contains_key(id)
+    pub(super) fn seen_order(&mut self, id: &str) -> bool {
+        self.recall_finished(id) && self.lifecycle.tracks(id)
     }
 
     pub(super) fn pending_ids(&self) -> Vec<String> {
@@ -357,6 +410,9 @@ impl Session {
 
     pub(super) fn request_real_cancel(&mut self, py: Python<'_>, id: &str) -> PyResult<Py<PyAny>> {
         self.check_real_order_permission(py)?;
+        if !self.recall_finished(id) {
+            return Err(PyRuntimeError::new_err("order journal unavailable"));
+        }
         if self
             .lifecycle
             .events
@@ -423,6 +479,9 @@ impl Session {
             return false;
         }
         let id = &order.order_id;
+        if !self.recall_finished(id) {
+            return false;
+        }
         if let Some(p) = self.lifecycle.submissions.get(&order.client_order_id) {
             if (!p.wire_id && p.exchange_id.is_none())
                 || p.exchange_id.as_ref().is_some_and(|v| v != id)
@@ -635,6 +694,9 @@ impl Session {
                 self.lifecycle.closed.insert(id.to_owned());
             }
             ("link", Some(key)) => {
+                if !self.recall_finished(key) {
+                    return Err(PyRuntimeError::new_err("order journal unavailable"));
+                }
                 let p = self
                     .lifecycle
                     .submissions
