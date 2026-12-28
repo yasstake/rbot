@@ -252,6 +252,69 @@ class MultiMarketTest(unittest.TestCase):
         self.assertEqual([e[0] for e in agent.events], ["sol", "sol", "eth", "eth"])
         self.assertEqual(len({e[5] for e in agent.events}), 1)
 
+    def test_the_order_of_markets_does_not_decide_when_orders_settle(self):
+        """The last on_tick orders in sol, its fill orders in eth, and that fill orders in sol."""
+        venues = {"sol": (self.hyper, self.sol), "eth": (self.hyper, self.eth)}
+
+        class Chain(Recorder):
+            last = None
+
+            def on_tick(self, sessions, name, *args):
+                super().on_tick(sessions, name, *args)
+                if len(self.calls) == self.last:
+                    sessions["sol"].market_order("Buy", Decimal(1))
+
+            def on_update(self, sessions, name, order):
+                super().on_update(sessions, name, order)
+                if len(self.events) < 3:
+                    sessions["eth" if name == "sol" else "sol"].market_order("Buy", Decimal(1))
+
+        results = []
+        args = dict(order_latency_ms=0, cap_to_trade_volume=False)
+        probe = Recorder()
+        self.run_multi(probe, venues, **args)
+        for names in (["sol", "eth"], ["eth", "sol"]):
+            agent = Chain()
+            agent.last = len(probe.calls)
+            sessions = self.run_multi(agent, {name: venues[name] for name in names}, **args)
+            results.append((sessions["sol"].position, sessions["eth"].position, [e[0] for e in agent.events]))
+        self.assertEqual(results[0], results[1])
+        self.assertEqual(results[0], (1, 1, ["sol"]))  # the answer to the last fill counts, without on_update
+
+    def test_an_error_in_a_callback_keeps_position_and_account_together(self):
+        class Fails:
+            session, count = None, 0
+
+            def __init__(self, where):
+                self.where = where
+
+            def on_tick(self, session, side, price, size):
+                self.count += 1
+                self.session = session
+                if self.count == 10:
+                    if self.where == "on_tick":
+                        session.limit_order("Buy", Decimal(200), Decimal(1))  # the next sale fills it
+                    else:
+                        session.market_order("Buy", Decimal(1))
+                        session.market_order("Buy", Decimal(1))
+                if self.where == "on_tick" and self.count > 10 and session.position:
+                    raise KeyError("agent")
+
+            def on_update(self, session, order):
+                if self.where == "on_update":
+                    raise KeyError("agent")
+
+            def on_account_update(self, session, account):
+                pass
+
+        for where, position in (("on_update", 2), ("on_tick", 1)):
+            agent = Fails(where)
+            with self.assertRaises(KeyError):
+                Runner().back_test(exchange=self.hyper, market=self.sol, agent=agent, start_time=START, end_time=END - 1)
+            session = agent.session
+            self.assertEqual(session.position, position, where)
+            self.assertEqual(session.psudo_account.extract_pair(self.sol.config).foreign, position, where)
+
     def test_back_test_bars_have_no_future_trades(self):
         test = self
         checked = []

@@ -410,11 +410,23 @@ impl Runner {
     }
 
     /// Apply the orders without a latency that the agent just sent to any market, and tell it.
+    /// All markets settle before the first `on_update`. What it sends waits for the next call in
+    /// every market, or the order of `markets` would decide what still counts now.
     fn multi_settle(&mut self, py: Python, engine: &Engine) -> anyhow::Result<()> {
+        let mut settled = Vec::new();
         for (index, venue) in engine.venues.iter().enumerate() {
             let events = venue.session.borrow_mut(py).settle_orders();
             if !events.is_empty() {
-                self.multi_tell(py, engine, index, None, &events)?;
+                settled.push((index, events));
+            }
+        }
+        let mut settled = settled.into_iter();
+        while let Some((index, events)) = settled.next() {
+            if let Err(e) = self.multi_tell(py, engine, index, None, &events) {
+                for (index, events) in settled {
+                    self.multi_book(py, &engine.venues[index], &events, false);
+                }
+                return Err(e);
             }
         }
         Ok(())
@@ -438,18 +450,8 @@ impl Runner {
 
     /// After an error: the positions already include every fill. Ctrl-C returns the sessions, so
     /// their accounts must include them too.
-    fn multi_book(&self, py: Python, venue: &Venue, events: &[Order], mut account_changed: bool) {
-        let mut session = venue.session.borrow_mut(py);
-        for order in events {
-            account_changed |= session.update_psudo_account_by_order(order);
-        }
-        if account_changed && self.has_account_update {
-            let account = session.get_account();
-            // Keep the error of the agent. Ctrl-C must still return the sessions.
-            if let Err(e) = session.log_account(&account.extract_pair(&venue.config)) {
-                log::error!("could not log the account of '{}': {e}", venue.name);
-            }
-        }
+    fn multi_book(&self, py: Python, venue: &Venue, events: &[Order], account_changed: bool) {
+        venue.session.borrow_mut(py).book_orders(events, account_changed, self.has_account_update);
     }
 
     /// Tell the agent about a trade, if any, and about order events. `settled` counts the events

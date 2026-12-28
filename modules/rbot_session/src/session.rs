@@ -1393,14 +1393,21 @@ impl Session {
 
     /// At the end of a run: orders that the agent sent in its last `on_update`.
     pub(crate) fn settle_last_orders(&mut self, log_account: bool) {
-        let mut changed = false;
-        for order in self.settle_orders() {
-            changed |= self.update_psudo_account_by_order(&order);
+        let events = self.settle_orders();
+        self.book_orders(&events, false, log_account);
+    }
+
+    /// Put events that are in the position into the account too, when the agent cannot be told.
+    /// `changed`: the account has a change that is not in the log yet.
+    pub(crate) fn book_orders(&mut self, events: &[Order], mut changed: bool, log_account: bool) {
+        for order in events {
+            changed |= self.update_psudo_account_by_order(order);
         }
         if changed && log_account {
             let account = self.get_account().extract_pair(&self.market_config);
+            // Not an error of the run: it would hide the one of the agent.
             if let Err(e) = self.log_account(&account) {
-                log::error!("could not log the account: {e}");
+                log::error!("could not log the account of '{}': {e}", self.market_config.unified_symbol);
             }
         }
     }

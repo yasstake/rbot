@@ -1411,7 +1411,12 @@ impl Runner {
             MarketMessage::Trade(trade) => {
                 if self.has_on_tick {
                     self.last_timestamp = trade.time;
-                    self.call_agent_on_tick(py, agent, py_session, trade)?;
+                    if let Err(e) = self.call_agent_on_tick(py, agent, py_session, trade) {
+                        if simulated {
+                            py_session.borrow_mut(*py).book_orders(&new_orders, false, self.has_account_update);
+                        }
+                        return Err(e.into());
+                    }
                 }
             }
             MarketMessage::Fee(_) => {}
@@ -1451,7 +1456,8 @@ impl Runner {
         self.tell_orders(py, agent, py_session, &events)
     }
 
-    /// Book simulated order events in the account and tell the agent.
+    /// Book simulated order events in the account and tell the agent. After an error of the agent
+    /// the rest is booked without telling it: the position already includes every event.
     fn tell_orders(
         &mut self,
         py: &Python,
@@ -1461,10 +1467,13 @@ impl Runner {
     ) -> anyhow::Result<()> {
         let mut account_change = false;
 
-        for order in orders {
+        for (i, order) in orders.iter().enumerate() {
             account_change |= self.update_psudo_account_by_order(py, py_session, order);
             if self.has_on_update {
-                self.call_agent_on_update(py, agent, py_session, order)?;
+                if let Err(e) = self.call_agent_on_update(py, agent, py_session, order) {
+                    py_session.borrow_mut(*py).book_orders(&orders[i + 1..], account_change, self.has_account_update);
+                    return Err(e.into());
+                }
             }
         }
 
