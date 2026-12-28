@@ -1003,7 +1003,8 @@ class Local(unittest.TestCase):
                 intro = server.instructions.split("\n\n")[0]
                 self.assertLessEqual(len(intro), 512)
                 self.assertLess(len(server.instructions), 2048)
-                for text in ("get_capabilities", "back test", "tell the user why", "suggested_commands"):
+                for text in ("get_capabilities", "back test", "tell the user why", "suggested_commands",
+                             "rbot.Study", "improve_strategy", "the user agreed to"):
                     self.assertIn(text, intro)
                 tools = (await client.list_tools()).tools
                 self.assertEqual(tools[0].name, "get_capabilities")

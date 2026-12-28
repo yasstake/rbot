@@ -5,7 +5,7 @@
 ## 0.5.1 より後（未リリース）
 
 - 実行のたびに、戦略、設定、データ、結果を記録する。試した設定の数も数える。[実行記録と Study](run-records.md)
-- 期間を探索、検証、封印に分けて戦略を改良する `Study` を追加
+- 期間を探索、検証、封印に分けて戦略を改良する `Study` を追加。MCP サーバーは、戦略の改良に `Study` を使うよう AI に最初に案内する
 - `back_test` と `back_test_multi` に `evaluate_from` を、すべての実行に `record` と `note` を追加
 - `back_test_multi` と `dry_run_multi` に `log_file` を追加
 - 成行のスリッページを引数 `market_order_price_slip` で変えられるようにした。使った値は実行記録に残る。[計算と使い方](backtest-concepts.md#成行の価格とスリッページ)

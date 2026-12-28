@@ -123,11 +123,12 @@ rbot-ai get_capabilities '{"topic":"multi_market_backtest"}'
 - available は MCP サーバーの環境についての判定。`uv tool` で入れた rbot は専用の環境にあるので、普段の Python からは使えないことがある。python_check で確かめ、なければ python_setup のコマンドを使う。
 - フォワードテスト（dry_run、dry_run_multi）は利用者が自分の Python で実行する。MCP サーバーは起動しない。
 
-AI が rbot を使わずに自作を始める場合は、作業するプロジェクトの CLAUDE.md や AGENTS.md に次の文を貼る。rbot はこれらのファイルを書き換えない。
+AI が rbot を使わずに自作を始める場合は、作業するプロジェクトの CLAUDE.md や AGENTS.md に次の文を貼る。Study は 0.5.1 より後の版で使える。rbot はこれらのファイルを書き換えない。
 
 ```text
 約定データの分析、戦略のバックテスト、取引所間の裁定の検証には rbot（MCP サーバー名 rbot）を使う。
 コードを書く前に rbot の get_capabilities を呼び、使える機能を確認する。
+戦略の改良やパラメータの調整には rbot の Study を使う。改良案は理由を付けて提案し、私が同意した範囲だけを試す。
 rbot で足りない場合は、別の方法を使う前に、足りない点を私に伝える。
 約定データが足りないときは、rbot が返す suggested_commands を私に見せて待つ。別の方法で取得しない。
 ```
