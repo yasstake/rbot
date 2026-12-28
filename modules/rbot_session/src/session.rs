@@ -1397,6 +1397,17 @@ impl Session {
         self.book_orders(&events, false, log_account);
     }
 
+    /// `settle_orders`, and the account too, so that `on_update` sees both with every order.
+    /// Also returns whether the account changed: that is not in the log yet.
+    pub(crate) fn settle_and_book(&mut self) -> (Vec<Order>, bool) {
+        let events = self.settle_orders();
+        let mut changed = false;
+        for order in &events {
+            changed |= self.update_psudo_account_by_order(order);
+        }
+        (events, changed)
+    }
+
     /// Put events that are in the position into the account too, when the agent cannot be told.
     /// `changed`: the account has a change that is not in the log yet.
     pub(crate) fn book_orders(&mut self, events: &[Order], mut changed: bool, log_account: bool) {

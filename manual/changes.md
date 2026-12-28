@@ -29,9 +29,9 @@
 | 最後の約定で注文を出した | その注文が結果に入る |
 | 成行だけで、`position` を見て1つずつ売買する | ほとんど変わらない |
 
-- `order_latency_ms=0, cap_to_trade_volume=False` の `back_test_multi` と `dry_run_multi` も同じように変わる。遅延のある設定（既定）は変わらない。
+- `order_latency_ms=0, cap_to_trade_volume=False` の `back_test_multi` と `dry_run_multi` も同じように変わる。`order_latency_ms` が1以上か、`cap_to_trade_volume=True` の設定（既定は両方）は変わらない。
 - `on_init` で出した注文も `on_update` に届く。
-- 注文の `update_time` は、反映した約定の時刻ではなく、注文を出した時刻になる。
+- 成行の約定、指値の受付、取消を知らせる注文の `update_time` は、反映した約定の時刻ではなく、注文や取消を出した時刻になる。指値が後の約定で成立したときは、これまでどおりその約定の時刻。
 
 ## 0.5 系の変更点
 

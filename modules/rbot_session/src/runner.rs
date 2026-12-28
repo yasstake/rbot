@@ -1153,7 +1153,7 @@ impl Runner {
             warm_up_step += 1;
         }
         if !real {
-            Python::attach(|py| self.tell_orders(&py, agent, &py_session, &held))?;
+            Python::attach(|py| self.tell_orders(&py, agent, &py_session, &held, None))?;
         }
 
         // main loop
@@ -1441,7 +1441,7 @@ impl Runner {
 
         // otherwise, account message is created from session for simulation.
         if simulated {
-            self.tell_orders(py, agent, py_session, &new_orders)?;
+            self.tell_orders(py, agent, py_session, &new_orders, None)?;
             self.settle_orders(py, agent, py_session)?;
         }
 
@@ -1452,26 +1452,31 @@ impl Runner {
     /// `on_update` wait for the next call, of which there are only a few per trade. Otherwise an
     /// agent that answers every fill with an order would trade forever at one moment.
     fn settle_orders(&mut self, py: &Python, agent: &Bound<PyAny>, py_session: &Py<Session>) -> anyhow::Result<()> {
-        let events = py_session.borrow_mut(*py).settle_orders();
-        self.tell_orders(py, agent, py_session, &events)
+        let (events, changed) = py_session.borrow_mut(*py).settle_and_book();
+        self.tell_orders(py, agent, py_session, &events, Some(changed))
     }
 
     /// Book simulated order events in the account and tell the agent. After an error of the agent
     /// the rest is booked without telling it: the position already includes every event.
+    /// `booked`: the account has all of them already, and whether they changed it.
     fn tell_orders(
         &mut self,
         py: &Python,
         agent: &Bound<PyAny>,
         py_session: &Py<Session>,
         orders: &[Order],
+        booked: Option<bool>,
     ) -> anyhow::Result<()> {
-        let mut account_change = false;
+        let mut account_change = booked.unwrap_or(false);
 
         for (i, order) in orders.iter().enumerate() {
-            account_change |= self.update_psudo_account_by_order(py, py_session, order);
+            if booked.is_none() {
+                account_change |= self.update_psudo_account_by_order(py, py_session, order);
+            }
             if self.has_on_update {
                 if let Err(e) = self.call_agent_on_update(py, agent, py_session, order) {
-                    py_session.borrow_mut(*py).book_orders(&orders[i + 1..], account_change, self.has_account_update);
+                    let rest = if booked.is_some() { &[] } else { &orders[i + 1..] };
+                    py_session.borrow_mut(*py).book_orders(rest, account_change, self.has_account_update);
                     return Err(e.into());
                 }
             }

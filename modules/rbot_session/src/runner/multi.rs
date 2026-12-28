@@ -402,7 +402,7 @@ impl Runner {
                 self.multi_book(py, &engine.venues[index], &events, false);
                 return Err(e.into());
             }
-            None => self.multi_tell(py, engine, index, Some(trade), &events)?,
+            None => self.multi_tell(py, engine, index, Some(trade), &events, None)?,
         }
         self.multi_settle(py, engine)?;
         self.loop_count += 1;
@@ -410,21 +410,21 @@ impl Runner {
     }
 
     /// Apply the orders without a latency that the agent just sent to any market, and tell it.
-    /// All markets settle before the first `on_update`. What it sends waits for the next call in
+    /// Positions and accounts of all markets settle before the first `on_update`. What it sends waits for the next call in
     /// every market, or the order of `markets` would decide what still counts now.
     fn multi_settle(&mut self, py: Python, engine: &Engine) -> anyhow::Result<()> {
         let mut settled = Vec::new();
         for (index, venue) in engine.venues.iter().enumerate() {
-            let events = venue.session.borrow_mut(py).settle_orders();
+            let (events, changed) = venue.session.borrow_mut(py).settle_and_book();
             if !events.is_empty() {
-                settled.push((index, events));
+                settled.push((index, events, changed));
             }
         }
         let mut settled = settled.into_iter();
-        while let Some((index, events)) = settled.next() {
-            if let Err(e) = self.multi_tell(py, engine, index, None, &events) {
-                for (index, events) in settled {
-                    self.multi_book(py, &engine.venues[index], &events, false);
+        while let Some((index, events, changed)) = settled.next() {
+            if let Err(e) = self.multi_tell(py, engine, index, None, &events, Some(changed)) {
+                for (index, _, changed) in settled {
+                    self.multi_book(py, &engine.venues[index], &[], changed); // only the log is missing
                 }
                 return Err(e);
             }
@@ -432,6 +432,7 @@ impl Runner {
         Ok(())
     }
 
+    /// `booked`: the account has all events already, and whether they changed it.
     fn multi_tell(
         &mut self,
         py: Python,
@@ -439,8 +440,10 @@ impl Runner {
         index: usize,
         trade: Option<&Trade>,
         events: &[Order],
+        booked: Option<bool>,
     ) -> anyhow::Result<()> {
-        let (mut settled, mut account_changed) = (0, false);
+        let mut settled = if booked.is_some() { events.len() } else { 0 };
+        let mut account_changed = booked.unwrap_or(false);
         let called = self.multi_callbacks(py, engine, index, trade, events, &mut settled, &mut account_changed);
         if called.is_err() {
             self.multi_book(py, &engine.venues[index], &events[settled..], account_changed);
@@ -473,9 +476,11 @@ impl Runner {
             agent.call_method1("on_tick", (shared, &venue.name, trade.order_side, price, size))?;
             self.on_tick_count += 1;
         }
-        for order in events {
-            *account_changed |= venue.session.borrow_mut(py).update_psudo_account_by_order(order);
-            *settled += 1;
+        for (i, order) in events.iter().enumerate() {
+            if *settled <= i {
+                *account_changed |= venue.session.borrow_mut(py).update_psudo_account_by_order(order);
+                *settled += 1;
+            }
             if self.has_on_update {
                 agent.call_method1("on_update", (shared, &venue.name, order.clone()))?;
                 self.on_update_count += 1;

@@ -281,6 +281,41 @@ class MultiMarketTest(unittest.TestCase):
         self.assertEqual(results[0], results[1])
         self.assertEqual(results[0], (1, 1, ["sol"]))  # the answer to the last fill counts, without on_update
 
+    def test_on_update_sees_every_order_of_the_callback_before_it(self):
+        """Position and account of all markets, or an agent would send an order again."""
+        seen = []
+        coin = {"sol": self.sol, "eth": self.eth}
+
+        def held(name, session):
+            return session.position, session.psudo_account.extract_pair(coin[name].config).foreign
+
+        class Pair(Recorder):
+            def on_update(self, sessions, name, order):
+                super().on_update(sessions, name, order)
+                seen.append([held(name, session) for name, session in sessions.items()])
+
+        def both(agent, sessions, name):
+            if len(agent.calls) == 100:
+                for session in sessions.values():
+                    session.market_order("Buy", Decimal(1))
+        self.run_multi(Pair(both), order_latency_ms=0, cap_to_trade_volume=False)
+        self.assertEqual(seen, [[(1, 1), (1, 1)]] * 2)
+
+        class Twice:
+            count, seen = 0, []
+
+            def on_tick(self, session, side, price, size):
+                self.count += 1
+                if self.count == 10:
+                    session.market_order("Buy", Decimal(1))
+                    session.market_order("Buy", Decimal(1))
+
+            def on_update(self, session, order):
+                self.seen.append(held("sol", session))
+        agent = Twice()
+        Runner().back_test(exchange=self.hyper, market=self.sol, agent=agent, start_time=START, end_time=END - 1)
+        self.assertEqual(agent.seen, [(2, 2), (2, 2)])
+
     def test_an_error_in_a_callback_keeps_position_and_account_together(self):
         class Fails:
             session, count = None, 0
