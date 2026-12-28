@@ -1,6 +1,7 @@
 """Fixed statistics of one recorded order book. Read only."""
 from bisect import bisect_left
 from datetime import datetime, timedelta, timezone
+from decimal import Decimal
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 import json
@@ -19,8 +20,8 @@ SECOND = 1_000_000
 MEANING = dict(
     bp="1 bp is 0.01%. Distances are measured from the middle of the best bid and ask.",
     weights="Medians and shares count time, not updates. p10 of a depth is the level it stayed above 90% of the time.",
-    book_updates="Between two updates the last book counts. With few updates a second, as on Hyperliquid, the real "
-                 "book moved unseen.",
+    book_updates="How many updates came in the period. Between two of them the last book counts. With few updates a "
+                 "second, as on Hyperliquid, the real book moved unseen.",
     depth="Size resting within that distance. 0 means no orders. null means the exchange never told that part of the "
           "book; known_share is the share of time it did. The median and p10 cover only that time.",
     reach="How far from the middle price the book is known. null means to its very end; see whole_side_known_share.",
@@ -270,7 +271,8 @@ def analyze_board(capture_id: str, start: Optional[str] = None, end: Optional[st
     rows = rows.filter((pl.col("seq") >= first) & (pl.col("recv_time") < until)
                        & (~pl.col("snapshot") | pl.col("seq").is_in(needed))).collect()
     unit = 10 ** scale["size"]
-    wanted = np.array(sizes, dtype=np.float64) * unit
+    # As decimals: 0.07 * 100 is more than 7 as floats, and more than a book that holds 7.
+    wanted = np.array([float(Decimal(str(size)) * unit) for size in sizes], dtype=np.float64)
     states, one_sided = _states(rows, ranges.collect(), gaps, begin, until, wanted) if len(rows) else ([], 0)
 
     opened, closed, middle, spread = (np.array([s[i] for s in states], dtype=np.float64) for i in range(4))
@@ -336,7 +338,7 @@ def analyze_board(capture_id: str, start: Optional[str] = None, end: Optional[st
         schema_version=1, capture={k: row[k] for k in ("capture_id", "exchange", "symbol", "status", "feed", "note")},
         start=_moment(begin), end=_moment(until), size_currency=row["symbol"].split("/")[0],
         coverage=dict(seconds=round((until - begin) / SECOND, 1), book_share=_share(weight.sum(), until - begin),
-                      book_updates=len(states), gaps=len(lost),
+                      book_updates=rows.filter(pl.col("recv_time") >= begin)["seq"].n_unique(), gaps=len(lost),
                       gap_seconds=round(sum(b - a for a, b in lost) / SECOND, 1),
                       one_sided_seconds=round(one_sided / SECOND, 1)),
         spread_bp=dict(zip(("median", "p90", "p99"), map(_bp, narrow))),

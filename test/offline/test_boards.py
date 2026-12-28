@@ -451,6 +451,23 @@ class Analysis(unittest.TestCase):
         self.assertEqual(size["buy"], dict(median_bp=10, p90_bp=None, filled_share=.6))
         self.assertEqual(size["sell"], size["buy"])
 
+    def test_an_order_of_exactly_the_whole_book(self):
+        # As floats 0.07 * 100 is more than 7, and 0.29 * 100 less than 29.
+        for name, size in (("a", .07), ("b", .29), ("c", 1.1)):
+            book(self.root/name, [(0, 1, True, [(0, 999, size), (1, 1001, size)])], [(0, 1, None, None)])
+            exact, more = analyze_board(name, order_sizes=[size, size + .0001])["impact"]
+            for side in ("buy", "sell"):
+                self.assertEqual(exact[side], dict(median_bp=10, p90_bp=10, filled_share=1), size)
+                self.assertEqual(more[side], dict(median_bp=None, p90_bp=None, filled_share=0), size)
+
+    def test_updates_are_those_received_in_the_period(self):
+        book(self.root/"a", [(0, 1, True, FULL), (2, 2, False, [(0, 999.5, 5)]), (2, 3, False, [(0, 999.5, 6)])],
+             [(0, 1, None, None)])
+        for period, share, updates in (((None, None), 1, 3), (("01", "03"), 1, 2), (("03", None), 1, 0)):
+            start, end = (t and "2026-01-01T00:00:%sZ" % t for t in period)
+            covered = analyze_board("a", start, end)["coverage"]
+            self.assertEqual((covered["book_share"], covered["book_updates"]), (share, updates), period)
+
     def test_killed_recorder(self):
         whole = [(0, 1, True, FULL), (6, 2, False, [(0, 999, 3.5)]), (8, 3, False, [(1, 1001, 0)])]
         # The recorder saves all tables together, so the last trade shows that the book had not changed.
