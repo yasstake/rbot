@@ -1,5 +1,6 @@
-"""Short recordings of order books. Commands for the person at the terminal, not MCP tools.
-They live in CAPTURES/board of the data root and never touch the trade history."""
+"""Short recordings of order books. Only list_board_captures is an MCP tool; the others are
+commands for the person at the terminal. The recordings live in CAPTURES/board of the data
+root and never touch the trade history."""
 from contextlib import contextmanager, suppress
 from datetime import datetime, timezone
 from pathlib import Path
@@ -7,8 +8,10 @@ from typing import Any, Dict, List, Optional
 import json
 import os
 import re
+import shlex
 import shutil
 import signal
+import subprocess
 import sys
 import threading
 import time
@@ -24,12 +27,27 @@ MAX_SECONDS = 3600
 MAX_NOTE = 500
 MIN_FREE_BYTES = 1_000_000_000
 PARTIAL = ".partial"
+NEXT_STEP = ("Pass a capture_id to analyze_board. To record another market or time, change exchange (%s), symbol "
+             "and seconds (up to %d) in suggested_commands, show the command to the user and wait for their yes. Never "
+             "record, keep or delete on your own. No MCP tool can do it."
+             % (", ".join(EXCHANGES), MAX_SECONDS))
 # The recorder writes meta.json every 10 seconds, even in a quiet market.
 SILENT_SECONDS = 60
 # An empty file next to meta.json, which only the recorder may write: it may go on after
 # the computer slept, and would undo a change.
 KEEP = "keep"
 OWN_FILE = re.compile(r"meta\.json|(board|trades|ranges)(-[0-9]+)?\.parquet|\.tmp\w+|\.DS_Store")
+
+
+def _record_command(system=os.name):
+    args = ["rbot-ai", "capture_board", json.dumps(dict(exchange="bybit", symbol="BTC/USDT:USDT", seconds=600))]
+    # cmd.exe knows no single quotes.
+    return subprocess.list2cmdline(args) if system == "nt" else shlex.join(args)
+
+
+def _next_step(system=os.name):
+    windows = " It is for the Command Prompt (cmd.exe); PowerShell needs other quotes."
+    return NEXT_STEP + (windows if system == "nt" else "")
 
 
 def _root():
@@ -156,7 +174,7 @@ def _find(capture_id):
     for row in _captures():
         if row["capture_id"] == capture_id:
             return row
-    raise ValueError("UNKNOWN_CAPTURE: " + str(capture_id))
+    raise ValueError("UNKNOWN_CAPTURE")
 
 
 def _delete_expired():
@@ -235,10 +253,13 @@ def capture_board(exchange: str, symbol: str, seconds: int = 600, note: Optional
 
 
 def list_board_captures(offset: int = 0, limit: int = 50) -> Dict[str, Any]:
-    """List order book captures, newest first, with their period, gaps, size and expiry.
-    interrupted: the recorder was killed; its data up to the last 10 seconds is there."""
+    """List recorded order books, newest first, with their market, UTC period, gaps, size and expiry.
+    Pass a capture_id to analyze_board. status interrupted: the recorder was killed, and the data
+    up to its last 10 seconds is there. If the market or time you need is missing, the user has to
+    agree to a new recording, and only live: past order books cannot be fetched."""
     rows = _captures()
-    return dict(page(rows, offset, limit), total_bytes=sum(row["bytes"] for row in rows), folder=str(_root()))
+    return dict(page(rows, offset, limit), total_bytes=sum(row["bytes"] for row in rows), folder=str(_root()),
+                next_step=_next_step(), suggested_commands=[_record_command()])
 
 
 def keep_board_capture(capture_id: str) -> Dict[str, Any]:

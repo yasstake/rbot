@@ -119,6 +119,13 @@ def _features():
         dict(name="load_trades", available=True, use_for="Analyze verified trades with Polars in your own Python",
              entry="rbot.ai.scan_trades", runs_in="user_python",
              limits="Read only. Needs get_data_coverage to report every day as ok. Never downloads."),
+        tool("analyze_order_book", "analyze_board", "Measure spread, depth and market order cost in a recorded order book",
+             "Recordings of up to an hour by the user, see list_board_captures. Not used by back tests."),
+        dict(name="record_order_book", available=True, use_for="Record a live order book and its trades",
+             entry="rbot-ai capture_board", runs_in="user_terminal",
+             limits="No MCP tool records. Show the command of list_board_captures to the user and wait for their yes. "
+                    "binance, bitbank, bybit and hyperliquid. "
+                    "Past order books cannot be fetched."),
         dict(name="prepare_data", available=True, use_for="Get missing trade data",
              entry="get_data_coverage", runs_in="user_terminal",
              limits="The user runs the suggested_commands. This server never downloads.", topic="prepare_data"),

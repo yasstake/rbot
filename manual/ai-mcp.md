@@ -23,7 +23,7 @@ rbot には、Claude や ChatGPT、Codex などの AI アプリから約定デ�
 | bybit | BTC/USDT | 現物 | 対応 | 対応 |
 | bybit | BTC/USDT:USDT | リニア無期限 | 対象外 | 対応 |
 
-list_markets の ai_history_supported と ai_strategy_supported（spot_breakout_v1）、ai_strategies は AI 用の対応範囲を示す。backtest は、自作の戦略を1市場（single_market）と複数市場（multi_market）でバックテストできるかを示す。Bybit 現物の公開 CSV は CLI 専用のデコーダーで処理する。通常の Rust アダプターの archive 対応と区別する。公開ファイルの有無は銘柄・日付で異なる。板の厚み、指値の待ち行列、発注者の同一性は約定履歴から特定できない。
+list_markets の ai_history_supported と ai_strategy_supported（spot_breakout_v1）、ai_strategies は AI 用の対応範囲を示す。backtest は、自作の戦略を1市場（single_market）と複数市場（multi_market）でバックテストできるかを示す。Bybit 現物の公開 CSV は CLI 専用のデコーダーで処理する。通常の Rust アダプターの archive 対応と区別する。公開ファイルの有無は銘柄・日付で異なる。板の厚み、指値の待ち行列、発注者の同一性は約定履歴から特定できない。板の厚みは、[採取した板](#採取した板を調べる)があれば調べられる。
 
 ## 導入
 
@@ -203,6 +203,10 @@ rbot-ai get_storage_info
 - items は市場ごとの場所と容量を大きい順に返す。production が false の行はテストネットのデータ。archive_days、first_day、last_day は日次ファイルの数と最初・最後の日で、途中の欠けや中身は検査しない。検査には get_data_coverage を使う。
 - disk_free_bytes は保存先ディスクの空き容量。
 - 保存場所のパスは AI アプリにも渡る。パスにはユーザー名が含まれることがある。
+
+### 採取した板を調べる
+
+list_board_captures は、自分で採取した板の一覧を返す。analyze_board は、その1つから価格差、仲値からの幅ごとの厚み、成行の費用を集計する。採取は自分でターミナルから行う。[採取と結果の読み方](board-capture.md#分析する)
 
 ### 例　日をまたぐ90秒足
 

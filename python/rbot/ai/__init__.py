@@ -25,7 +25,8 @@ INSTRUCTIONS = (
     "dataset_id to the other data tools. The user runs suggested_commands in a terminal with the same RBOT_DB_ROOT; then call "
     "get_data_coverage again. These commands cannot fix days in needs_review; report them. "
     "query_trades aggregates the whole period; use it before paging trades. "
-    "get_storage_info gives the data location and disk usage.\n\n"
+    "get_storage_info gives the data location and disk usage. "
+    "Order books: list_board_captures, then analyze_board.\n\n"
     "Strategies: your own logic runs through Runner in the user's Python, not through these tools. "
     "validate_strategy_plan covers only the built-in spot_breakout_v1 and two_venue_spread_v1. "
     "Read get_capabilities topic improve_strategy before the second back test of a strategy: rbot.Study "
@@ -80,6 +81,13 @@ def list_markets(exchange: str, category: str = "spot", symbol: Optional[str] = 
 HINTS = dict.fromkeys(("STALE_DATASET", "INCOMPLETE_DATA"),
                       ": call get_data_coverage for the same exchange, symbol and dates. If it returns "
                       "suggested_commands, show them to the user to run and wait. Then use its dataset_id.")
+HINTS.update(
+    UNKNOWN_CAPTURE=": call list_board_captures for the capture_id of each recording.",
+    CAPTURE_IS_RECORDING=": wait until it ends. list_board_captures shows its status.",
+    CAPTURE_IS_EMPTY=": it was cut off before its first 10 seconds were saved.",
+    INVALID_PERIOD=": start and end are UTC times like 2026-12-28T03:21:08Z that overlap the capture.",
+    INVALID_ORDER_SIZES=": give a list of up to 10 positive numbers.",
+    INTERVAL_TOO_SHORT=": the series would have more than 200 rows. Use a longer interval_sec or a shorter period.")
 HINTS["STALE_DATASET"] += (" A dataset_id fits only the exact start and end it was made for, not a part of that "
                            "period.")
 
@@ -116,14 +124,15 @@ def main():
     from .query import query_trades
     from .storage import get_storage_info
     from .boards import capture_board, list_board_captures, keep_board_capture, delete_board_captures
+    from .depth import analyze_board
     os.environ["RBOT_PUBLIC_ONLY"] = "1"
     tools = (get_capabilities, list_markets, get_storage_info, get_data_coverage, get_ticks, get_trade_context,
              get_tick_bars, get_volume_bars, analyze_tick_flow, get_ohlc, get_ohlcv, get_ohlcvv,
              query_trades, analyze_market, analyze_spread, validate_strategy_plan, list_runs, trace_order, compare_runs,
-             get_study)
+             get_study, list_board_captures, analyze_board)
     if os.getenv("RBOT_AI_EVALUATE") == "1":
         tools += (evaluate_strategy_plan,)
-    commands = {fn.__name__: fn for fn in (*tools, sync, index_history, capture_board, list_board_captures,
+    commands = {fn.__name__: fn for fn in (*tools, sync, index_history, capture_board,
                                              keep_board_capture, delete_board_captures)}
     parser = argparse.ArgumentParser()
     parser.add_argument("command", choices=[*commands, "serve", "mcp_config"])
