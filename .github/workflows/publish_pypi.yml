@@ -34,7 +34,7 @@ jobs:
             echo 'Expected X.Y.Z, X.Y.ZbN or X.Y.ZrcN. Alpha versions are not published to PyPI.'
             exit 1
           fi
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
         with:
           ref: refs/tags/v${{ inputs.version }}
           fetch-depth: 0
