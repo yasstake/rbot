@@ -196,7 +196,7 @@ rbot-ai delete_board_captures '{"capture_ids":["..."]}'
 
 ## MCP のツール
 
-`list_board_captures`: 採取の一覧。期間、欠落、容量、期限と、採取のコマンドの例（`suggested_commands`）。
+`list_board_captures`: 採取の一覧。期間、欠落、容量、期限と、採取のコマンドの例（`suggested_commands`）。例は利用者に見せて承諾を待つもので、MCP のツールは採取も削除もしない。
 
 `analyze_board`（`python/rbot/ai/depth.py`）: 決まった集計だけを返す。引数と結果の一覧は [manual/board-capture.md](../manual/board-capture.md#分析する)。
 

@@ -123,7 +123,8 @@ def _features():
              "Recordings of up to an hour by the user, see list_board_captures. Not used by back tests."),
         dict(name="record_order_book", available=True, use_for="Record a live order book and its trades",
              entry="rbot-ai capture_board", runs_in="user_terminal",
-             limits="The user runs it; list_board_captures shows the command. binance, bitbank, bybit and hyperliquid. "
+             limits="No MCP tool records. Show the command of list_board_captures to the user and wait for their yes. "
+                    "binance, bitbank, bybit and hyperliquid. "
                     "Past order books cannot be fetched."),
         dict(name="prepare_data", available=True, use_for="Get missing trade data",
              entry="get_data_coverage", runs_in="user_terminal",

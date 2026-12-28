@@ -11,6 +11,7 @@ import re
 import shlex
 import shutil
 import signal
+import subprocess
 import sys
 import threading
 import time
@@ -26,9 +27,9 @@ MAX_SECONDS = 3600
 MAX_NOTE = 500
 MIN_FREE_BYTES = 1_000_000_000
 PARTIAL = ".partial"
-RECORD = "rbot-ai capture_board " + shlex.quote(json.dumps(dict(exchange="bybit", symbol="BTC/USDT:USDT", seconds=600)))
 NEXT_STEP = ("Pass a capture_id to analyze_board. To record another market or time, change exchange (%s), symbol "
-             "and seconds (up to %d) in suggested_commands and show it to the user to run in a terminal. Do not run it."
+             "and seconds (up to %d) in suggested_commands, show the command to the user and wait for their yes. Never "
+             "record, keep or delete on your own. No MCP tool can do it."
              % (", ".join(EXCHANGES), MAX_SECONDS))
 # The recorder writes meta.json every 10 seconds, even in a quiet market.
 SILENT_SECONDS = 60
@@ -36,6 +37,12 @@ SILENT_SECONDS = 60
 # the computer slept, and would undo a change.
 KEEP = "keep"
 OWN_FILE = re.compile(r"meta\.json|(board|trades|ranges)(-[0-9]+)?\.parquet|\.tmp\w+|\.DS_Store")
+
+
+def _record_command(system=os.name):
+    args = ["rbot-ai", "capture_board", json.dumps(dict(exchange="bybit", symbol="BTC/USDT:USDT", seconds=600))]
+    # cmd.exe knows no single quotes.
+    return subprocess.list2cmdline(args) if system == "nt" else shlex.join(args)
 
 
 def _root():
@@ -243,11 +250,11 @@ def capture_board(exchange: str, symbol: str, seconds: int = 600, note: Optional
 def list_board_captures(offset: int = 0, limit: int = 50) -> Dict[str, Any]:
     """List recorded order books, newest first, with their market, UTC period, gaps, size and expiry.
     Pass a capture_id to analyze_board. status interrupted: the recorder was killed, and the data
-    up to its last 10 seconds is there. If the market or time you need is missing, only the user can
-    record it, and only live: past order books cannot be fetched."""
+    up to its last 10 seconds is there. If the market or time you need is missing, the user has to
+    agree to a new recording, and only live: past order books cannot be fetched."""
     rows = _captures()
     return dict(page(rows, offset, limit), total_bytes=sum(row["bytes"] for row in rows), folder=str(_root()),
-                next_step=NEXT_STEP, suggested_commands=[RECORD])
+                next_step=NEXT_STEP, suggested_commands=[_record_command()])
 
 
 def keep_board_capture(capture_id: str) -> Dict[str, Any]:

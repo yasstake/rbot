@@ -7,6 +7,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import Mock
 from datetime import datetime, timedelta, timezone
 
@@ -1100,8 +1101,11 @@ class Local(unittest.TestCase):
         cmd = [sys.executable, "-I", "-m", "rbot.ai"]
         query = dict(exchange="bitbank",symbol="BTC/JPY")
         cli = json.loads(subprocess.check_output(cmd+["list_markets",json.dumps(query)]))
+        def files():
+            return {str(p): (p.stat().st_mtime_ns, p.stat().st_size) for top in (self.tmp.name, work)
+                    for p in Path(top).rglob("*")}
         async def check(enabled):
-            params = StdioServerParameters(command=cmd[0],args=cmd[1:]+["serve"],
+            params = StdioServerParameters(command=cmd[0],args=cmd[1:]+["serve"], cwd=work,
                                           env={"RBOT_DB_ROOT": self.tmp.name, "RBOT_AI_EVALUATE": str(int(enabled))})
             async with stdio_client(params) as streams, ClientSession(*streams) as client:
                 server = await client.initialize()
@@ -1173,9 +1177,25 @@ class Local(unittest.TestCase):
                 self.assertEqual(result.structuredContent.get("result",result.structuredContent),cli)
                 data = await client.call_tool("get_ohlcv", self.query)
                 self.assertEqual(data.structuredContent.get("result",data.structuredContent),get_ohlcv(**self.query))
-        # A server that stops answering must fail the test instead of blocking it.
-        for enabled in (False, True):
-            asyncio.run(asyncio.wait_for(check(enabled), 180))
+                # Whatever an AI calls, right or wrong, no file is created, changed or deleted.
+                legs = [dict(exchange="binance", symbol=self.query["symbol"], dataset_id=self.query["dataset_id"])] * 2
+                more = dict(validate_strategy_plan=dict(plan={}), analyze_spread=dict(
+                    legs=legs, start=DATES["start"], end=DATES["end"], from_us=first, to_us=first+60_000000), trace_order=dict(run_id="x", order_id="x"),
+                    compare_runs=dict(base_run_id="x", candidate_run_id="y"), get_study=dict(name="x"), analyze_board=dict(capture_id="a"))
+                for tool in tools:
+                    result = await client.call_tool(tool.name, more.get(tool.name, self.query if "dataset_id" in
+                                                                       tool.inputSchema["properties"] else {}))
+                    if tool.name == "analyze_board":
+                        self.assertFalse(result.isError, result.content)
+                self.assertEqual(files(), before)
+        sys.path.insert(0, str(Path(__file__).parent))  # python -I leaves it out
+        from test_boards import FULL, book
+        book(Path(rbot.get_data_root())/"CAPTURES"/"board"/"a", [(0, 1, True, FULL)], [(0, 1, None, None)])
+        with tempfile.TemporaryDirectory() as work:
+            before = files()
+            # A server that stops answering must fail the test instead of blocking it.
+            for enabled in (False, True):
+                asyncio.run(asyncio.wait_for(check(enabled), 180))
 
 
 if __name__ == "__main__":

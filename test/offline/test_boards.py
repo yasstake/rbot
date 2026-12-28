@@ -289,6 +289,9 @@ class Boards(unittest.TestCase):
         command, = listed["suggested_commands"]
         self.assertEqual(shlex.split(command)[:2], ["rbot-ai", "capture_board"])
         self.assertEqual(json.loads(shlex.split(command)[2])["seconds"], 600)
+        self.assertIn("wait for their yes. Never record, keep or delete on your own", listed["next_step"])
+        # cmd.exe knows no single quotes. Its programs split the line as list2cmdline joins it.
+        self.assertEqual(boards._record_command("nt"), subprocess.list2cmdline(shlex.split(command)))
         done = run("analyze_board", '{"capture_id":"b"}')
         self.assertIn("UNKNOWN_CAPTURE: call list_board_captures", done.stderr)
         done = run("delete_board_captures", '{"capture_ids":["a"]}')
@@ -413,7 +416,10 @@ class Analysis(unittest.TestCase):
         self.assertEqual(depth[50], dict(median=1, p10=1, known_share=1))
         self.assertEqual(depth[500]["known_share"], round(2/7, 4), "980 is 101 bp away")
         # A period inside begins with the book of that moment.
-        part = analyze_board("a", "2026-01-01T00:00:01.5Z", "2026-01-01T00:00:02")
+        part = analyze_board("a", "2026-01-01T00:00:01.500Z", "2026-01-01T00:00:02")
+        self.assertEqual((part["start"], part["end"]), ("2026-01-01T00:00:01.500000Z", "2026-01-01T00:00:02Z"))
+        self.assertEqual(part["series"][0]["start"], part["start"])
+        self.assertEqual(analyze_board("a", part["start"], part["end"]), part)
         self.assertEqual((part["coverage"]["seconds"], part["depth"][2]["bid"]["median"]), (.5, 5))
         part = analyze_board("a", "2026-01-01T00:00:02.5Z", "2026-01-01T00:00:03Z")
         self.assertEqual((part["coverage"]["book_share"], part["spread_bp"]["median"]), (0, None))
@@ -437,13 +443,24 @@ class Analysis(unittest.TestCase):
         self.assertEqual((r["coverage"]["book_share"], r["coverage"]["one_sided_seconds"]), (.9, 1))
         self.assertEqual(r["impact"][0]["sell"]["filled_share"], round(4/9, 4))
 
+    def test_too_thin_for_the_order_is_the_highest_cost_on_both_sides(self):
+        # 2 on each side for 6 seconds, then 1.
+        book(self.root/"a", [(0, 1, True, [(0, 999, 2), (1, 1001, 2)]),
+                             (6, 2, False, [(0, 999, 1), (1, 1001, 1)])], [(0, 1, None, None)])
+        size, = analyze_board("a", order_sizes=[2])["impact"]
+        self.assertEqual(size["buy"], dict(median_bp=10, p90_bp=None, filled_share=.6))
+        self.assertEqual(size["sell"], size["buy"])
+
     def test_killed_recorder(self):
         whole = [(0, 1, True, FULL), (6, 2, False, [(0, 999, 3.5)]), (8, 3, False, [(1, 1001, 0)])]
-        book(self.root/"a", whole, [(0, 1, 995, 1006)], seconds=8)
-        book(self.root/"b.partial", whole, [(0, 1, 995, 1006)], parts=1)
+        # The recorder saves all tables together, so the last trade shows that the book had not changed.
+        tape = [(1, 0, 1000.5, 1), (9, 1, 999.5, .5)]
+        book(self.root/"a", whole, [(0, 1, 995, 1006)], tape, seconds=9.000001)
+        book(self.root/"b.partial", whole, [(0, 1, 995, 1006)], tape, parts=1)
         a, b = analyze_board("a", order_sizes=[2]), analyze_board("b", order_sizes=[2])
         self.assertEqual((a.pop("capture")["status"], b.pop("capture")["status"]), ("complete", "interrupted"))
         self.assertEqual(a, b, "the parts have other numbers of decimals")
+        self.assertEqual(b["traded"], dict(trades=2, bought=1, sold=.5))
 
     def test_refusals(self):
         book(self.root/"a", [(0, 1, True, FULL)], [(0, 1, None, None)])
@@ -467,7 +484,11 @@ class Analysis(unittest.TestCase):
         self.assertNotIn("held_back_by_study", analyze_board("a"))
         with patch.object(rbot.runs, "holdout_notes", return_value=[dict(message="x")]) as asked:
             self.assertEqual(analyze_board("a")["held_back_by_study"], [dict(message="x")])
-        self.assertIn("BTC/USDT", str(asked.call_args[0][0]))
+            self.assertIn("BTC/USDT", str(asked.call_args[0][0]))
+            # The period begins with a book from before it, whose prices are used too.
+            analyze_board("a", "2026-01-01T00:00:04Z", "2026-01-01T00:00:06Z")
+            begin = 1_767_225_600_000_000
+            self.assertEqual(asked.call_args[0][1:], (begin, begin + 6_000_000))
 
 
 if __name__ == "__main__":

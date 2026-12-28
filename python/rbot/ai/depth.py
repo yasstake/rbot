@@ -1,6 +1,6 @@
 """Fixed statistics of one recorded order book. Read only."""
 from bisect import bisect_left
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 import json
@@ -8,7 +8,7 @@ import json
 import numpy as np
 
 from rbot import runs
-from .boards import _find, _iso
+from .boards import _find
 from .history import market_id
 
 BANDS = (1, 2, 5, 10, 25, 50, 100, 200, 500)  # bp from the middle price
@@ -22,13 +22,20 @@ MEANING = dict(
     book_updates="Between two updates the last book counts. With few updates a second, as on Hyperliquid, the real "
                  "book moved unseen.",
     depth="Size resting within that distance. 0 means no orders. null means the exchange never told that part of the "
-          "book; known_share is the share of time it did.",
-    imbalance="(bid - ask) / (bid + ask) of the depth: 1 is only bids, -1 only asks.",
+          "book; known_share is the share of time it did. The median and p10 cover only that time.",
+    reach="How far from the middle price the book is known. null means to its very end; see whole_side_known_share.",
+    imbalance="(bid - ask) / (bid + ask) of the depth: 1 is only bids, -1 only asks, 0 both the same. "
+              "null means a side is not known or both are empty.",
     impact="Average price of a market order that size against the middle price, half the spread included, fees "
            "not. filled_share is the share of time the known book could fill it. null means it could not at that "
            "quantile.",
     limits="One short recording of displayed orders. It cannot show hidden orders, queue positions, the reaction to "
            "your own order, or other days. Do not use it to judge a strategy or as proof that an order would fill.")
+
+
+def _moment(time):
+    """With the microseconds, if there are any, so that a result says exactly what it covers."""
+    return (datetime(1970, 1, 1) + timedelta(microseconds=time)).isoformat() + "Z"
 
 
 def _time(text, default):
@@ -211,7 +218,9 @@ def _states(rows, ranges, gaps, begin, until, wanted):
                 reach.append(max(0.0, (to - middle) * sign / middle * 10000))
             depth.append(total)
             if len(wanted):
-                impact.append((book.average(wanted, to) - middle) * sign / middle * 10000)
+                average = book.average(wanted, to)
+                # Not enough orders is the highest cost, for buying and for selling.
+                impact.append(np.where(np.isinf(average), np.inf, (average - middle) * sign / middle * 10000))
         states.append((start, end, middle, (ask - bid) / middle * 10000, reach, depth, impact))
     return states, one_sided
 
@@ -239,7 +248,9 @@ def analyze_board(capture_id: str, start: Optional[str] = None, end: Optional[st
     rows, scale = _tables(folder, meta, "board", ["recv_time", "seq", "snapshot", "side", "price", "size"])
     ranges, _ = _tables(folder, meta, "ranges", ["seq", "bid_to", "ask_to"])
     trades, _ = _tables(folder, meta, "trades", ["recv_time", "side", "size"])
-    finish = meta["ended"] or max(rows.select(pl.col("recv_time").max()).collect().item() or 0, meta["started"] + 1)
+    # A killed recorder saved all tables together, so the book had not changed until the last row of any.
+    finish = meta["ended"] or 1 + max([meta["started"]] + [
+        table.select(pl.col("recv_time").max()).collect().item() or 0 for table in (rows, trades)])
     begin, until = _time(start, meta["started"]), _time(end, finish)
     begin, until = max(begin, meta["started"]), min(until, finish)
     if begin >= until:
@@ -254,6 +265,7 @@ def analyze_board(capture_id: str, start: Optional[str] = None, end: Optional[st
         pl.col("recv_time").first()).sort("seq").collect()
     earlier = full.filter(pl.col("recv_time") <= begin)
     first = (earlier["seq"][-1] if len(earlier) else full["seq"][0]) if len(full) else 0
+    used_from = earlier["recv_time"][-1] if len(earlier) else begin
     needed = [first] + full.filter(pl.col("recv_time").is_in([gap[1] for gap in gaps]))["seq"].to_list()
     rows = rows.filter((pl.col("seq") >= first) & (pl.col("recv_time") < until)
                        & (~pl.col("snapshot") | pl.col("seq").is_in(needed))).collect()
@@ -310,7 +322,7 @@ def analyze_board(capture_id: str, start: Optional[str] = None, end: Optional[st
         right = min(left + interval_sec * SECOND, until)
         inside = np.clip(np.minimum(closed, right) - np.maximum(opened, left), 0, None)
         last = np.flatnonzero(inside)
-        item = dict(start=_iso(left / SECOND), seconds=round((right - left) / SECOND, 1),
+        item = dict(start=_moment(left), seconds=round((right - left) / SECOND, 1),
                     book_share=_share(inside.sum(), right - left),
                     middle=round(middle[last[-1]] / 10 ** scale["price"], scale["price"] + 1) if len(last) else None,
                     spread_bp=_bp(_quantiles(spread, inside, (.5,))[0]))
@@ -322,7 +334,7 @@ def analyze_board(capture_id: str, start: Optional[str] = None, end: Optional[st
     narrow = _quantiles(spread, weight, (.5, .9, .99))
     result = dict(
         schema_version=1, capture={k: row[k] for k in ("capture_id", "exchange", "symbol", "status", "feed", "note")},
-        start=_iso(begin / SECOND), end=_iso(until / SECOND), size_currency=row["symbol"].split("/")[0],
+        start=_moment(begin), end=_moment(until), size_currency=row["symbol"].split("/")[0],
         coverage=dict(seconds=round((until - begin) / SECOND, 1), book_share=_share(weight.sum(), until - begin),
                       book_updates=len(states), gaps=len(lost),
                       gap_seconds=round(sum(b - a for a, b in lost) / SECOND, 1),
@@ -333,5 +345,5 @@ def analyze_board(capture_id: str, start: Optional[str] = None, end: Optional[st
                for i, band in enumerate(BANDS)],
         impact=[dict(size=s, buy=impact_of(1, i), sell=impact_of(0, i)) for i, s in enumerate(sizes)],
         traded=traded(), series=series, meaning=MEANING)
-    held = runs.holdout_notes([market_id(row["exchange"], row["symbol"])], begin, until)
+    held = runs.holdout_notes([market_id(row["exchange"], row["symbol"])], used_from, until)
     return dict(result, held_back_by_study=held) if held else result
