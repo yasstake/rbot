@@ -176,9 +176,24 @@ pub struct DepthRange {
 
 impl DepthRange {
     pub fn of(book: &BoardTransfer) -> Self {
+        Self::of_best(book, usize::MAX)
+    }
+
+    /// Counts only the best `levels` of a side, for an exchange that promises no more.
+    /// `book` must be the full book as it came: later changes move the count.
+    pub fn of_best(book: &BoardTransfer, levels: usize) -> Self {
+        let edge = |side: &[BoardItem], best_is_high: bool| {
+            let mut prices: Vec<_> = side.iter().map(|level| level.price).collect();
+            prices.sort_unstable();
+            if best_is_high {
+                prices.reverse();
+            }
+            prices.truncate(levels);
+            prices.last().copied()
+        };
         Self {
-            bid: if book.bids_complete { None } else { book.bids.iter().map(|l| l.price).min() },
-            ask: if book.asks_complete { None } else { book.asks.iter().map(|l| l.price).max() },
+            bid: if book.bids_complete { None } else { edge(&book.bids, true) },
+            ask: if book.asks_complete { None } else { edge(&book.asks, false) },
         }
     }
 }

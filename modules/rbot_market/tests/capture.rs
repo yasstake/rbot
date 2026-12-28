@@ -215,3 +215,109 @@ async fn a_writer_error_ends_the_capture() -> anyhow::Result<()> {
     assert!(result.unwrap_err().to_string().contains("exists"));
     Ok(())
 }
+
+/// Promises two levels. The best bid goes away while the full book is on its way.
+struct Promising(bool);
+
+impl BoardFeed for Promising {
+    const POLICY: DepthPolicy = DepthPolicy::InclusiveRange;
+    const NAME: &'static str = "promising";
+    const PROMISED_LEVELS: usize = 2;
+    async fn connect(_: &ExchangeConfig, _: &MarketConfig) -> anyhow::Result<Self> {
+        Ok(Self(false))
+    }
+    async fn events<'a>(&'a mut self) -> impl Stream<Item = Result<MultiMarketMessage, String>> + 'a {
+        let first = !std::mem::replace(&mut self.0, true);
+        let changes = [change(11, dec!(100), dec!(1)), change(12, dec!(100), dec!(0))];
+        stream(if first { changes.map(MultiMarketMessage::Orderbook).to_vec() } else { vec![] })
+    }
+    async fn full_book(_: &ExchangeConfig, _: &MarketConfig) -> anyhow::Result<BoardTransfer> {
+        // Slow, so that the second change arrives first.
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        let mut book = full(11);
+        book.bids_complete = false;
+        // Not sorted: the promise is about the best prices.
+        book.insert_bid(&(dec!(98), dec!(1)));
+        book.insert_bid(&(dec!(99), dec!(1)));
+        Ok(book)
+    }
+}
+
+#[tokio::test]
+async fn promised_levels_are_counted_before_later_changes() -> anyhow::Result<()> {
+    let root = tempfile::tempdir()?;
+    let folder = root.path().join("e");
+    let meta = capture_board::<Promising>(&server(), &config("CAPTURE_PROMISE"), &folder, Duration::from_millis(300), "0.0.0", || false).await?;
+    let price = |value: Decimal| (value * Decimal::from(10i64.pow(meta.scale.price))).to_i64();
+    let ranges = parquet_to_df(&folder.join("ranges.parquet"))?;
+    assert_eq!(ranges.column("bid_to")?.i64()?.get(0), price(dec!(99)), "98 was the third level");
+    let saved: Vec<_> = bids(&folder, &meta)[0].1.keys().copied().collect();
+    assert_eq!(saved, [dec!(98), dec!(99)], "levels beyond the promise are kept");
+    Ok(())
+}
+
+/// Sends the first book, then does what `AFTER` says: 0 nothing, 1 the stream ends
+/// and no connection succeeds, 2 the stream ends and the next connection hangs.
+struct Quiet<const AFTER: u8>(bool);
+
+static QUIET_CONNECTIONS: [AtomicU64; 3] = [const { AtomicU64::new(0) }; 3];
+
+impl<const AFTER: u8> BoardFeed for Quiet<AFTER> {
+    const POLICY: DepthPolicy = DepthPolicy::StreamSnapshot;
+    const NAME: &'static str = "quiet";
+    async fn connect(_: &ExchangeConfig, _: &MarketConfig) -> anyhow::Result<Self> {
+        if QUIET_CONNECTIONS[AFTER as usize].fetch_add(1, Ordering::SeqCst) > 0 {
+            anyhow::ensure!(AFTER == 2, "offline");
+            std::future::pending::<()>().await;
+        }
+        Ok(Self(false))
+    }
+    async fn events<'a>(&'a mut self) -> impl Stream<Item = Result<MultiMarketMessage, String>> + 'a {
+        let first = !std::mem::replace(&mut self.0, true);
+        if !first && AFTER > 0 {
+            // Time for the test to remove the folder.
+            tokio::time::sleep(Duration::from_millis(500)).await;
+        }
+        let end = if first || AFTER == 0 { None } else { Some(Err("closed".to_string())) };
+        let messages = if first { vec![MultiMarketMessage::Orderbook(full(1))] } else { vec![] };
+        tokio_stream::iter(messages.into_iter().map(Ok).chain(end)).chain(tokio_stream::pending())
+    }
+}
+
+async fn loses_its_folder<const AFTER: u8>(name: &str) {
+    let root = tempfile::tempdir().unwrap();
+    let folder = root.path().join(name);
+    let partial = root.path().join(format!("{name}.partial"));
+    let remove = async {
+        while !partial.join("meta.json").exists() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        std::fs::remove_dir_all(&partial).unwrap();
+        std::future::pending::<()>().await;
+    };
+    let config = config(name);
+    let server = server();
+    let capture = capture_board::<Quiet<AFTER>>(&server, &config, &folder, Duration::from_secs(3600), "0.0.0", || false);
+    // The writer notices at its next write, at most 10 seconds later.
+    let result = tokio::select! {
+        result = tokio::time::timeout(Duration::from_secs(14), capture) => result,
+        _ = remove => unreachable!(),
+    };
+    let err = result.expect("the capture goes on without a writer").unwrap_err();
+    assert!(format!("{err:#}").contains("No such file") || format!("{err:#}").contains("cannot find"), "{err:#}");
+}
+
+#[tokio::test]
+async fn a_writer_error_ends_a_quiet_capture() {
+    loses_its_folder::<0>("CAPTURE_QUIET").await;
+}
+
+#[tokio::test]
+async fn a_writer_error_ends_the_wait_between_connections() {
+    loses_its_folder::<1>("CAPTURE_OFFLINE").await;
+}
+
+#[tokio::test]
+async fn a_writer_error_ends_a_hanging_connection() {
+    loses_its_folder::<2>("CAPTURE_HANGING").await;
+}

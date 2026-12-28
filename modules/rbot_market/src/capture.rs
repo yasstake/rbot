@@ -4,7 +4,7 @@ use crate::{DepthChange, LiveDepth};
 use anyhow::{anyhow, Context, Result};
 use pyo3::prelude::*;
 use rbot_lib::{
-    common::{BoardItem, BoardTransfer, DepthPolicy, DepthRange, ExchangeConfig, MarketConfig, MicroSec, MultiMarketMessage, OrderBook, Trade, NOW},
+    common::{BoardTransfer, DepthPolicy, DepthRange, ExchangeConfig, MarketConfig, MicroSec, MultiMarketMessage, OrderBook, Trade, NOW},
     db::{CaptureMeta, CaptureWriter},
     net::{Capability, RestApi},
 };
@@ -34,15 +34,6 @@ pub trait BoardFeed: Sized {
     /// Needed for `DepthPolicy::InclusiveRange` only.
     async fn full_book(_server: &ExchangeConfig, _config: &MarketConfig) -> Result<BoardTransfer> {
         Err(anyhow!("this feed sends the full book itself"))
-    }
-}
-
-/// `book` is sorted, best price first. A side known as a whole stays so.
-fn known<F: BoardFeed>(range: DepthRange, book: &BoardTransfer) -> DepthRange {
-    let last = |edge, levels: &[BoardItem]| levels.get(F::PROMISED_LEVELS - 1).map_or(edge, |level| level.price);
-    DepthRange {
-        bid: range.bid.map(|edge| last(edge, &book.bids)),
-        ask: range.ask.map(|edge| last(edge, &book.asks)),
     }
 }
 
@@ -89,6 +80,11 @@ impl Recorder {
         self.events.send(event).is_ok()
     }
 
+    /// The writer can also fail while nothing is sent.
+    fn failed(&self) -> bool {
+        self.thread.is_finished()
+    }
+
     fn finish(self, stopped_by: &'static str) -> Result<CaptureMeta> {
         self.send(Event::Finish(NOW(), stopped_by));
         self.thread.join().map_err(|_| anyhow!("the capture writer crashed"))?
@@ -108,8 +104,11 @@ pub async fn capture_board<F: BoardFeed>(
     let mut recorder: Option<Recorder> = None;
     let mut deadline: Option<Instant> = None;
     let mut delay = 1;
-    let mut ended = |deadline: Option<Instant>| {
-        if stop() {
+    // Asked in every wait. After "error", `finish` returns the error of the writer.
+    let mut ended = |recorder: Option<&Recorder>, deadline: Option<Instant>| {
+        if recorder.is_some_and(Recorder::failed) {
+            Some("error")
+        } else if stop() {
             Some("interrupt")
         } else {
             deadline.filter(|end| *end <= Instant::now()).map(|_| "time")
@@ -122,7 +121,7 @@ pub async fn capture_board<F: BoardFeed>(
         let connected = {
             let connecting = timeout(CONNECT_TIMEOUT, async {
                 let mut feed = F::connect(server, config).await?;
-                let mut depth = LiveDepth::new(book.clone(), F::POLICY);
+                let mut depth = LiveDepth::new(book.clone(), F::POLICY).promise(F::PROMISED_LEVELS);
                 let events = feed.events().await.map(|message| {
                     if let Ok(MultiMarketMessage::Trade(trades)) = &message {
                         early.lock().unwrap().push((NOW(), trades.clone()));
@@ -136,7 +135,7 @@ pub async fn capture_board<F: BoardFeed>(
             loop {
                 tokio::select! {
                     result = &mut connecting => break result.unwrap_or_else(|_| Err(anyhow!("no order book within {} seconds", CONNECT_TIMEOUT.as_secs()))),
-                    _ = sleep(POLL) => if let Some(reason) = ended(deadline) {
+                    _ = sleep(POLL) => if let Some(reason) = ended(recorder.as_ref(), deadline) {
                         break 'connection reason;
                     },
                 }
@@ -150,7 +149,7 @@ pub async fn capture_board<F: BoardFeed>(
                 let retry = Instant::now() + Duration::from_secs(delay);
                 delay = (delay * 2).min(30);
                 while Instant::now() < retry {
-                    if let Some(reason) = ended(deadline) {
+                    if let Some(reason) = ended(recorder.as_ref(), deadline) {
                         break 'connection reason;
                     }
                     sleep(POLL).await;
@@ -169,7 +168,7 @@ pub async fn capture_board<F: BoardFeed>(
             }
         };
         let full = book.read().unwrap().get_board_trasnfer();
-        let range = known::<F>(depth.range().context("full book without a range")?, &full);
+        let range = depth.range().context("full book without a range")?;
         let exch_time = F::FULL_BOOK_HAS_TIME.then_some(full.last_update_time);
         let mut writing = output.send(Event::Full(now, exch_time, full, range));
         for (time, trades) in early.into_inner().unwrap() {
@@ -181,11 +180,11 @@ pub async fn capture_board<F: BoardFeed>(
         let mut poll = tokio::time::interval(POLL);
         let lost = loop {
             if !writing {
-                break 'connection "error"; // `finish` returns the error of the writer.
+                break 'connection "error";
             }
             let message = tokio::select! {
                 biased;
-                _ = poll.tick() => match ended(deadline) {
+                _ = poll.tick() => match ended(Some(output), deadline) {
                     Some(reason) => break 'connection reason,
                     None => continue,
                 },
@@ -198,7 +197,7 @@ pub async fn capture_board<F: BoardFeed>(
                     Ok(DepthChange::Delta) => writing = output.send(Event::Delta(now, update)),
                     Ok(DepthChange::Replaced) => {
                         let full = book.read().unwrap().get_board_trasnfer();
-                        let range = known::<F>(depth.range().context("full book without a range")?, &full);
+                        let range = depth.range().context("full book without a range")?;
                         writing = output.send(Event::Replace(now, full, range));
                     }
                     Err(err) => break err.to_string(),

@@ -136,3 +136,18 @@ fn range_is_open_only_for_a_complete_side() {
     // Not part of what other processes receive.
     assert!(!BoardTransfer::from_vec(b.to_vec()).bids_complete);
 }
+
+#[test]
+fn a_folder_may_end_with_a_separator() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let folder = root.path().join("new").join("one");
+    let mut with_separator = folder.clone().into_os_string();
+    with_separator.push(std::path::MAIN_SEPARATOR_STR);
+    let mut w = CaptureWriter::create(Path::new(&with_separator), meta())?;
+    assert!(folder.with_file_name("one.partial").exists());
+    w.full(START, None, &board(1, &[(dec!(100), dec!(1))], &[(dec!(101), dec!(3))]), DepthRange { bid: None, ask: None })?;
+    w.finish(sec(1), "time")?;
+    assert!(folder.join("meta.json").exists());
+    assert!(CaptureWriter::create(&root.path().join(".."), meta()).is_err(), "no name");
+    Ok(())
+}

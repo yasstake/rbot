@@ -27,6 +27,7 @@ pub struct LiveDepth {
     whole_id: u64,
     retained: Vec<BoardTransfer>,
     range: Option<DepthRange>,
+    promised_levels: usize,
 }
 
 impl Drop for LiveDepth {
@@ -46,7 +47,14 @@ impl LiveDepth {
             whole_id: 0,
             retained: Vec::new(),
             range: None,
+            promised_levels: usize::MAX,
         }
+    }
+
+    /// Limits `range` to the best levels of each full book, before later changes.
+    pub fn promise(mut self, levels: usize) -> Self {
+        self.promised_levels = levels;
+        self
     }
 
     /// How far the last full book of the exchange reached.
@@ -69,7 +77,7 @@ impl LiveDepth {
                 && book.depth_update_id().is_some_and(|id| update.last_update_id <= id);
             book.apply_depth(self.policy, &update)?;
             return Ok(if update.snapshot {
-                self.range = Some(DepthRange::of(&update));
+                self.range = Some(DepthRange::of_best(&update, self.promised_levels));
                 DepthChange::Replaced
             } else if old {
                 DepthChange::Ignored
@@ -89,7 +97,7 @@ impl LiveDepth {
             self.retained.retain(|d| d.last_update_id > id);
             book.install_depth(self.policy, &update, &self.retained)?;
             self.whole_id = id;
-            self.range = Some(DepthRange::of(&update));
+            self.range = Some(DepthRange::of_best(&update, self.promised_levels));
             return Ok(DepthChange::Replaced);
         } else if id
             > self
@@ -162,7 +170,7 @@ impl LiveDepth {
             }
         };
         if self.policy == DepthPolicy::StreamSnapshot {
-            self.range = Some(DepthRange::of(&first));
+            self.range = Some(DepthRange::of_best(&first, self.promised_levels));
             return self
                 .book
                 .read()
@@ -201,7 +209,7 @@ impl LiveDepth {
                 "invalid REST depth snapshot"
             );
             if snapshot.last_update_id >= min_id {
-                self.range = Some(DepthRange::of(&snapshot));
+                self.range = Some(DepthRange::of_best(&snapshot, self.promised_levels));
                 return self
                     .book
                     .read()

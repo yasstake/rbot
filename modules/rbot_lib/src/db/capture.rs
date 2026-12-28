@@ -122,16 +122,18 @@ pub struct CaptureWriter {
 
 impl CaptureWriter {
     pub fn create(folder: &Path, meta: CaptureMeta) -> Result<Self> {
-        let mut partial = folder.as_os_str().to_owned();
+        // Without a separator at the end, which would put `.partial` into the folder.
+        let folder: PathBuf = folder.components().collect();
+        let mut partial = folder.file_name().with_context(|| format!("{} has no name", folder.display()))?.to_owned();
         partial.push(".partial");
-        let partial = PathBuf::from(partial);
+        let partial = folder.with_file_name(partial);
         ensure!(!folder.exists(), "{} exists", folder.display());
         if let Some(parent) = folder.parent() {
             std::fs::create_dir_all(parent)?;
         }
         std::fs::create_dir(&partial).with_context(|| format!("cannot create {}", partial.display()))?;
         let writer = Self {
-            folder: folder.to_path_buf(),
+            folder,
             partial,
             last_flush: meta.started,
             last_full: meta.started,
