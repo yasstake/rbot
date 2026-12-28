@@ -1126,6 +1126,14 @@ class Local(unittest.TestCase):
                 self.assertIn("Stops `execute_time` seconds after", body["live"]["reference"])
                 self.assertNotIn("sync",names)
                 self.assertNotIn("index_history",names)
+                # An AI may read recorded order books, and never record or delete them.
+                self.assertTrue({"list_board_captures", "analyze_board"} <= names)
+                self.assertFalse({"capture_board", "keep_board_capture", "delete_board_captures"} & names)
+                listed = await client.call_tool("list_board_captures", {})
+                body = listed.structuredContent
+                self.assertIn("capture_board", body.get("result", body)["suggested_commands"][0])
+                unknown = await client.call_tool("analyze_board", dict(capture_id="x"))
+                self.assertRegex(unknown.content[0].text, "UNKNOWN_CAPTURE: call list_board_captures")
                 self.assertTrue({"get_ticks","get_tick_bars","analyze_tick_flow","analyze_spread"} <= names)
                 first,_ = interval(DATES["start"],DATES["end"])
                 for name, args in [
