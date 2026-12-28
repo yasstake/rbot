@@ -199,7 +199,7 @@ def on_clock(session, clock):
                 let s = session.borrow(py);
                 s.psudo_account.extract_pair(&config)
             };
-            tick(119, OrderSide::Sell, 99);
+            tick(119, OrderSide::Buy, 101); // the order rests, but this is no price for it
             let partial = tick(120, OrderSide::Sell, 99);
             assert_eq!(session.borrow(py).total_profit, dec!(-0.1));
             session

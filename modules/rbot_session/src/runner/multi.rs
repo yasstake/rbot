@@ -348,6 +348,7 @@ impl Runner {
         clock: MicroSec,
         now: Option<MicroSec>,
     ) -> anyhow::Result<()> {
+        self.multi_settle(py, engine)?;
         self.current_clock = clock;
         for venue in &engine.venues {
             let mut session = venue.session.borrow_mut(py);
@@ -362,7 +363,7 @@ impl Runner {
         }
         result?;
         self.on_clock_count += 1;
-        Ok(())
+        self.multi_settle(py, engine)
     }
 
     /// Apply one trade, processed at `now`, and call the agent.
@@ -374,6 +375,9 @@ impl Runner {
         trade: &Trade,
         now: MicroSec,
     ) -> anyhow::Result<()> {
+        if !engine.warming_up {
+            self.multi_settle(py, engine)?; // sent in the last on_update
+        }
         // Every clock moves to the same time, then the trade reaches its own market.
         for venue in &engine.venues {
             venue.session.borrow_mut(py).advance_time(now);
@@ -393,55 +397,90 @@ impl Runner {
             return self.multi_warm_up(py, engine, index, trade, events);
         }
 
-        let mut settled = 0;
-        let mut account_changed = false;
-        let called = match failed {
-            Some(e) => Err(e.into()),
-            None => self.multi_callbacks(py, engine, index, trade, &events, &mut settled, &mut account_changed),
-        };
-        if called.is_err() {
-            // The positions already include every fill. Ctrl-C returns the sessions, so their
-            // accounts must include them too.
-            let venue = &engine.venues[index];
-            let mut session = venue.session.borrow_mut(py);
-            for order in &events[settled..] {
-                account_changed |= session.update_psudo_account_by_order(order);
+        match failed {
+            Some(e) => {
+                self.multi_book(py, &engine.venues[index], &events, false);
+                return Err(e.into());
             }
-            if account_changed && self.has_account_update {
-                let account = session.get_account();
-                // Keep the error of the agent. Ctrl-C must still return the sessions.
-                if let Err(e) = session.log_account(&account.extract_pair(&venue.config)) {
-                    log::error!("could not log the account of '{}': {e}", venue.name);
-                }
-            }
+            None => self.multi_tell(py, engine, index, Some(trade), &events, None)?,
         }
-        called?;
+        self.multi_settle(py, engine)?;
         self.loop_count += 1;
         Ok(())
     }
 
-    /// Tell the agent about a trade and its fills. `settled` counts the events that are in the
-    /// account, and `account_changed` stays true until the change is in the log.
+    /// Apply the orders without a latency that the agent just sent to any market, and tell it.
+    /// Positions and accounts of all markets settle before the first `on_update`. What it sends waits for the next call in
+    /// every market, or the order of `markets` would decide what still counts now.
+    fn multi_settle(&mut self, py: Python, engine: &Engine) -> anyhow::Result<()> {
+        let mut settled = Vec::new();
+        for (index, venue) in engine.venues.iter().enumerate() {
+            let (events, changed) = venue.session.borrow_mut(py).settle_and_book();
+            if !events.is_empty() {
+                settled.push((index, events, changed));
+            }
+        }
+        let mut settled = settled.into_iter();
+        while let Some((index, events, changed)) = settled.next() {
+            if let Err(e) = self.multi_tell(py, engine, index, None, &events, Some(changed)) {
+                for (index, _, changed) in settled {
+                    self.multi_book(py, &engine.venues[index], &[], changed); // only the log is missing
+                }
+                return Err(e);
+            }
+        }
+        Ok(())
+    }
+
+    /// `booked`: the account has all events already, and whether they changed it.
+    fn multi_tell(
+        &mut self,
+        py: Python,
+        engine: &Engine,
+        index: usize,
+        trade: Option<&Trade>,
+        events: &[Order],
+        booked: Option<bool>,
+    ) -> anyhow::Result<()> {
+        let mut settled = if booked.is_some() { events.len() } else { 0 };
+        let mut account_changed = booked.unwrap_or(false);
+        let called = self.multi_callbacks(py, engine, index, trade, events, &mut settled, &mut account_changed);
+        if called.is_err() {
+            self.multi_book(py, &engine.venues[index], &events[settled..], account_changed);
+        }
+        called
+    }
+
+    /// After an error: the positions already include every fill. Ctrl-C returns the sessions, so
+    /// their accounts must include them too.
+    fn multi_book(&self, py: Python, venue: &Venue, events: &[Order], account_changed: bool) {
+        venue.session.borrow_mut(py).book_orders(events, account_changed, self.has_account_update);
+    }
+
+    /// Tell the agent about a trade, if any, and about order events. `settled` counts the events
+    /// that are in the account, and `account_changed` stays true until the change is in the log.
     #[allow(clippy::too_many_arguments)]
     fn multi_callbacks(
         &mut self,
         py: Python,
         engine: &Engine,
         index: usize,
-        trade: &Trade,
+        trade: Option<&Trade>,
         events: &[Order],
         settled: &mut usize,
         account_changed: &mut bool,
     ) -> anyhow::Result<()> {
         let (agent, shared, venue) = (engine.agent, &engine.shared, &engine.venues[index]);
-        if self.has_on_tick {
+        if let Some(trade) = trade.filter(|_| self.has_on_tick) {
             let (price, size) = (trade.price.to_f64(), trade.size.to_f64());
             agent.call_method1("on_tick", (shared, &venue.name, trade.order_side, price, size))?;
             self.on_tick_count += 1;
         }
-        for order in events {
-            *account_changed |= venue.session.borrow_mut(py).update_psudo_account_by_order(order);
-            *settled += 1;
+        for (i, order) in events.iter().enumerate() {
+            if *settled <= i {
+                *account_changed |= venue.session.borrow_mut(py).update_psudo_account_by_order(order);
+                *settled += 1;
+            }
             if self.has_on_update {
                 agent.call_method1("on_update", (shared, &venue.name, order.clone()))?;
                 self.on_update_count += 1;

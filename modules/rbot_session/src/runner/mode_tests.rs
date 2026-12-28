@@ -82,16 +82,15 @@ def on_tick(session, *args):
             let expected = if mode == ExecuteMode::Real {
                 dec!(500)
             } else {
-                dec!(0)
+                dec!(-199) // the orders of on_tick count without another trade: 98 locked, 101 paid
             };
             assert_eq!(s.get_account().extract_pair(&config).home.free, expected);
             if mode == ExecuteMode::Dry {
                 assert_eq!(events(), ["market"]);
-                s.on_message(&tick);
                 let id = s.get_buy_orders()[0].order_id.clone();
+                assert_eq!(s.get_position(), 1.0);
                 assert!(!s.cancel_order(&id).unwrap().is_none(py));
-                let fills = s.on_message(&tick);
-                assert_eq!(fills[0].execute_price, dec!(101));
+                assert_eq!(s.on_message(&tick)[0].status, rbot_lib::common::OrderStatus::Canceled);
                 mock.setattr("enable_order_with_my_own_risk", true).unwrap();
                 assert!(s.real_limit_order("Buy".into(), dec!(98), dec!(1)).is_err());
                 assert!(s.real_market_order("Buy".into(), dec!(1)).is_err());

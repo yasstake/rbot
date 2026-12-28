@@ -57,7 +57,7 @@ session.cancel_order(orders[0].order_id)
 ```
 
 - 刻みや最小数量に合わない注文は `ValueError` になります。[確かめ方](../markets.md#注文の刻みと最小数量)
-- 戻り値だけで約定を判断せず、`on_update` で確かめてください。[約定モデル](../backtest-concepts.md#rbot-の約定モデル)は実行の方法で違います。
+- 戻り値だけで約定を判断せず、`on_update` で確かめてください。模擬注文の `position` は、注文を出したコールバックが終わってから変わります。[約定モデル](../backtest-concepts.md#rbot-の約定モデル)は実行の方法で違います。
 - `real_run` では、`exchange.enable_order_with_my_own_risk = True` にするまで注文が拒否されます。
 
 | 項目 | 意味 |
