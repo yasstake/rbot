@@ -35,9 +35,12 @@ impl WsOpMessage for HyperliquidWsOpMessage {
         let reply: serde_json::Value = serde_json::from_str(reply)?;
         match reply["channel"].as_str() {
             Some("subscriptionResponse") => {
+                // The reply may name options that were not asked for ("nSigFigs": null).
+                let accepted = &reply["data"]["subscription"];
+                let asked = request["subscription"].as_object();
                 anyhow::ensure!(
                     reply["data"]["method"] == "subscribe"
-                        && reply["data"]["subscription"] == request["subscription"],
+                        && asked.is_some_and(|asked| asked.iter().all(|(key, value)| &accepted[key] == value)),
                     "Hyperliquid acknowledged a different subscription"
                 );
                 Ok(SubscriptionAck::Accepted(None))
@@ -134,6 +137,12 @@ mod tests {
             SubscriptionAck::Accepted(None)
         ));
         assert!(HyperliquidWsOpMessage::acknowledge(&requests[1], ack).is_err());
+        let more = r#"{"channel":"subscriptionResponse","data":{"method":"subscribe","subscription":{"type":"l2Book","coin":"@107","nSigFigs":null,"mantissa":null,"fast":false}}}"#;
+        assert!(matches!(
+            HyperliquidWsOpMessage::acknowledge(&requests[1], more).unwrap(),
+            SubscriptionAck::Accepted(None)
+        ));
+        assert!(HyperliquidWsOpMessage::acknowledge(&requests[0], more).is_err());
         assert!(matches!(
             HyperliquidWsOpMessage::acknowledge(&requests[0], r#"{"channel":"pong"}"#).unwrap(),
             SubscriptionAck::Ignore
