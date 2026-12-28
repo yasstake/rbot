@@ -151,3 +151,16 @@ fn a_folder_may_end_with_a_separator() -> Result<()> {
     assert!(CaptureWriter::create(&root.path().join(".."), meta()).is_err(), "no name");
     Ok(())
 }
+
+#[test]
+fn a_file_of_the_user_survives_the_end() -> Result<()> {
+    // `keep_board_capture` puts one there, maybe while the capture is recorded.
+    let root = tempfile::tempdir()?;
+    let folder = root.path().join("one");
+    let mut w = CaptureWriter::create(&folder, meta())?;
+    w.full(START, None, &board(1, &[(dec!(100), dec!(1))], &[(dec!(101), dec!(3))]), DepthRange { bid: None, ask: None })?;
+    std::fs::write(folder.with_file_name("one.partial").join("keep"), "")?;
+    w.finish(sec(1), "time")?;
+    assert!(folder.join("keep").exists());
+    Ok(())
+}

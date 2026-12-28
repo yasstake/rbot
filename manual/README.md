@@ -25,6 +25,7 @@ rbot そのものを開発する人向けの文書は [doc/](../doc/) にあり�
 | 複数の取引所や銘柄を同時に使う | [複数市場のバックテスト](multi-market-backtest.md)、[複数市場の模擬実行](multi-market-dry-run.md) |
 | 市場データの受信とボットを別のプロセスに分け、ボットだけを入れ替える | [配信モード](streaming-mode.md) |
 | 約定データの取得、保存場所、検査と修復 | [データの取得と保存](data.md) |
+| 板を短時間だけ採取して残す | [板を採取する](board-capture.md) |
 | 取引所ごとの対応状況、銘柄名、価格と数量の刻み | [取引所と銘柄](markets.md) |
 | Hyperliquid の使い方 | [Hyperliquid](hyperliquid.md) |
 | API キー、環境変数 | [API キーと環境設定](configuration.md) |
@@ -48,5 +49,6 @@ rbot そのものを開発する人向けの文書は [doc/](../doc/) にあり�
 - `market.download()` の戻り値（0.5.1 では `None`）
 - 同じ `log_file` を使ったときに前のログを残す動作（0.5.1 では消えます）
 - [配信モード](streaming-mode.md)（`start_proxy` と `client=True`。0.5.1 では約定が届きません）
+- [板の採取](board-capture.md)（`rbot-ai capture_board`）
 
 「はじめに」のコードは、これらを使わずに動くように書いています。入っている版は `python -c "import rbot; print(rbot.__version__)"` で分かりますが、開発中の版も同じ `0.5.1` と表示することがあります。`python -c "import rbot; print(hasattr(rbot, 'Study'))"` が `True` なら、上の機能を使えます。

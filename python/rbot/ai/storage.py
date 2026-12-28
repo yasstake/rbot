@@ -8,12 +8,14 @@ from pathlib import Path
 from rbot import get_data_root
 from . import page
 
-KINDS = ("archive", "database", "backup", "other")
+KINDS = ("archive", "database", "backup", "capture", "other")
 DAY_FILE = re.compile(r"-([0-9]{8})\.parquet")
 
 
 def _kind(parts):
     name = parts[-1]
+    if parts[0] == "CAPTURES":
+        return "capture"
     if name.endswith(".bak"):
         return "backup"
     if "ARCHIVE" in parts[:-1]:
@@ -39,8 +41,9 @@ def _files(root):
 def get_storage_info(offset: int = 0, limit: int = 50) -> Dict[str, Any]:
     """Show where local data is stored (data_root) and the bytes it uses, in total and per
     market, largest first. archive: daily parquet files and their indexes. database: SQLite with
-    recent trades. backup: files kept by repairs. other: anything else, such as AI research
-    results. archive_days counts daily files, verified or not; use get_data_coverage to verify.
+    recent trades. backup: files kept by repairs. capture: order
+    book captures, not counted in a market. other: anything else, such as AI research results.
+    archive_days counts daily files, verified or not; use get_data_coverage to verify.
     disk_free_bytes is the space left on that disk. Reads file sizes only, changes nothing."""
     page([], offset, limit)
     root = Path(get_data_root())
@@ -50,7 +53,7 @@ def get_storage_info(offset: int = 0, limit: int = 50) -> Dict[str, Any]:
         kind = _kind(parts)
         total[kind] += size
         # <EXCHANGE>/<category>/<trade symbol>/<PRODUCTION or TEST>/...
-        if len(parts) < 5 or parts[3] not in ("PRODUCTION", "TEST"):
+        if kind == "capture" or len(parts) < 5 or parts[3] not in ("PRODUCTION", "TEST"):
             continue
         row = markets.setdefault(parts[:4], dict(bytes=dict.fromkeys(KINDS, 0), days=[]))
         row["bytes"][kind] += size

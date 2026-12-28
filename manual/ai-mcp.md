@@ -199,7 +199,7 @@ get_storage_info は、データの保存場所（data_root）と使用容量を
 rbot-ai get_storage_info
 ```
 
-- total_bytes は全体、bytes はその内訳。archive は日次ファイルと索引、database は直近の約定を持つ SQLite、backup は修復時に残した元ファイル、other は AI の検証結果など。単位はバイト。
+- total_bytes は全体、bytes はその内訳。archive は日次ファイルと索引、database は直近の約定を持つ SQLite、backup は修復時に残した元ファイル、capture は[採取した板](board-capture.md)、other は AI の検証結果など。単位はバイト。
 - items は市場ごとの場所と容量を大きい順に返す。production が false の行はテストネットのデータ。archive_days、first_day、last_day は日次ファイルの数と最初・最後の日で、途中の欠けや中身は検査しない。検査には get_data_coverage を使う。
 - disk_free_bytes は保存先ディスクの空き容量。
 - 保存場所のパスは AI アプリにも渡る。パスにはユーザー名が含まれることがある。
