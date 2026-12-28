@@ -1,4 +1,7 @@
 // Account-wide writer lease. SQLite transactions never span a network call.
+//
+// `states` holds what is still open and is rewritten at every event, so it must stay small.
+// `finished` holds one row per finished order. It is only read to recognize a late notice.
 use anyhow::{ensure, Context, Result};
 use rusqlite::{params, Connection, OptionalExtension};
 use std::{
@@ -13,6 +16,11 @@ pub(super) struct Journal {
     scope: String,
     _lease: File,
 }
+
+// Version 2. An older rbot refuses the file instead of missing the finished orders in it.
+const FINISHED: &str = "CREATE TABLE finished(scope TEXT NOT NULL, order_id TEXT NOT NULL,
+    payload TEXT NOT NULL, PRIMARY KEY(scope, order_id)) WITHOUT ROWID;
+    PRAGMA user_version=2;";
 
 impl Journal {
     pub(super) fn open(
@@ -61,13 +69,13 @@ impl Journal {
             tx.execute_batch("CREATE TABLE identity(owner TEXT PRIMARY KEY);
                  CREATE TABLE states(scope TEXT PRIMARY KEY, active INTEGER NOT NULL, payload TEXT NOT NULL);
                  CREATE TABLE history(seq INTEGER PRIMARY KEY, scope TEXT NOT NULL,
-                    at_us INTEGER NOT NULL, event TEXT NOT NULL, reference TEXT NOT NULL);
-                 PRAGMA user_version=1;")?;
+                    at_us INTEGER NOT NULL, event TEXT NOT NULL, reference TEXT NOT NULL);")?;
+            tx.execute_batch(FINISHED)?;
             tx.execute("INSERT INTO identity VALUES (?)", [&owner])?;
             tx.commit()?;
         }
         let version: i64 = db.query_row("PRAGMA user_version", [], |r| r.get(0))?;
-        ensure!(version == 1, "unknown order journal version");
+        ensure!(matches!(version, 1 | 2), "unknown order journal version");
         let health: String = db.query_row("PRAGMA quick_check", [], |r| r.get(0))?;
         ensure!(health == "ok", "damaged order journal");
         let saved: String = db.query_row("SELECT owner FROM identity", [], |r| r.get(0))?;
@@ -81,6 +89,12 @@ impl Journal {
             !conflict,
             "another market or session has outstanding orders; recover that session first"
         );
+        // Version 1 keeps finished orders in the payload. The next `save` moves them.
+        if version == 1 {
+            let tx = db.transaction()?;
+            tx.execute_batch(FINISHED)?;
+            tx.commit()?;
+        }
         Ok(Self {
             db: Mutex::new(db),
             scope,
@@ -102,9 +116,23 @@ impl Journal {
             .optional()?)
     }
 
+    pub(super) fn finished(&self, order_id: &str) -> Result<Option<String>> {
+        let db = self
+            .db
+            .lock()
+            .map_err(|_| anyhow::anyhow!("journal lock failed"))?;
+        let mut query =
+            db.prepare_cached("SELECT payload FROM finished WHERE scope=? AND order_id=?")?;
+        Ok(query
+            .query_row([&self.scope, order_id], |r| r.get(0))
+            .optional()?)
+    }
+
+    /// Saves the state and the orders that left it, or neither.
     pub(super) fn save(
         &self,
         payload: &str,
+        finished: &[(String, String)],
         active: bool,
         event: &str,
         reference: &str,
@@ -119,6 +147,10 @@ impl Journal {
             ON CONFLICT(scope) DO UPDATE SET active=excluded.active,payload=excluded.payload",
             params![self.scope, active, payload],
         )?;
+        for (order_id, order) in finished {
+            tx.prepare_cached("INSERT OR REPLACE INTO finished VALUES (?,?,?)")?
+                .execute([&self.scope, order_id, order])?;
+        }
         tx.execute(
             "INSERT INTO history(scope,at_us,event,reference) VALUES (?,?,?,?)",
             params![self.scope, rbot_lib::common::NOW(), event, reference],
@@ -139,10 +171,14 @@ mod tests {
         let j = open("desk", "spot")?;
         assert!(open("desk", "spot").is_err());
         assert!(open("../outside", "spot").is_err());
-        j.save("pending", true, "submit", "local-1")?;
+        j.save("pending", &[], true, "submit", "local-1")?;
         j.db.lock().unwrap().execute_batch("DROP TABLE history")?;
-        assert!(j.save("closed", false, "cancel", "native-1").is_err());
+        let done = [("native-1".to_owned(), "done".to_owned())];
+        assert!(j
+            .save("closed", &done, false, "cancel", "native-1")
+            .is_err());
         assert_eq!(j.load()?.as_deref(), Some("pending"));
+        assert!(j.finished("native-1")?.is_none());
         drop(j);
         assert!(open("desk", "linear").is_err());
         assert!(open("other", "spot")?.load()?.is_none());
