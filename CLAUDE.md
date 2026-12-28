@@ -14,6 +14,15 @@ After fixing something a pull request review or a failed CI check reported, alwa
 - Say in Japanese what was changed, with the commit hash and how it was tested. If a finding is not fixed, say why and leave its thread open
 - Comments written by Claude end with `_🤖 Addressed by [Claude Code](https://claude.com/claude-code)_`
 
+## Issues
+
+- Open plan items live in GitHub Issues: one item per issue, with the background and what "done" means. `doc/` keeps the design. Progress is tracked in the issue, not in the plan documents
+- A pull request that finishes an issue has `Closes #123` in its description, so that merging it into `main` closes the issue. Write `Refs #123` if work remains. Small fixes and dependency updates need no issue; remove the `Closes #` line of the template then
+- Open an issue only for work that is likely to start soon. Later ideas stay in `doc/`
+- The milestone `次のリリース` holds what must be done before the next release. Review the open issues at every release
+- The repository is public: never describe a vulnerability in an issue
+- Ask the user before opening or closing issues, unless they asked for it. Say in Japanese why an issue is closed
+
 ## Project Overview
 
 rbot is a Python crypto trading bot framework written in Rust, designed for tick-based backtesting and live trading. The core architecture includes:
