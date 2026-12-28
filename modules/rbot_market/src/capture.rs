@@ -99,6 +99,7 @@ pub async fn capture_board<F: BoardFeed>(
     folder: &Path,
     duration: Duration,
     rbot_version: &str,
+    note: Option<String>,
     mut stop: impl FnMut() -> bool,
 ) -> Result<CaptureMeta> {
     let mut recorder: Option<Recorder> = None;
@@ -162,7 +163,8 @@ pub async fn capture_board<F: BoardFeed>(
         let output = match recorder.as_ref() {
             Some(output) => output,
             None => {
-                let meta = CaptureMeta::new(config, server.is_production(), F::NAME, rbot_version, now);
+                let mut meta = CaptureMeta::new(config, server.is_production(), F::NAME, rbot_version, now);
+                meta.note = note.clone();
                 deadline = Some(Instant::now() + duration);
                 recorder.insert(Recorder::start(folder, meta)?)
             }
@@ -217,7 +219,7 @@ pub async fn capture_board<F: BoardFeed>(
 
 /// Python entry of the exchange classes. Ctrl-C ends the capture and keeps it.
 /// Returns `meta.json`.
-pub fn run_capture<F: BoardFeed>(py: Python, api: &(impl RestApi + Sync), symbol: &str, folder: &Path, seconds: u64) -> Result<String> {
+pub fn run_capture<F: BoardFeed>(py: Python, api: &(impl RestApi + Sync), symbol: &str, folder: &Path, seconds: u64, note: Option<String>) -> Result<String> {
     let server = api.get_exchange();
     let config = crate::generate_market_config(&server.get_exchange_name(), symbol)?;
     let supported = api.capabilities(Some(&config));
@@ -225,7 +227,7 @@ pub fn run_capture<F: BoardFeed>(py: Python, api: &(impl RestApi + Sync), symbol
     supported.require(Capability::TradeStream)?;
     let version: String = py.import("rbot")?.getattr("__version__")?.extract()?;
     let meta = py.detach(|| {
-        rbot_blockon::BLOCK_ON(capture_board::<F>(&server, &config, folder, Duration::from_secs(seconds), &version, || {
+        rbot_blockon::BLOCK_ON(capture_board::<F>(&server, &config, folder, Duration::from_secs(seconds), &version, note, || {
             Python::attach(|py| py.check_signals()).is_err()
         }))
     })?;

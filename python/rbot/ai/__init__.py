@@ -115,6 +115,7 @@ def main():
     from .arbitrage import analyze_spread
     from .query import query_trades
     from .storage import get_storage_info
+    from .boards import capture_board, list_board_captures, keep_board_capture, delete_board_captures
     os.environ["RBOT_PUBLIC_ONLY"] = "1"
     tools = (get_capabilities, list_markets, get_storage_info, get_data_coverage, get_ticks, get_trade_context,
              get_tick_bars, get_volume_bars, analyze_tick_flow, get_ohlc, get_ohlcv, get_ohlcvv,
@@ -122,7 +123,8 @@ def main():
              get_study)
     if os.getenv("RBOT_AI_EVALUATE") == "1":
         tools += (evaluate_strategy_plan,)
-    commands = {fn.__name__: fn for fn in (*tools, sync, index_history)}
+    commands = {fn.__name__: fn for fn in (*tools, sync, index_history, capture_board, list_board_captures,
+                                             keep_board_capture, delete_board_captures)}
     parser = argparse.ArgumentParser()
     parser.add_argument("command", choices=[*commands, "serve", "mcp_config"])
     parser.add_argument("arguments", nargs="?", default="{}", help="JSON object, or a client name for mcp_config")

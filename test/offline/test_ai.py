@@ -830,10 +830,12 @@ class Local(unittest.TestCase):
         write("BYBIT/linear/BTCUSDT/TEST/linear-BTCUSDT.db", 1_000_000)
         write("BYBIT/linear/BTCUSDT/TEST/linear-BTCUSDT.db-wal", 500)
         write("ai-research.sqlite", 30)
+        write("CAPTURES/board/bybit-linear-BTCUSDT-20261228T000000Z/board.parquet", 900)
+        write("CAPTURES/board/bybit-linear-BTCUSDT-20261228T000000Z/PRODUCTION/mine.parquet", 5)  # not a market
         info = get_storage_info()
         self.assertEqual({k: info["bytes"][k]-before["bytes"][k] for k in info["bytes"]},
-                         dict(archive=0, database=1_000_500, backup=7, other=30))
-        self.assertEqual(info["total_bytes"], before["total_bytes"]+1_000_537)
+                         dict(archive=0, database=1_000_500, backup=7, capture=905, other=30))
+        self.assertEqual(info["total_bytes"], before["total_bytes"]+1_001_442)
         # Largest first, one page at a time.
         self.assertEqual([r["exchange"] for r in info["items"]], ["bybit", "binance"])
         self.assertEqual((info["items"][0]["production"], info["items"][0]["first_day"]), (False, None))

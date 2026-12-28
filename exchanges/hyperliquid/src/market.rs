@@ -54,8 +54,9 @@ rbot_market::python_exchange! { Hyperliquid,
     }
 
     /// Record the public order book into `folder`. Not public: for the `rbot-ai` commands.
-    fn _capture_board(&self, py: Python, symbol: &str, folder: std::path::PathBuf, seconds: u64) -> anyhow::Result<String> {
-        rbot_market::run_capture::<crate::HyperliquidBoardFeed>(py, &self.api, symbol, &folder, seconds)
+    #[pyo3(signature = (symbol, folder, seconds, note=None))]
+    fn _capture_board(&self, py: Python, symbol: &str, folder: std::path::PathBuf, seconds: u64, note: Option<String>) -> anyhow::Result<String> {
+        rbot_market::run_capture::<crate::HyperliquidBoardFeed>(py, &self.api, symbol, &folder, seconds, note)
     }
 
     pub fn __str__(&self) -> String {

@@ -64,6 +64,9 @@ pub struct CaptureMeta {
     pub updates: i64,
     pub board_rows: usize,
     pub trade_rows: usize,
+    /// From the user, secrets masked.
+    #[serde(default)]
+    pub note: Option<String>,
 }
 
 impl CaptureMeta {
@@ -87,6 +90,7 @@ impl CaptureMeta {
             updates: 0,
             board_rows: 0,
             trade_rows: 0,
+            note: None,
         }
     }
 }

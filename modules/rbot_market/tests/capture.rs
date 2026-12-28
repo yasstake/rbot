@@ -151,7 +151,7 @@ async fn a_lost_update_becomes_a_gap_and_a_new_full_book() -> anyhow::Result<()>
     let bots = OrderBook::new(&config, 200);
     bots.install_depth(DepthPolicy::StreamSnapshot, &full(7), &[])?;
     // Two seconds: the second connection comes at once.
-    let meta = capture_board::<Lossy>(&server(), &config, &folder, Duration::from_secs(2), "0.0.0", || false).await?;
+    let meta = capture_board::<Lossy>(&server(), &config, &folder, Duration::from_secs(2), "0.0.0", None, || false).await?;
     assert_eq!((meta.status.as_str(), meta.stopped_by.as_deref()), ("complete", Some("time")));
     assert_eq!((meta.exchange.as_str(), meta.feed.as_str(), meta.production), ("bybit", "lossy", true));
     assert_eq!(meta.gaps.len(), 1);
@@ -184,7 +184,7 @@ async fn a_lost_update_becomes_a_gap_and_a_new_full_book() -> anyhow::Result<()>
 async fn a_failed_start_leaves_nothing() {
     let root = tempfile::tempdir().unwrap();
     let folder = root.path().join("b");
-    let err = capture_board::<Refused>(&server(), &config("CAPTURE_REFUSED"), &folder, Duration::from_secs(5), "0.0.0", || false).await.unwrap_err();
+    let err = capture_board::<Refused>(&server(), &config("CAPTURE_REFUSED"), &folder, Duration::from_secs(5), "0.0.0", None, || false).await.unwrap_err();
     assert!(format!("{err:#}").contains("no such market"), "{err:#}");
     assert_eq!(std::fs::read_dir(root.path()).unwrap().count(), 0);
 }
@@ -198,7 +198,7 @@ async fn an_interrupt_keeps_what_was_recorded() -> anyhow::Result<()> {
         polls += 1;
         polls > 3
     };
-    let meta = capture_board::<Repeating>(&server(), &config("CAPTURE_STOP"), &folder, Duration::from_secs(60), "0.0.0", stop).await?;
+    let meta = capture_board::<Repeating>(&server(), &config("CAPTURE_STOP"), &folder, Duration::from_secs(60), "0.0.0", None, stop).await?;
     assert_eq!(meta.stopped_by.as_deref(), Some("interrupt"));
     // Only the first book is written in full. The same book again adds no rows.
     assert_eq!(meta.board_rows, 4);
@@ -211,7 +211,7 @@ async fn a_writer_error_ends_the_capture() -> anyhow::Result<()> {
     let root = tempfile::tempdir()?;
     let folder = root.path().join("d");
     std::fs::create_dir(&folder)?;
-    let result = capture_board::<Repeating>(&server(), &config("CAPTURE_EXISTS"), &folder, Duration::from_secs(60), "0.0.0", || false).await;
+    let result = capture_board::<Repeating>(&server(), &config("CAPTURE_EXISTS"), &folder, Duration::from_secs(60), "0.0.0", None, || false).await;
     assert!(result.unwrap_err().to_string().contains("exists"));
     Ok(())
 }
@@ -247,7 +247,7 @@ impl BoardFeed for Promising {
 async fn promised_levels_are_counted_before_later_changes() -> anyhow::Result<()> {
     let root = tempfile::tempdir()?;
     let folder = root.path().join("e");
-    let meta = capture_board::<Promising>(&server(), &config("CAPTURE_PROMISE"), &folder, Duration::from_millis(300), "0.0.0", || false).await?;
+    let meta = capture_board::<Promising>(&server(), &config("CAPTURE_PROMISE"), &folder, Duration::from_millis(300), "0.0.0", None, || false).await?;
     let price = |value: Decimal| (value * Decimal::from(10i64.pow(meta.scale.price))).to_i64();
     let ranges = parquet_to_df(&folder.join("ranges.parquet"))?;
     assert_eq!(ranges.column("bid_to")?.i64()?.get(0), price(dec!(99)), "98 was the third level");
@@ -297,7 +297,7 @@ async fn loses_its_folder<const AFTER: u8>(name: &str) {
     };
     let config = config(name);
     let server = server();
-    let capture = capture_board::<Quiet<AFTER>>(&server, &config, &folder, Duration::from_secs(3600), "0.0.0", || false);
+    let capture = capture_board::<Quiet<AFTER>>(&server, &config, &folder, Duration::from_secs(3600), "0.0.0", None, || false);
     // The writer notices at its next write, at most 10 seconds later.
     let result = tokio::select! {
         result = tokio::time::timeout(Duration::from_secs(14), capture) => result,
