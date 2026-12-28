@@ -1174,6 +1174,67 @@ fn late_fees_of_finished_orders_count_once() {
 }
 
 #[test]
+fn repeated_notices_do_not_rewrite_finished_orders() {
+    use rbot_lib::common::{MarketMessage, TradeFee};
+    Python::initialize();
+    Python::attach(|py| {
+        let (_, mut s, mut o) = real_mock(py, c"repeated");
+        let dir = s.recovery.directory.take().unwrap();
+        s.recovery = Default::default();
+        s.market_config = rbot_lib::common::get_market_config("bitbank", "BTC/JPY").unwrap();
+        s.open_recovery(dir.path()).unwrap();
+        s.recovery.directory = Some(dir);
+        o.symbol = "btc_jpy".into();
+        let done = |s: &Session, id: usize| filled(s, &o, &id.to_string());
+        let fee = |id: usize, trade: &str| {
+            MarketMessage::Fee(TradeFee {
+                symbol: "btc_jpy".into(),
+                order_id: id.to_string(),
+                trade_id: trade.into(),
+                price: dec!(100),
+                base: dec!(0),
+                quote: dec!(0.1),
+            })
+        };
+        for i in 0..200 {
+            assert!(s.on_order_update(&mut done(&s, i)));
+            s.on_message(&fee(i, "a"));
+        }
+        let db = rusqlite::Connection::open(journal_path(&s)).unwrap();
+        db.execute_batch(
+            "CREATE TABLE written(id TEXT); CREATE TRIGGER count AFTER INSERT ON finished
+             BEGIN INSERT INTO written VALUES (new.order_id); END;",
+        )
+        .unwrap();
+        let repeat = |s: &mut Session| {
+            for i in 0..200 {
+                assert!(!s.on_order_update(&mut done(s, i)));
+                s.on_message(&fee(i, "a"));
+                assert!(s.cancel_order(&i.to_string()).unwrap().is_none(py));
+            }
+        };
+        let written = || -> Vec<String> {
+            let mut query = db.prepare("SELECT id FROM written").unwrap();
+            let ids = query.query_map([], |r| r.get(0)).unwrap();
+            ids.map(|id| id.unwrap()).collect()
+        };
+        repeat(&mut s);
+        assert!(s.on_order_update(&mut done(&s, 200)));
+        assert_eq!(written(), ["200"]);
+        // Only the order that a late fee changed is saved again.
+        repeat(&mut s);
+        s.on_message(&fee(7, "b"));
+        assert_eq!(written(), ["200", "7"]);
+        // Nothing that was left out of the save is forgotten.
+        repeat(&mut s);
+        s.on_message(&fee(7, "b"));
+        assert_eq!(s.psudo_position, dec!(201));
+        assert_eq!(s.fees_by_currency["JPY"], dec!(20.1));
+        assert_eq!(written().len(), 2);
+    });
+}
+
+#[test]
 fn state_of_an_older_version_with_10000_finished_orders_is_moved() {
     Python::initialize();
     Python::attach(|py| {

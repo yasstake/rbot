@@ -42,6 +42,10 @@ pub(super) struct Lifecycle {
     // `finished` table. Call `recall_finished` before asking whether an order is known.
     events: HashMap<String, Progress>,
     seen_fees: HashSet<(String, String)>,
+    // Finished orders read back only for a comparison. Their rows are still right, so the next
+    // checkpoint drops them without writing, unless a late fee changed them.
+    #[serde(skip)]
+    recalled: HashSet<String>,
 }
 
 /// What is needed to recognize a repeated notice of a finished order.
@@ -56,7 +60,7 @@ impl Lifecycle {
         self.events.contains_key(id)
     }
 
-    /// The state without its finished orders, and those orders.
+    /// The state without its finished orders, and those of them that have to be saved.
     pub(super) fn split_finished(&self) -> (Self, HashMap<String, Finished>) {
         let mut open = self.clone();
         let (done, events): (HashMap<_, _>, _) = std::mem::take(&mut open.events)
@@ -84,6 +88,8 @@ impl Lifecycle {
                     None => true,
                 });
         }
+        finished.retain(|id, _| !self.recalled.contains(id));
+        open.recalled.clear();
         (open, finished)
     }
 
@@ -91,6 +97,7 @@ impl Lifecycle {
         self.events.insert(id.to_owned(), order.progress);
         self.seen_fees
             .extend(order.fee_trades.into_iter().map(|t| (id.to_owned(), t)));
+        self.recalled.insert(id.to_owned());
     }
 }
 
@@ -121,6 +128,7 @@ impl Session {
         {
             return;
         }
+        self.lifecycle.recalled.remove(&fee.order_id);
         self.begin_real_event();
         self.record_fee(&self.market_config.home_currency.clone(), fee.quote);
         self.record_fee(&self.market_config.foreign_currency.clone(), fee.base);
@@ -589,6 +597,7 @@ impl Session {
                 }
             }
         }
+        self.lifecycle.recalled.remove(id);
         self.lifecycle.events.insert(
             id.clone(),
             Progress {
