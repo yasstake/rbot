@@ -2,7 +2,7 @@
 
 [目次](README.md)
 
-> このページの機能は 0.5.1 より後の版で使える。[対象の版](README.md#対象の版)
+> このページの機能は 0.6.0 から使える。[対象の版](README.md#対象の版)
 
 同じデータで設定を変えて何度も試し、一番良い結果だけを選ぶと、偶然の成績を実力と取り違えやすい。rbot は「何を、どのデータで、どの設定で、何通り目に試したか」を自動で残す。
 
@@ -23,7 +23,7 @@ session.run_info["result"]  # 結果
 |---|---|
 | `agent` | クラス名、コードとファイルのハッシュ、使った自作ファイルの一覧 `files`、git のコミットと未コミット変更の有無、`params` |
 | `markets` | 取引所、銘柄、手数料率、成行に使った `market_order_price_slip`（引数で指定した値、なければカタログの値）、使った日数、欠けた日、データの指紋 |
-| `fill_model` | `order_latency_ms`、`cap_to_trade_volume`、`max_price_age_sec`。注文をすぐ反映する実行には、その印 `orders_settle` も付く。対象は `back_test`、`dry_run` と、`order_latency_ms=0` と `cap_to_trade_volume=False` の両方を指定した複数市場の実行。どちらか一方だけなら付かず、以前の記録と同じ設定として数える。0.5.1 より後の開発版で取った古い記録にはこの印がないので、同じ設定でも別の設定と数える。実注文では None |
+| `fill_model` | `order_latency_ms`、`cap_to_trade_volume`、`max_price_age_sec`。注文をすぐ反映する実行には、その印 `orders_settle` も付く。対象は `back_test`、`dry_run` と、`order_latency_ms=0` と `cap_to_trade_volume=False` の両方を指定した複数市場の実行。どちらか一方だけなら付かず、以前の記録と同じ設定として数える。0.6.0 の公開前の開発版で取った古い記録にはこの印がないので、同じ設定でも別の設定と数える。実注文では None |
 | `settings`、`period` | 指定した期間、`evaluate_from`、バックテストで再生した期間（終わりは含まない） |
 | `environment` | rbot と Python の版、`catalog`（内蔵の銘柄カタログのハッシュ。手数料率や注文の刻みなどが同じ版かを確かめる）。OS や機種など PC の情報は残さない |
 | `result` | 状態、例外の型、損益、注文数、約定数、建玉、下の表の値、試行回数 `trials` |

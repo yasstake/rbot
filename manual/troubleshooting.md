@@ -9,7 +9,7 @@
 | `rbot-ai` が見つからない | 仮想環境を有効にする。`uv tool` で入れた場合は `uv tool update-shell` を実行し、ターミナルを開き直す |
 | `ModuleNotFoundError: No module named 'rbot'` | `python -m pip install rbot` を、プログラムを動かすのと同じ仮想環境で実行する。`uv tool` で入れた rbot は、普段の Python からは使えない |
 | インストール中に Rust のエラーが出る | ビルド済みのない環境（Intel Mac など）です。Rust を入れてからやり直す |
-| `Study` や `runs` がない | 0.5.1 より後の機能です。[対象の版](README.md#対象の版) |
+| `Study` や `runs` がない | 0.6.0 からの機能です。[対象の版](README.md#対象の版) |
 | `rbot-ai serve` が始まらない | MCP には Python 3.10 以上が必要 |
 
 ## データ

@@ -11,7 +11,7 @@ Python から `import rbot` できる環境を作ります。
 | OS | macOS（Apple Silicon）、Linux（x86_64）、Windows（x64） |
 | Python | 3.9 以上。3.12 を推奨。AI 連携（MCP）を使うなら 3.10 以上 |
 
-これ以外の環境（Intel Mac など）では、インストール時にソースからビルドします。[Rust](https://www.rust-lang.org/tools/install) が必要です。
+これ以外の環境（Intel Mac など）では、インストール時にソースからビルドします。[Rust](https://www.rust-lang.org/tools/install) 1.95 以上が必要です。
 
 ## 手順
 
@@ -52,7 +52,7 @@ Set-ExecutionPolicy -Scope Process -ExecutionPolicy RemoteSigned
 ### 1-3. rbot を入れる
 
 ```sh
-python -m pip install "rbot>=0.5.1"
+python -m pip install "rbot>=0.6.0"
 ```
 
 Polars などの必要なライブラリも一緒に入ります。
@@ -80,12 +80,12 @@ python check.py
 **AI アプリから使うだけの場合**: Python のプログラムを書かないなら、[uv](https://docs.astral.sh/uv/getting-started/installation/) で `rbot-ai` コマンドだけを入れられます。続きは [AI / MCP 連携](ai-mcp.md) を見てください。
 
 ```sh
-uv tool install --python 3.12 "rbot>=0.5.1"
+uv tool install --python 3.12 "rbot>=0.6.0"
 ```
 
 この方法では専用の環境に入るので、普段の Python からは `import rbot` できません。
 
-**開発中の版を使う場合**: Rust を用意し、リポジトリのルートで `python -m pip install .` を実行します。
+**開発中の版を使う場合**: Rust 1.95 以上を用意し、リポジトリのルートで `python -m pip install .` を実行します。
 
 **0.3 系から更新する場合**: 約定データの取り直しと Agent の修正が必要です。先に[変更点](changes.md)を確認してください。
 

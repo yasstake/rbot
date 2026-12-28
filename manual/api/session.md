@@ -87,7 +87,7 @@ session.cancel_order(orders[0].order_id)
 | `print(text)` | 時刻を付けて、Agent のメッセージとして残す |
 | `message` | `print` で残したメッセージの一覧 |
 | `log` | [Logger](logger.md) |
-| `run_info` | 実行の記録。`run_info["result"]` に結果がある（0.5.1 より後の版）。[項目の一覧](../run-records.md#残る記録) |
+| `run_info` | 実行の記録。`run_info["result"]` に結果がある（0.6.0 以降）。[項目の一覧](../run-records.md#残る記録) |
 
 ## 実取引だけで使うもの
 

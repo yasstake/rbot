@@ -16,7 +16,7 @@ Rust と Python で動作する暗号資産の取引フレームワークです�
 ```sh
 python -m venv .venv
 . .venv/bin/activate        # Windows の PowerShell では .venv\Scripts\Activate.ps1
-python -m pip install "rbot>=0.5.1"
+python -m pip install "rbot>=0.6.0"
 ```
 
 ビルド済みの対応環境は macOS（Apple Silicon）、Linux x86_64、Windows x64 です。Python 3.9 以上が必要です。同じファイルを [GitHub Release](https://github.com/yasstake/rbot/releases) でも配布しています。
@@ -24,7 +24,7 @@ python -m pip install "rbot>=0.5.1"
 AI アプリから使うだけなら、[uv](https://docs.astral.sh/uv/getting-started/installation/) で `rbot-ai` コマンドを入れます。
 
 ```sh
-uv tool install --python 3.12 "rbot>=0.5.1"
+uv tool install --python 3.12 "rbot>=0.6.0"
 rbot-ai mcp_config          # AI アプリへの登録手順を表示
 ```
 
