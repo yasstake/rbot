@@ -62,3 +62,4 @@ jobs:
           python -I test/offline/test_multi.py
           python -I test/offline/test_runs.py
           python -I test/offline/test_ai.py
+          python -I test/offline/test_boards.py

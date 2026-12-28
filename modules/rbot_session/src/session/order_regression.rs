@@ -1033,3 +1033,264 @@ fn real_limit_lock_follows_first_new_not_fill_fee_side() {
         assert_eq!(o.free_home_change, dec!(-100));
     });
 }
+
+fn journal_path(s: &Session) -> std::path::PathBuf {
+    let root = s.recovery.directory.as_ref().unwrap().path();
+    let venue = s.market_config.exchange_name.to_lowercase();
+    let account = std::env::var("RBOT_ORDER_ACCOUNT").unwrap_or_else(|_| "default".into());
+    root.join(venue)
+        .join("test")
+        .join(account)
+        .join("orders.sqlite")
+}
+
+fn saved_state(s: &Session) -> serde_json::Value {
+    let db = rusqlite::Connection::open(journal_path(s)).unwrap();
+    let payload: String = db
+        .query_row("SELECT payload FROM states", [], |r| r.get(0))
+        .unwrap();
+    serde_json::from_str(&payload).unwrap()
+}
+
+fn filled(s: &Session, o: &Order, id: &str) -> Order {
+    let mut o = o.clone();
+    o.order_id = id.into();
+    o.client_order_id = format!("agent-{}{id}", s.session_id);
+    o.status = OrderStatus::Filled;
+    o.execute_size = dec!(1);
+    o.execute_price = dec!(100);
+    o.remain_size = dec!(0);
+    o.fee_detail.insert("USDT".into(), dec!(0.1));
+    o
+}
+
+/// Reopens the journal in the way a restart does. The directory stays with the session.
+fn reopen(s: &mut Session) {
+    let dir = s.recovery.directory.take().unwrap();
+    s.recovery = Default::default();
+    s.lifecycle = Default::default();
+    s.local_order_ids.clear();
+    s.open_recovery(dir.path()).unwrap();
+    s.recovery.directory = Some(dir);
+}
+
+#[test]
+fn finished_orders_leave_the_rewritten_state() {
+    Python::initialize();
+    Python::attach(|py| {
+        let (_, mut s, o) = real_mock(py, c"finished");
+        let mut sizes = vec![];
+        for i in 1000..1200 {
+            let mut open = filled(&s, &o, &i.to_string());
+            open.status = OrderStatus::New;
+            open.execute_size = dec!(0);
+            open.fee_detail.clear();
+            assert!(s.on_order_update(&mut open));
+            sizes.push(saved_state(&s).to_string().len());
+            let events = saved_state(&s)["lifecycle"]["events"].clone();
+            assert_eq!(events[&open.order_id]["status"], "New");
+            assert!(s.on_order_update(&mut filled(&s, &o, &open.order_id)));
+            let events = saved_state(&s)["lifecycle"]["events"].clone();
+            assert_eq!(events, serde_json::json!({}));
+        }
+        // Only the digits of position and fees may grow.
+        assert!(sizes[199] <= sizes[0] + 40, "{} {}", sizes[0], sizes[199]);
+        assert_eq!(s.psudo_position, dec!(200));
+        let count = s.fill_count;
+        for restarted in [false, true] {
+            if restarted {
+                reopen(&mut s);
+            }
+            // The first order finished long ago. Its notices must not count again.
+            let done = filled(&s, &o, "1000");
+            for status in [
+                OrderStatus::Filled,
+                OrderStatus::Canceled,
+                OrderStatus::PartiallyFilled,
+                OrderStatus::New,
+            ] {
+                for snapshot in [false, true] {
+                    let mut late = done.clone();
+                    late.status = status;
+                    assert!(!s.apply_order_event(&mut late, snapshot));
+                }
+            }
+            assert!(s.cancel_order("1000").unwrap().is_none(py));
+            assert!(s.get_pending_cancel_ids().is_empty());
+            assert_eq!(s.psudo_position, dec!(200));
+            assert_eq!(s.fees_by_currency["USDT"], dec!(20));
+            assert_eq!(s.fill_count, count);
+        }
+    });
+}
+
+#[test]
+fn late_fees_of_finished_orders_count_once() {
+    use rbot_lib::common::{MarketMessage, TradeFee};
+    Python::initialize();
+    Python::attach(|py| {
+        let (_, mut s, mut o) = real_mock(py, c"late_fees");
+        let dir = s.recovery.directory.take().unwrap();
+        s.recovery = Default::default();
+        s.market_config = rbot_lib::common::get_market_config("bitbank", "BTC/JPY").unwrap();
+        s.open_recovery(dir.path()).unwrap();
+        s.recovery.directory = Some(dir);
+        o.symbol = "btc_jpy".into();
+        let fee = |id: &str, trade: &str| {
+            MarketMessage::Fee(TradeFee {
+                symbol: "btc_jpy".into(),
+                order_id: id.into(),
+                trade_id: trade.into(),
+                price: dec!(100),
+                base: dec!(0),
+                quote: dec!(0.1),
+            })
+        };
+        let mut partial = filled(&s, &o, "7");
+        partial.fee_detail.clear();
+        partial.status = OrderStatus::PartiallyFilled;
+        partial.execute_size = dec!(0.4);
+        partial.remain_size = dec!(0.6);
+        let mut done = filled(&s, &o, "7");
+        done.fee_detail.clear();
+        assert!(s.on_order_update(&mut partial));
+        s.on_message(&fee("7", "a")); // before the order finished
+        assert!(s.on_order_update(&mut done));
+        s.on_message(&fee("7", "b")); // after
+        for restarted in [false, true] {
+            if restarted {
+                reopen(&mut s);
+            }
+            for (id, trade) in [("7", "a"), ("7", "b"), ("other", "c")] {
+                s.on_message(&fee(id, trade));
+            }
+            assert_eq!(s.fees_by_currency["JPY"], dec!(0.2));
+            let seen = saved_state(&s)["lifecycle"]["seen_fees"].clone();
+            assert_eq!(seen, serde_json::json!([]));
+        }
+        s.on_message(&fee("7", "d")); // still accepted after a restart
+        assert_eq!(s.fees_by_currency["JPY"], dec!(0.3));
+    });
+}
+
+#[test]
+fn repeated_notices_do_not_rewrite_finished_orders() {
+    use rbot_lib::common::{MarketMessage, TradeFee};
+    Python::initialize();
+    Python::attach(|py| {
+        let (_, mut s, mut o) = real_mock(py, c"repeated");
+        let dir = s.recovery.directory.take().unwrap();
+        s.recovery = Default::default();
+        s.market_config = rbot_lib::common::get_market_config("bitbank", "BTC/JPY").unwrap();
+        s.open_recovery(dir.path()).unwrap();
+        s.recovery.directory = Some(dir);
+        o.symbol = "btc_jpy".into();
+        let done = |s: &Session, id: usize| filled(s, &o, &id.to_string());
+        let fee = |id: usize, trade: &str| {
+            MarketMessage::Fee(TradeFee {
+                symbol: "btc_jpy".into(),
+                order_id: id.to_string(),
+                trade_id: trade.into(),
+                price: dec!(100),
+                base: dec!(0),
+                quote: dec!(0.1),
+            })
+        };
+        for i in 0..200 {
+            assert!(s.on_order_update(&mut done(&s, i)));
+            s.on_message(&fee(i, "a"));
+        }
+        let db = rusqlite::Connection::open(journal_path(&s)).unwrap();
+        db.execute_batch(
+            "CREATE TABLE written(id TEXT); CREATE TRIGGER count AFTER INSERT ON finished
+             BEGIN INSERT INTO written VALUES (new.order_id); END;",
+        )
+        .unwrap();
+        let repeat = |s: &mut Session| {
+            for i in 0..200 {
+                assert!(!s.on_order_update(&mut done(s, i)));
+                s.on_message(&fee(i, "a"));
+                assert!(s.cancel_order(&i.to_string()).unwrap().is_none(py));
+            }
+        };
+        let written = || -> Vec<String> {
+            let mut query = db.prepare("SELECT id FROM written").unwrap();
+            let ids = query.query_map([], |r| r.get(0)).unwrap();
+            ids.map(|id| id.unwrap()).collect()
+        };
+        repeat(&mut s);
+        assert!(s.on_order_update(&mut done(&s, 200)));
+        assert_eq!(written(), ["200"]);
+        // Only the order that a late fee changed is saved again.
+        repeat(&mut s);
+        s.on_message(&fee(7, "b"));
+        assert_eq!(written(), ["200", "7"]);
+        // Nothing that was left out of the save is forgotten.
+        repeat(&mut s);
+        s.on_message(&fee(7, "b"));
+        assert_eq!(s.psudo_position, dec!(201));
+        assert_eq!(s.fees_by_currency["JPY"], dec!(20.1));
+        assert_eq!(written().len(), 2);
+    });
+}
+
+#[test]
+fn state_of_an_older_version_with_10000_finished_orders_is_moved() {
+    Python::initialize();
+    Python::attach(|py| {
+        let (_, mut s, o) = real_mock(py, c"older_state");
+        assert!(s.on_order_update(&mut filled(&s, &o, "1")));
+        // Version 1 has no table of finished orders. They are all in the payload.
+        let db = rusqlite::Connection::open(journal_path(&s)).unwrap();
+        let row: String = db
+            .query_row("SELECT payload FROM finished", [], |r| r.get(0))
+            .unwrap();
+        let progress = &serde_json::from_str::<serde_json::Value>(&row).unwrap()["progress"];
+        let mut old = saved_state(&s);
+        for i in 1..=10_000 {
+            old["lifecycle"]["events"][i.to_string()] = progress.clone();
+        }
+        old["lifecycle"]["seen_fees"] = serde_json::json!([["1", "a"], ["2", "b"]]);
+        db.execute("UPDATE states SET payload=?", [old.to_string()])
+            .unwrap();
+        db.execute_batch("DROP TABLE finished; PRAGMA user_version=1;")
+            .unwrap();
+        assert!(old.to_string().len() > 800_000);
+
+        reopen(&mut s);
+        s.verify_startup(py).unwrap();
+        assert!(!s.has_unresolved());
+        let size = saved_state(&s).to_string().len();
+        assert!(size < 1_000, "{size}");
+        let count = |sql: &str| -> i64 { db.query_row(sql, [], |r| r.get(0)).unwrap() };
+        assert_eq!(count("SELECT COUNT(*) FROM finished"), 10_000);
+        assert_eq!(count("PRAGMA user_version"), 2);
+        for id in ["1", "2", "9999"] {
+            assert!(!s.on_order_update(&mut filled(&s, &o, id)));
+        }
+        assert_eq!(s.psudo_position, dec!(1));
+        assert!(s.on_order_update(&mut filled(&s, &o, "10001")));
+        assert_eq!(s.psudo_position, dec!(2));
+        let size = saved_state(&s).to_string().len();
+        assert!(size < 1_000, "{size}");
+    });
+}
+
+#[test]
+fn unreadable_finished_order_suspends_trading_without_counting() {
+    Python::initialize();
+    Python::attach(|py| {
+        let (ex, mut s, o) = real_mock(py, c"unreadable");
+        assert!(s.on_order_update(&mut filled(&s, &o, "1")));
+        let db = rusqlite::Connection::open(journal_path(&s)).unwrap();
+        db.execute("UPDATE finished SET payload='broken'", [])
+            .unwrap();
+        assert!(!s.on_order_update(&mut filled(&s, &o, "1")));
+        assert_eq!(s.psudo_position, dec!(1));
+        assert!(s.has_unresolved());
+        assert!(s
+            .real_limit_order("Buy".into(), dec!(100), dec!(1))
+            .is_err());
+        assert_eq!(ex.getattr("sends").unwrap().len().unwrap(), 0);
+    });
+}

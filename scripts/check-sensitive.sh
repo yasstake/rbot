@@ -29,8 +29,15 @@ PY
 }
 scan dir "$tmp/tree"
 if [[ -n "$base" ]]; then
+    # A new branch has no old head, and after a force-push the clone does not have it.
+    # Then scan from where the branch left main, or everything if there is no main.
+    main=$(git merge-base "$head" refs/remotes/origin/main 2> /dev/null || true)
     if [[ "$base" =~ ^0+$ ]]; then
-        base=$(git merge-base "$head" refs/remotes/origin/main || true)
+        base=$main
+    elif [[ "$base" =~ ^[0-9a-f]{40}$ ]] && ! git cat-file -e "$base" 2> /dev/null; then
+        base=$main
+        # After a force-push of main itself nobody knows what is new. Scan everything.
+        if [[ "$base" == "$head" ]]; then base=; fi
     else
         base=$(git rev-parse --verify "$base^{commit}")
     fi

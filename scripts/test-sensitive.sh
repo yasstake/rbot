@@ -36,4 +36,18 @@ git rm -q sample.txt
 git commit -qm cleanup
 check HEAD
 expect_failure HEAD "$base"
+# After a force-push the old head is not in the clone. Look back to main, or at everything.
+gone=1111111111111111111111111111111111111111
+expect_failure HEAD "$gone"
+git update-ref refs/remotes/origin/main "$base"
+expect_failure HEAD "$gone"
+# main itself was force-pushed: nothing lies between it and HEAD, but its history must be scanned.
+git update-ref refs/remotes/origin/main HEAD
+expect_failure HEAD "$gone"
+# A new branch that adds nothing to main, and a valid base that is HEAD.
+check HEAD 0000000000000000000000000000000000000000
+check HEAD "$(git rev-parse HEAD)"
+# An object that is there but is no commit is a mistake, not a lost head.
+if check HEAD "$(git rev-parse HEAD:.gitleaks.toml)" 2> /dev/null; then exit 1; fi
+if check HEAD no-such-ref 2> /dev/null; then exit 1; fi
 echo "Snapshot, history and output redaction checks passed."

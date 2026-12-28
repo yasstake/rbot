@@ -35,9 +35,12 @@ impl WsOpMessage for HyperliquidWsOpMessage {
         let reply: serde_json::Value = serde_json::from_str(reply)?;
         match reply["channel"].as_str() {
             Some("subscriptionResponse") => {
+                // The reply may name options that were not asked for ("nSigFigs": null).
+                let accepted = &reply["data"]["subscription"];
+                let asked = request["subscription"].as_object();
                 anyhow::ensure!(
                     reply["data"]["method"] == "subscribe"
-                        && reply["data"]["subscription"] == request["subscription"],
+                        && asked.is_some_and(|asked| asked.iter().all(|(key, value)| &accepted[key] == value)),
                     "Hyperliquid acknowledged a different subscription"
                 );
                 Ok(SubscriptionAck::Accepted(None))
@@ -109,6 +112,24 @@ impl WebSocketClient for HyperliquidPublicWsClient {
     }
 }
 
+/// The same feed as the market's, for captures. Hyperliquid has no deeper one.
+pub struct HyperliquidBoardFeed(HyperliquidPublicWsClient);
+
+impl rbot_market::BoardFeed for HyperliquidBoardFeed {
+    const POLICY: rbot_lib::common::DepthPolicy = rbot_lib::common::DepthPolicy::StreamSnapshot;
+    const NAME: &'static str = "l2Book, up to 20 levels a side";
+
+    async fn connect(server: &ExchangeConfig, config: &MarketConfig) -> anyhow::Result<Self> {
+        let mut ws = HyperliquidPublicWsClient::new(server, config).await;
+        ws.connect().await?;
+        Ok(Self(ws))
+    }
+
+    async fn events<'a>(&'a mut self) -> impl Stream<Item = Result<MultiMarketMessage, String>> + 'a {
+        self.0.open_stream().await
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -134,6 +155,12 @@ mod tests {
             SubscriptionAck::Accepted(None)
         ));
         assert!(HyperliquidWsOpMessage::acknowledge(&requests[1], ack).is_err());
+        let more = r#"{"channel":"subscriptionResponse","data":{"method":"subscribe","subscription":{"type":"l2Book","coin":"@107","nSigFigs":null,"mantissa":null,"fast":false}}}"#;
+        assert!(matches!(
+            HyperliquidWsOpMessage::acknowledge(&requests[1], more).unwrap(),
+            SubscriptionAck::Accepted(None)
+        ));
+        assert!(HyperliquidWsOpMessage::acknowledge(&requests[0], more).is_err());
         assert!(matches!(
             HyperliquidWsOpMessage::acknowledge(&requests[0], r#"{"channel":"pong"}"#).unwrap(),
             SubscriptionAck::Ignore

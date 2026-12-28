@@ -21,8 +21,8 @@ INSTRUCTIONS = (
     "before using anything else. Let the user run suggested_commands; never run them or fetch the data "
     "another way.\n\n"
     "Data queries: call get_data_coverage first for binance, bitbank or bybit, with UTC dates from start "
-    "through end, end day included. Pass the same exchange, unified symbol and dataset_id to the other "
-    "data tools. The user runs suggested_commands in a terminal with the same RBOT_DB_ROOT; then call "
+    "through end, end day included. Pass the same exchange, unified symbol, start, end and "
+    "dataset_id to the other data tools. The user runs suggested_commands in a terminal with the same RBOT_DB_ROOT; then call "
     "get_data_coverage again. These commands cannot fix days in needs_review; report them. "
     "query_trades aggregates the whole period; use it before paging trades. "
     "get_storage_info gives the data location and disk usage.\n\n"
@@ -80,6 +80,8 @@ def list_markets(exchange: str, category: str = "spot", symbol: Optional[str] = 
 HINTS = dict.fromkeys(("STALE_DATASET", "INCOMPLETE_DATA"),
                       ": call get_data_coverage for the same exchange, symbol and dates. If it returns "
                       "suggested_commands, show them to the user to run and wait. Then use its dataset_id.")
+HINTS["STALE_DATASET"] += (" A dataset_id fits only the exact start and end it was made for, not a part of that "
+                           "period.")
 
 
 def _hint(code):
@@ -113,6 +115,7 @@ def main():
     from .arbitrage import analyze_spread
     from .query import query_trades
     from .storage import get_storage_info
+    from .boards import capture_board, list_board_captures, keep_board_capture, delete_board_captures
     os.environ["RBOT_PUBLIC_ONLY"] = "1"
     tools = (get_capabilities, list_markets, get_storage_info, get_data_coverage, get_ticks, get_trade_context,
              get_tick_bars, get_volume_bars, analyze_tick_flow, get_ohlc, get_ohlcv, get_ohlcvv,
@@ -120,7 +123,8 @@ def main():
              get_study)
     if os.getenv("RBOT_AI_EVALUATE") == "1":
         tools += (evaluate_strategy_plan,)
-    commands = {fn.__name__: fn for fn in (*tools, sync, index_history)}
+    commands = {fn.__name__: fn for fn in (*tools, sync, index_history, capture_board, list_board_captures,
+                                             keep_board_capture, delete_board_captures)}
     parser = argparse.ArgumentParser()
     parser.add_argument("command", choices=[*commands, "serve", "mcp_config"])
     parser.add_argument("arguments", nargs="?", default="{}", help="JSON object, or a client name for mcp_config")

@@ -59,7 +59,7 @@ print(get_data_root())
 rbot-ai get_storage_info
 ```
 
-`get_storage_info` は、市場ごとの容量とディスクの空きを返します。Binance の BTC/USDT のように約定の多い市場は、1日で数十 MB になることがあります。
+`get_storage_info` は、市場ごとの容量とディスクの空きを返します。Binance の BTC/USDT のように約定の多い市場は、1日で数十 MB になることがあります。[採取した板](board-capture.md)は市場ごとの行に含まれず、全体の `capture` に入ります。
 
 場所を変えるには、環境変数 `RBOT_DB_ROOT` を**すべてのターミナルとアプリで同じ値に**設定します。違う値にすると「データがない」と表示されます。プログラムの中では、市場を開く前に `rbot.set_data_root("/path/to/folder")` を呼んでも変えられます。どちらの場合も、指定したフォルダーの中に `RUSTYBOT_DATA` ができます。
 

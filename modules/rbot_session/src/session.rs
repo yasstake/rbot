@@ -1103,15 +1103,18 @@ impl Session {
 
     fn apply_order_event(&mut self, order: &mut Order, snapshot: bool) -> bool {
         self.market_config.normalize_order_symbol(order);
-        let first_seen = self.execute_mode == ExecuteMode::Real && !self.seen_order(&order.order_id);
+        let mut first_seen = false;
         if self.execute_mode == ExecuteMode::Real {
             if order.client_order_id.is_empty() {
                 if let Some(id) = self.local_order_ids.get(&order.order_id) {
                     order.client_order_id = id.clone();
                 }
             }
-            if !order.client_order_id.starts_with(&format!("{}-", self.session_name))
-                || !self.accept_real_event(order, snapshot) {
+            if !order.client_order_id.starts_with(&format!("{}-", self.session_name)) {
+                return false;
+            }
+            first_seen = !self.seen_order(&order.order_id);
+            if !self.accept_real_event(order, snapshot) {
                 return false;
             }
         } else if !order.is_my_order(&self.session_name) {

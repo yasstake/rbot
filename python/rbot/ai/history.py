@@ -8,10 +8,12 @@ import shlex
 from collections import defaultdict
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
+from functools import wraps
+from inspect import signature
 from pathlib import Path
 from statistics import median
 
-from rbot import Binance, MarketCatalog, get_data_root
+from rbot import Binance, MarketCatalog, get_data_root, runs
 from . import VENUES, page
 from .venues import DAY, index_day, published_after
 
@@ -103,6 +105,43 @@ def archive(symbol, exchange="binance"):
     return folder, name
 
 
+def market_id(exchange, symbol):
+    """The name of a market in runs.sqlite. Files here are always of the production market."""
+    config = json.loads(repr(MarketCatalog.market(exchange, symbol)))
+    return runs.market_id(dict(exchange=config["exchange_name"], production=True, category=config["trade_category"],
+                               symbol=config["unified_symbol"]))
+
+
+def notes_holdout(fn):
+    """Add held_back_by_study to the result of a data tool that was asked for days that a study holds
+    back. These tools still answer: looking at all days is fine for anything but choosing a strategy."""
+    shape = signature(fn)
+
+    @wraps(fn)
+    def tool(*args, **kwargs):
+        result = fn(*args, **kwargs)
+        call = shape.bind(*args, **kwargs)
+        call.apply_defaults()
+        asked = call.arguments
+        begin, until = interval(asked["start"], asked["end"])
+        if "trade_id" in asked:  # no window: the trades around one
+            begin, until = result["items"][0]["timestamp_us"], result["items"][-1]["timestamp_us"] + 1
+        if asked.get("from_us") is not None:
+            begin = asked["from_us"]
+        if asked.get("to_us") is not None:
+            until = asked["to_us"]
+        legs = asked.get("legs") or [asked]
+        # One start per market, for a tool that also used prices from before the window.
+        begins = result.pop("_used_from", None) or [begin] * len(legs)
+        notes = []
+        for leg, start in zip(legs, begins):
+            for note in runs.holdout_notes([market_id(leg["exchange"], leg["symbol"])], start, until):
+                if note not in notes:  # a study can hold back both markets
+                    notes.append(note)
+        return dict(result, held_back_by_study=notes) if notes else result
+    return tool
+
+
 def sync(symbol: str, start: str, end: str, max_bytes: int = 10_000_000_000,
          exchange: str = "binance"):
     """CLI only. Download missing public archives and index existing files.
@@ -167,9 +206,11 @@ def _index(symbol, start, end, max_bytes, exchange):
                 requested_end=requested_end, effective_end=end, not_available=cut)
 
 
+@notes_holdout
 def get_data_coverage(symbol: str, start: str, end: str, exchange: str = "binance") -> Dict[str, Any]:
     """Inspect indexed UTC days, start through end inclusive, without downloading. Use exchange binance,
     bitbank or bybit with a unified symbol (BTC/USDT:USDT for Bybit linear).
+    dataset_id fits this exact start and end only: call again for a shorter or longer period.
     suggested_commands lists CLI commands for the user to run by hand when days are
     missing or unindexed; needs_review lists days those commands cannot fix."""
     first, stop = interval(start, end)
@@ -385,6 +426,7 @@ def _bars_us(stream, width, origin):
         yield bar
 
 
+@notes_holdout
 def get_ohlcv(symbol: str, start: str, end: str, dataset_id: str, seconds: int = 3600,
               offset: int = 0, limit: int = 50, exchange: str = "binance") -> Dict[str, Any]:
     """OHLCV for any positive integer seconds, aligned to start at UTC midnight. Empty intervals omitted."""
@@ -400,6 +442,7 @@ def get_ohlcv(symbol: str, start: str, end: str, dataset_id: str, seconds: int =
                 next_offset=offset+limit if len(rows)>limit else None)
 
 
+@notes_holdout
 def get_ohlc(symbol: str, start: str, end: str, dataset_id: str, interval_us: int,
              from_us: Optional[int] = None, to_us: Optional[int] = None,
              limit: int = 50, exchange: str = "binance") -> Dict[str, Any]:
@@ -425,6 +468,7 @@ def get_ohlc(symbol: str, start: str, end: str, dataset_id: str, interval_us: in
                 interval_us=interval_us, items=rows, next_from_us=cursor)
 
 
+@notes_holdout
 def get_ohlcvv(symbol: str, start: str, end: str, dataset_id: str, interval_us: int,
                from_us: Optional[int] = None, to_us: Optional[int] = None,
                limit: int = 50, exchange: str = "binance") -> Dict[str, Any]:
@@ -475,6 +519,7 @@ def get_ohlcvv(symbol: str, start: str, end: str, dataset_id: str, interval_us: 
                 next_from_us=begin + list(sides)[limit]*width if len(sides) > limit else None)
 
 
+@notes_holdout
 def analyze_market(symbol: str, start: str, end: str, dataset_id: str,
                    timezone_name: str = "UTC", partial: bool = False,
                    price_step: int = 0, exchange: str = "binance") -> Dict[str, Any]:

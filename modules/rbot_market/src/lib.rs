@@ -9,5 +9,7 @@ pub use bindings::*;
 pub use market::*;
 pub use streams::*;
 
+mod capture;
 mod depth;
+pub use capture::*;
 pub use depth::*;

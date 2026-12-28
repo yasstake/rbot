@@ -75,6 +75,22 @@ pub struct BybitPublicWsClient {
 
 impl WebSocketClient for BybitPublicWsClient {
     async fn new(server: &ExchangeConfig, config: &MarketConfig) -> Self {
+        Self::with_board(server, config, "200").await
+    }
+
+    async fn open_stream<'a>(
+        &'a mut self,
+    ) -> impl Stream<Item = Result<MultiMarketMessage, String>> + 'a + Send {
+        self.ws.events(|text| {
+            let message: BybitPublicWsMessage = serde_json::from_str(text)?;
+            Ok(Some(message.into()))
+        })
+    }
+}
+
+impl BybitPublicWsClient {
+    /// `depth` is the middle of the topic: a number of levels, or `full`.
+    async fn with_board(server: &ExchangeConfig, config: &MarketConfig, depth: &str) -> Self {
         let mut public_ws = AutoConnectClient::new(
             server,
             config,
@@ -90,24 +106,13 @@ impl WebSocketClient for BybitPublicWsClient {
         public_ws
             .subscribe(&vec![
                 format!("publicTrade.{}", &config.trade_symbol),
-                format!("orderbook.200.{}", &config.trade_symbol),
+                format!("orderbook.{depth}.{}", &config.trade_symbol),
             ])
             .await;
 
         Self { ws: public_ws }
     }
 
-    async fn open_stream<'a>(
-        &'a mut self,
-    ) -> impl Stream<Item = Result<MultiMarketMessage, String>> + 'a + Send {
-        self.ws.events(|text| {
-            let message: BybitPublicWsMessage = serde_json::from_str(text)?;
-            Ok(Some(message.into()))
-        })
-    }
-}
-
-impl BybitPublicWsClient {
     pub async fn connect(&mut self) -> anyhow::Result<()> {
         self.ws.start_managed().await
     }
@@ -260,4 +265,99 @@ fn capabilities_bybit_subscription() {
         BybitWsOpMessage::acknowledge(r#"{"op":"auth"}"#, r#"{"op":"auth","success":false}"#)
             .is_err()
     );
+}
+
+/// Every level of the book, for captures.
+/// https://bybit-exchange.github.io/docs/v5/websocket/public/full-ob
+pub struct BybitBoardFeed(BybitPublicWsClient);
+
+const FULL_BOARD_DEPTH: usize = 10_000;
+
+#[derive(Deserialize)]
+struct BybitFullBoard {
+    /// Time of the matching engine, as in the trades. Beside `data` in the stream.
+    cts: Option<i64>,
+    u: u64,
+    b: Vec<(rust_decimal::Decimal, rust_decimal::Decimal)>,
+    a: Vec<(rust_decimal::Decimal, rust_decimal::Decimal)>,
+}
+
+fn full_board(book: BybitFullBoard, time: i64) -> rbot_lib::common::BoardTransfer {
+    let mut board = rbot_lib::common::BoardTransfer::new();
+    board.last_update_time = rbot_lib::common::msec_to_microsec(time);
+    board.first_update_id = book.u;
+    board.last_update_id = book.u;
+    book.b.iter().for_each(|level| board.insert_bid(level));
+    book.a.iter().for_each(|level| board.insert_ask(level));
+    board
+}
+
+pub(crate) fn parse_full_board(body: serde_json::Value) -> anyhow::Result<rbot_lib::common::BoardTransfer> {
+    let book: BybitFullBoard = serde_json::from_value(body)?;
+    let time = book.cts.ok_or_else(|| anyhow::anyhow!("full order book without a time"))?;
+    let mut board = full_board(book, time);
+    board.snapshot = true;
+    board.bids_complete = board.bids.len() < FULL_BOARD_DEPTH;
+    board.asks_complete = board.asks.len() < FULL_BOARD_DEPTH;
+    Ok(board)
+}
+
+fn parse_full_event(text: &str) -> anyhow::Result<Option<MultiMarketMessage>> {
+    let mut message: serde_json::Value = serde_json::from_str(text)?;
+    if !message["topic"].as_str().is_some_and(|topic| topic.starts_with("orderbook.full.")) {
+        return Ok(Some(serde_json::from_value::<BybitPublicWsMessage>(message)?.into()));
+    }
+    let time = message["cts"].as_i64().ok_or_else(|| anyhow::anyhow!("book change without a time"))?;
+    let change: BybitFullBoard = serde_json::from_value(message["data"].take())?;
+    // The server started over. This is not a full book: connect again and fetch one.
+    anyhow::ensure!(change.u != 1, "Bybit reset the order book");
+    Ok(Some(MultiMarketMessage::Orderbook(full_board(change, time))))
+}
+
+impl rbot_market::BoardFeed for BybitBoardFeed {
+    const POLICY: rbot_lib::common::DepthPolicy = rbot_lib::common::DepthPolicy::InclusiveRange;
+    const NAME: &'static str = "orderbook.full, full book of 10000 or more levels a side";
+    /// Futures send up to 30000, but those far from the price come and go between two replies.
+    const PROMISED_LEVELS: usize = FULL_BOARD_DEPTH;
+
+    async fn connect(server: &ExchangeConfig, config: &MarketConfig) -> anyhow::Result<Self> {
+        let mut ws = BybitPublicWsClient::with_board(server, config, "full").await;
+        ws.connect().await?;
+        Ok(Self(ws))
+    }
+
+    async fn events<'a>(&'a mut self) -> impl Stream<Item = Result<MultiMarketMessage, String>> + 'a {
+        self.0.ws.events(parse_full_event)
+    }
+
+    async fn full_book(server: &ExchangeConfig, config: &MarketConfig) -> anyhow::Result<rbot_lib::common::BoardTransfer> {
+        crate::rest::BybitRestApi::full_board(server, config).await
+    }
+}
+
+#[cfg(test)]
+mod capture_tests {
+    use super::*;
+    use rust_decimal_macros::dec;
+
+    #[test]
+    fn full_board_and_its_changes() -> anyhow::Result<()> {
+        let body = r#"{"s":"BTCUSDT","b":[["100","1"],["99.5","2"]],"a":[["101","3"]],"ts":1700000000005,"u":7,"seq":70,"cts":1700000000001}"#;
+        let full = parse_full_board(serde_json::from_str(body)?)?;
+        assert!(full.snapshot && full.bids_complete && full.asks_complete);
+        assert_eq!((full.last_update_id, full.last_update_time), (7, 1_700_000_000_001_000));
+        assert_eq!((full.bids.len(), full.asks[0].price), (2, dec!(101)));
+
+        let event = |u: u64| format!(r#"{{"topic":"orderbook.full.BTCUSDT","ts":1700000000205,"type":"delta","data":{{"s":"BTCUSDT","b":[["100","0"]],"a":[],"u":{u},"seq":71}},"cts":1700000000201}}"#);
+        let Some(MultiMarketMessage::Orderbook(change)) = parse_full_event(&event(8))? else { panic!("expected a book") };
+        assert!(!change.snapshot);
+        // A lost update must show: the range of a change is its own ID.
+        assert_eq!((change.first_update_id, change.last_update_id, change.last_update_time), (8, 8, 1_700_000_000_201_000));
+        assert_eq!(change.bids[0].size, dec!(0));
+        assert!(parse_full_event(&event(1)).is_err(), "a reset is not a change of the book");
+
+        let trade = r#"{"topic":"publicTrade.BTCUSDT","type":"snapshot","ts":1700000000206,"data":[{"T":1700000000205,"s":"BTCUSDT","S":"Buy","v":"0.001","p":"101","L":"PlusTick","i":"x","BT":false}]}"#;
+        assert!(matches!(parse_full_event(trade)?, Some(MultiMarketMessage::Trade(t)) if t[0].price == dec!(101)));
+        Ok(())
+    }
 }

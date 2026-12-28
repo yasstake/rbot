@@ -236,6 +236,31 @@ fn capabilities_binance_subscription() {
     .is_err());
 }
 
+/// The largest book of `/api/v3/depth` and its changes, for captures.
+pub struct BinanceBoardFeed(BinancePublicWsClient);
+
+const CAPTURE_DEPTH: usize = 7500;
+
+impl rbot_market::BoardFeed for BinanceBoardFeed {
+    const POLICY: rbot_lib::common::DepthPolicy = rbot_lib::common::DepthPolicy::InclusiveRange;
+    const NAME: &'static str = "depth@100ms, full book of up to 7500 levels a side";
+    const FULL_BOOK_HAS_TIME: bool = false;
+
+    async fn connect(server: &ExchangeConfig, config: &MarketConfig) -> anyhow::Result<Self> {
+        let mut ws = BinancePublicWsClient::new(server, config).await;
+        ws.connect().await?;
+        Ok(Self(ws))
+    }
+
+    async fn events<'a>(&'a mut self) -> impl Stream<Item = Result<MultiMarketMessage, String>> + 'a {
+        self.0.open_stream().await
+    }
+
+    async fn full_book(server: &ExchangeConfig, config: &MarketConfig) -> anyhow::Result<rbot_lib::common::BoardTransfer> {
+        crate::BinanceRestApi::new(server).board(config, CAPTURE_DEPTH).await
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

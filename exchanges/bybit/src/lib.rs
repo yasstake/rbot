@@ -7,6 +7,8 @@ mod market;
 mod message;
 mod rest;
 mod ws;
+
+pub use ws::BybitBoardFeed;
 mod archive_test;
 
 pub use config::*;

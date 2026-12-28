@@ -78,6 +78,12 @@ rbot_market::python_exchange! { Binance,
         Ok(BinanceMarket::new(&self.server_config, &config))
     }
 
+    /// Record the public order book into `folder`. Not public: for the `rbot-ai` commands.
+    #[pyo3(signature = (symbol, folder, seconds, note=None))]
+    fn _capture_board(&self, py: Python, symbol: &str, folder: std::path::PathBuf, seconds: u64, note: Option<String>) -> anyhow::Result<String> {
+        rbot_market::run_capture::<crate::BinanceBoardFeed>(py, &self.api, symbol, &folder, seconds, note)
+    }
+
     pub fn __str__(&self) -> String {
         format!(
             "{{production: {}, enable_order: {}, server_config: {:?} }}",

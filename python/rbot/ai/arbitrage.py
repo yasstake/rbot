@@ -6,7 +6,7 @@ from typing import Any, Dict, List
 import re
 
 from rbot import MarketCatalog, Runner
-from .history import get_data_coverage, interval, periods, ticks
+from .history import get_data_coverage, interval, notes_holdout, periods, ticks
 
 ENGINE = "two_venue_spread_v1"
 MINUTE = 60_000000
@@ -258,6 +258,7 @@ def replay(plan, markets, expected):
     return results
 
 
+@notes_holdout
 def analyze_spread(legs: List[Dict[str, str]], start: str, end: str, from_us: int, to_us: int,
                    bucket_us: int = 60000000, quote_rate: str = "1",
                    max_price_age_us: int = 5000000) -> Dict[str, Any]:
@@ -290,6 +291,7 @@ def analyze_spread(legs: List[Dict[str, str]], start: str, end: str, from_us: in
 
     rate = float(quote_rate)
     last = {}
+    used_from = dict.fromkeys(NAMES, from_us)
     rows = {}
     for t, name, price, trade_id in merge(*(tape(n, leg) for n, leg in zip(NAMES, legs)),
                                           key=lambda r: r[:2]):
@@ -304,6 +306,7 @@ def analyze_spread(legs: List[Dict[str, str]], start: str, end: str, from_us: in
         if len(last) < 2 or any(t-x[0] > max_price_age_us for x in last.values()):
             continue
         ratio = last["a"][1]/(last["b"][1]*rate)
+        used_from = {n: min(used_from[n], last[n][0]) for n in NAMES}
         point = dict(ratio=ratio, timestamp_us=t, trade_ids={n: last[n][2] for n in NAMES})
         row["samples"] += 1
         row["total"] += ratio
@@ -320,4 +323,5 @@ def analyze_spread(legs: List[Dict[str, str]], start: str, end: str, from_us: in
             row[key] = dict(row[key], ratio=str(row[key]["ratio"])) if key in row else None
         items.append(row)
     return dict(schema_version=1, legs=legs, quote_rate=quote_rate,
-                max_price_age_us=max_price_age_us, items=items)
+                max_price_age_us=max_price_age_us, items=items,
+                _used_from=[used_from[n] for n in NAMES])  # notes_holdout takes it out

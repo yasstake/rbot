@@ -113,6 +113,14 @@ impl BybitRestApi {
             server_config: server_config.clone(),
         }
     }
+
+    /// Up to `FULL_BOARD_DEPTH` levels a side. `orderbook.full` continues from its update ID.
+    /// https://bybit-exchange.github.io/docs/v5/market/full-ob
+    pub(crate) async fn full_board(server: &ExchangeConfig, config: &MarketConfig) -> anyhow::Result<BoardTransfer> {
+        let params = format!("category={}&symbol={}", config.trade_category, config.trade_symbol);
+        let reply = Self::get(server, "/v5/market/full_orderbook", &params).await?;
+        crate::ws::parse_full_board(reply.body)
+    }
 }
 
 impl RestApi for BybitRestApi {
