@@ -292,6 +292,8 @@ class Boards(unittest.TestCase):
         self.assertIn("wait for their yes. Never record, keep or delete on your own", listed["next_step"])
         # cmd.exe knows no single quotes. Its programs split the line as list2cmdline joins it.
         self.assertEqual(boards._record_command("nt"), subprocess.list2cmdline(shlex.split(command)))
+        self.assertIn("cmd.exe", boards._next_step("nt"))
+        self.assertNotIn("cmd.exe", boards._next_step("posix"))
         done = run("analyze_board", '{"capture_id":"b"}')
         self.assertIn("UNKNOWN_CAPTURE: call list_board_captures", done.stderr)
         done = run("delete_board_captures", '{"capture_ids":["a"]}')

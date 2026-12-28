@@ -14,6 +14,12 @@
 rbot-ai capture_board '{"exchange":"bybit","symbol":"BTC/USDT:USDT","seconds":600,"note":"指標発表の前後"}'
 ```
 
+このページの例は macOS と Linux の書き方です。Windows ではコマンドプロンプト（cmd.exe）を使い、全体を `"` で囲んで、中の `"` を `\"` と書きます。PowerShell は引用符の扱いが違うので、このままでは動きません。
+
+```bat
+rbot-ai capture_board "{\"exchange\":\"bybit\",\"symbol\":\"BTC/USDT:USDT\",\"seconds\":600}"
+```
+
 - `seconds` は秒数です。省略すると600、上限は3600です。
 - `note` は後で見分けるためのメモです（省略可、500文字まで）。API キーなどの秘密情報は書かないでください。
 - 途中でやめるには Ctrl-C を押します。それまでの分は残ります。

@@ -45,6 +45,11 @@ def _record_command(system=os.name):
     return subprocess.list2cmdline(args) if system == "nt" else shlex.join(args)
 
 
+def _next_step(system=os.name):
+    windows = " It is for the Command Prompt (cmd.exe); PowerShell needs other quotes."
+    return NEXT_STEP + (windows if system == "nt" else "")
+
+
 def _root():
     return Path(get_data_root()) / "CAPTURES" / "board"
 
@@ -254,7 +259,7 @@ def list_board_captures(offset: int = 0, limit: int = 50) -> Dict[str, Any]:
     agree to a new recording, and only live: past order books cannot be fetched."""
     rows = _captures()
     return dict(page(rows, offset, limit), total_bytes=sum(row["bytes"] for row in rows), folder=str(_root()),
-                next_step=NEXT_STEP, suggested_commands=[_record_command()])
+                next_step=_next_step(), suggested_commands=[_record_command()])
 
 
 def keep_board_capture(capture_id: str) -> Dict[str, Any]:
