@@ -133,8 +133,27 @@ def check_holdout(text: str) -> Optional[int]:
 
 def held_back(markets: List[str], start: Optional[int], end: Optional[int]) -> Optional[int]:
     """`check_holdout` for data that is not replayed by a recorded run. None if the times are not known."""
+    limits = []
+    for name, plan in _locked(markets):
+        if (_study.get() or ())[:2] == (name, True):
+            continue
+        if start is None or end is None:
+            raise ValueError("study '%s' holds back data of this market, and the days that this back test would replay "
+                             "could not be read. Pass start_time and end_time" % name)
+        if end <= plan["holdout_from"]:
+            limits.append(plan["holdout_from"])
+        elif start < plan["end"]:
+            raise ValueError(
+                "study '%s' holds back %s to %s of this market to check its final candidate. Set end_time before "
+                "that, use Study.final for the check, or give the data up with rbot.study.release('%s')"
+                % (name, day(plan["holdout_from"]), day(plan["end"] - 1), name))
+    return min(limits, default=None)
+
+
+def _locked(markets):
+    """Name and plan of the studies that hold back data of any of these markets."""
     if not path().exists():
-        return None
+        return []
     try:
         with _open() as db:
             studies = db.execute("SELECT name, plan FROM studies WHERE holdout='locked'").fetchall() \
@@ -144,22 +163,25 @@ def held_back(markets: List[str], start: Optional[int], end: Optional[int]) -> O
             "cannot tell whether a study holds back this data, because %s cannot be read (%s). Try again if another "
             "process is using it. If it is damaged, restore it, or move it away to start a new history without the "
             "studies in it" % (path(), error)) from error
-    limits = []
-    for row in studies:
-        plan = json.loads(row["plan"])
-        if not set(plan["markets"]) & set(markets) or (_study.get() or ())[:2] == (row["name"], True):
-            continue
-        if start is None or end is None:
-            raise ValueError("study '%s' holds back data of this market, and the days that this back test would replay "
-                             "could not be read. Pass start_time and end_time" % row["name"])
-        if end <= plan["holdout_from"]:
-            limits.append(plan["holdout_from"])
-        elif start < plan["end"]:
-            raise ValueError(
-                "study '%s' holds back %s to %s of this market to check its final candidate. Set end_time before "
-                "that, use Study.final for the check, or give the data up with rbot.study.release('%s')"
-                % (row["name"], day(plan["holdout_from"]), day(plan["end"] - 1), row["name"]))
-    return min(limits, default=None)
+    plans = [(row["name"], json.loads(row["plan"])) for row in studies]
+    return [(name, plan) for name, plan in plans if set(plan["markets"]) & set(markets)]
+
+
+def holdout_notes(markets: List[str], start: int, end: int) -> List[Dict[str, str]]:
+    """For tools that only read data: what a study holds back between two times. Never an error."""
+    try:
+        found = [(name, plan) for name, plan in _locked(markets) if start < plan["end"] and end > plan["holdout_from"]]
+    except RuntimeError:
+        return [dict(message="Cannot tell whether a study holds back these days, because the run history (runs.sqlite) "
+                             "cannot be read. Tell the user.")]
+    notes = []
+    for name, plan in found:
+        first, last = day(plan["holdout_from"]), day(plan["end"] - 1)
+        notes.append(dict(study=name, start=first, end=last, message=(
+            "The requested period includes days from %s to %s, which study '%s' holds back for its final check. Tell the "
+            "user. Do not use these days to choose or change a strategy: ask for days before %s instead."
+            % (first, last, name, first))))
+    return notes
 
 
 def start(text: str) -> None:

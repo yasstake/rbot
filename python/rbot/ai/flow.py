@@ -4,7 +4,7 @@ from decimal import Decimal, InvalidOperation
 from itertools import islice
 from typing import Optional
 
-from .history import interval, ticks
+from .history import interval, notes_holdout, ticks
 
 
 def events(symbol, start, end, dataset_id, from_us, to_us, after_id=None, exchange="binance"):
@@ -27,6 +27,7 @@ def events(symbol, start, end, dataset_id, from_us, to_us, after_id=None, exchan
         raise ValueError("INVALID_CURSOR")
 
 
+@notes_holdout
 def get_ticks(symbol: str, start: str, end: str, dataset_id: str, from_us: int, to_us: int,
               after_id: Optional[str] = None, limit: int = 50, side: Optional[str] = None,
               min_size: str = "0", exchange: str = "binance") -> Dict[str, Any]:
@@ -44,6 +45,7 @@ def get_ticks(symbol: str, start: str, end: str, dataset_id: str, from_us: int, 
                 items=rows[:limit], next_after_id=rows[limit-1]["trade_id"] if len(rows)>limit else None)
 
 
+@notes_holdout
 def analyze_tick_flow(symbol: str, start: str, end: str, dataset_id: str,
                       from_us: int, to_us: int, bucket_us: int = 1000000, exchange: str = "binance") -> Dict[str, Any]:
     """Aggregate every print into up to 200 windows from from_us. Signed volume is
@@ -83,6 +85,7 @@ def analyze_tick_flow(symbol: str, start: str, end: str, dataset_id: str,
                 volume_unit=symbol.split("/")[0], items=rows)
 
 
+@notes_holdout
 def get_tick_bars(symbol: str, start: str, end: str, dataset_id: str, from_us: int,
                   to_us: int, ticks_per_bar: int = 100, after_id: Optional[str] = None,
                   limit: int = 50, exchange: str = "binance") -> Dict[str, Any]:
@@ -94,6 +97,7 @@ def get_tick_bars(symbol: str, start: str, end: str, dataset_id: str, from_us: i
     return _activity_bars(stream, symbol, dataset_id, exchange, limit, count_target=ticks_per_bar)
 
 
+@notes_holdout
 def get_volume_bars(symbol: str, start: str, end: str, dataset_id: str, from_us: int,
                     to_us: int, volume: str, after_id: Optional[str] = None,
                     limit: int = 50, exchange: str = "binance") -> Dict[str, Any]:
@@ -141,6 +145,7 @@ def _activity_bars(stream, symbol, dataset_id, exchange, limit, count_target=Non
                 next_after_id=rows[-1]["last_id"] if next(stream, None) else None)
 
 
+@notes_holdout
 def get_trade_context(symbol: str, start: str, end: str, dataset_id: str,
                       trade_id: str, before: int = 10, after: int = 10, exchange: str = "binance") -> Dict[str, Any]:
     """Look up an actual exchange trade ID and nearby prints across UTC days.

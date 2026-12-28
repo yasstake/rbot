@@ -3,9 +3,10 @@ from decimal import Decimal, InvalidOperation
 from typing import Any, Dict, List, Optional
 import hashlib
 import re
+import warnings
 
 from . import page
-from .history import DAY, _dataset, _frames, _span, archive, exact
+from .history import DAY, _dataset, _frames, _span, archive, exact, notes_holdout
 
 GROUPS = ("time", "date", "hour", "weekday", "weekend", "side", "price_bin", "size_bin")
 # Offsets instead of a time zone database, which Windows lacks.
@@ -30,12 +31,15 @@ def scan_trades(symbol: str, start: str, end: str, dataset_id: Optional[str] = N
     Every file is checked against its index when this is called; the frame reads the files later,
     so do not change them in between. Pass the dataset_id of get_data_coverage to make sure that
     the data is the same as in an earlier analysis. Raises ValueError INCOMPLETE_DATA when a day is
-    missing or not verified, and STALE_DATASET when the data changed. Never downloads."""
+    missing or not verified, and STALE_DATASET when the data changed. Warns when a study holds back
+    some of these days. Never downloads."""
     import polars as pl
     from .history import get_data_coverage
     if dataset_id is None:
         dataset_id = get_data_coverage(symbol, start, end, exchange)["dataset_id"]
     info = _dataset(symbol, start, end, dataset_id, exchange)
+    for note in info.get("held_back_by_study", []):
+        warnings.warn(note["message"], stacklevel=2)
     folder, name = archive(symbol, exchange)
     frames = []
     for row in info["days"]:
@@ -68,6 +72,7 @@ def _text(value):
     return str(value) if isinstance(value, float) else value
 
 
+@notes_holdout
 def query_trades(symbol: str, start: str, end: str, dataset_id: str,
                  group_by: Optional[List[str]] = None, metrics: Optional[List[str]] = None,
                  from_us: Optional[int] = None, to_us: Optional[int] = None,

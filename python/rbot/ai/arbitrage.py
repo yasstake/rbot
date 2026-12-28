@@ -6,7 +6,7 @@ from typing import Any, Dict, List
 import re
 
 from rbot import MarketCatalog, Runner
-from .history import get_data_coverage, interval, periods, ticks
+from .history import get_data_coverage, interval, notes_holdout, periods, ticks
 
 ENGINE = "two_venue_spread_v1"
 MINUTE = 60_000000
@@ -258,6 +258,7 @@ def replay(plan, markets, expected):
     return results
 
 
+@notes_holdout
 def analyze_spread(legs: List[Dict[str, str]], start: str, end: str, from_us: int, to_us: int,
                    bucket_us: int = 60000000, quote_rate: str = "1",
                    max_price_age_us: int = 5000000) -> Dict[str, Any]:

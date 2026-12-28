@@ -19,7 +19,8 @@ EXAMPLES = {"single_market_backtest": "example_single.py", "multi_market_backtes
 IMPROVE_STRATEGY = [
     "Get the data ready (topic prepare_data) and agree with the user on the market, the idea and the period.",
     "Create one rbot.Study for the idea. Give most days to explore, and keep the latest weeks as holdout. "
-    "Never look at trades or bars of the holdout, not with the data tools either.",
+    "Never look at trades or bars of the holdout, not with the data tools either: call get_data_coverage for the "
+    "explore days alone and use that dataset_id. held_back_by_study in a result means that you asked for the holdout.",
     "Write the strategy as in topic single_market_backtest or multi_market_backtest. Keep every setting in "
     "agent.params, so that it is recorded. A minute without trades has no bar in session.ohlcv, so do not wait "
     "for a full number of bars. If a run has few fills, first check how often the strategy could decide.",
@@ -53,6 +54,14 @@ def _python():
     return dict(python_check=PYTHON_CHECK,
                 python_setup="If rbot is missing there: uv run --python 3.12 %s--with rbot==%s python your_bot.py"
                 % (source, version))
+
+
+def _exchanges():
+    """The names to import, so that an AI need not guess them."""
+    names = [name for name in ("Binance", "Bitbank", "Bybit", "Hyperliquid") if hasattr(rbot, name)]
+    return dict(classes={name.lower(): "rbot." + name for name in names},
+                open="exchange = rbot.Bitbank(production=True); market = exchange.open_market('BTC/JPY'). The same for "
+                     "every class, with a unified symbol.")
 
 
 def _includes_end_day():
@@ -155,12 +164,12 @@ def get_capabilities(topic: Optional[str] = None) -> Dict[str, Any]:
         return dict(**result, steps=PREPARE_DATA)
     if topic == "improve_strategy":
         study = getattr(rbot, "Study", None)
-        return dict(**result, **_python(), steps=IMPROVE_STRATEGY, reference=study and "\n\n".join(
+        return dict(**result, **_python(), exchanges=_exchanges(), steps=IMPROVE_STRATEGY, reference=study and "\n\n".join(
             (sys.modules[study.__module__].__doc__, study.__doc__, study.run.__doc__, study.final.__doc__)),
             example=_example(topic))
     result.update(results="In the returned sessions, and in list_runs with source runner. trace_order covers only "
                           "built-in strategies. For more than a few runs use topic improve_strategy.")
-    result.update(**_python(), signature=None, reference=None, example=None)
+    result.update(**_python(), exchanges=_exchanges(), signature=None, reference=None, example=None)
     if feature["available"]:
         name = feature["entry"].rsplit(".", 1)[1]
         method = getattr(Runner, name)

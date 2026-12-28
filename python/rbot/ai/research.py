@@ -13,7 +13,7 @@ from typing import Any, Dict, Optional
 
 from rbot import get_data_root, MarketCatalog, runs
 from . import VENUES, arbitrage, page
-from .history import get_data_coverage, periods, shift
+from .history import get_data_coverage, market_id, periods, shift
 
 ENGINE = "spot_breakout_v1"
 LIMITS = {"lookback": (1,168), "hold_hours": (1,168), "min_buy_pct": (0,100),
@@ -88,11 +88,9 @@ def evaluate_strategy_plan(plan: Dict[str, Any]) -> Dict[str, Any]:
     pair = plan["strategy"] == arbitrage.ENGINE
     # Before a saved result is returned, and here because the worker has a data root of its own.
     first,_,last = periods(plan)
-    configs = [json.loads(repr(MarketCatalog.market(leg.get("exchange","binance"),leg["symbol"])))
-               for leg in plan.get("legs",[plan])]
     try:
-        runs.held_back([runs.market_id(dict(exchange=c["exchange_name"],production=True,category=c["trade_category"],
-                                            symbol=c["unified_symbol"])) for c in configs],first,last)
+        runs.held_back([market_id(leg.get("exchange","binance"),leg["symbol"]) for leg in plan.get("legs",[plan])],
+                       first,last)
     except (ValueError,RuntimeError) as error:
         return dict(check,valid=False,errors=["HELD_BACK_BY_STUDY" if isinstance(error,ValueError)
                                               else "RUN_HISTORY_UNREADABLE"],reason=str(error),status="not_evaluated")
