@@ -1,6 +1,6 @@
 //! A synchronized book belongs to exactly one public socket connection.
 use anyhow::{anyhow, ensure, Context};
-use rbot_lib::common::{BoardTransfer, DepthPolicy, MultiMarketMessage, OrderBook, Trade};
+use rbot_lib::common::{BoardTransfer, DepthPolicy, DepthRange, MultiMarketMessage, OrderBook, Trade};
 use std::{
     future::Future,
     sync::{Arc, RwLock},
@@ -9,12 +9,24 @@ use tokio_stream::{Stream, StreamExt};
 
 const MAX_PENDING: usize = 4096;
 
+/// What an update did to the book.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DepthChange {
+    /// Older than the book.
+    Ignored,
+    /// The levels of the update were set.
+    Delta,
+    /// A full book took the place of the old one.
+    Replaced,
+}
+
 pub struct LiveDepth {
     book: Arc<RwLock<OrderBook>>,
     policy: DepthPolicy,
     trades: Vec<Trade>,
     whole_id: u64,
     retained: Vec<BoardTransfer>,
+    range: Option<DepthRange>,
 }
 
 impl Drop for LiveDepth {
@@ -33,7 +45,13 @@ impl LiveDepth {
             trades: Vec::new(),
             whole_id: 0,
             retained: Vec::new(),
+            range: None,
         }
+    }
+
+    /// How far the last full book of the exchange reached.
+    pub fn range(&self) -> Option<DepthRange> {
+        self.range
     }
 
     pub(crate) fn production(&self) -> Option<bool> {
@@ -44,10 +62,20 @@ impl LiveDepth {
         std::mem::take(&mut self.trades)
     }
 
-    pub fn apply(&mut self, update: BoardTransfer) -> anyhow::Result<()> {
+    pub fn apply(&mut self, update: BoardTransfer) -> anyhow::Result<DepthChange> {
         let book = self.book.read().unwrap();
         if self.policy != DepthPolicy::BufferedSnapshot {
-            return book.apply_depth(self.policy, &update);
+            let old = !update.snapshot
+                && book.depth_update_id().is_some_and(|id| update.last_update_id <= id);
+            book.apply_depth(self.policy, &update)?;
+            return Ok(if update.snapshot {
+                self.range = Some(DepthRange::of(&update));
+                DepthChange::Replaced
+            } else if old {
+                DepthChange::Ignored
+            } else {
+                DepthChange::Delta
+            });
         }
         let id = update.last_update_id;
         if id == 0 {
@@ -56,11 +84,13 @@ impl LiveDepth {
         }
         if update.snapshot {
             if id <= self.whole_id {
-                return Ok(());
+                return Ok(DepthChange::Ignored);
             }
             self.retained.retain(|d| d.last_update_id > id);
             book.install_depth(self.policy, &update, &self.retained)?;
             self.whole_id = id;
+            self.range = Some(DepthRange::of(&update));
+            return Ok(DepthChange::Replaced);
         } else if id
             > self
                 .retained
@@ -75,8 +105,9 @@ impl LiveDepth {
                 book.apply_depth(self.policy, &update)?;
             }
             self.retained.push(update);
+            return Ok(DepthChange::Delta);
         }
-        Ok(())
+        Ok(DepthChange::Ignored)
     }
 
     fn collect(
@@ -131,6 +162,7 @@ impl LiveDepth {
             }
         };
         if self.policy == DepthPolicy::StreamSnapshot {
+            self.range = Some(DepthRange::of(&first));
             return self
                 .book
                 .read()
@@ -169,6 +201,7 @@ impl LiveDepth {
                 "invalid REST depth snapshot"
             );
             if snapshot.last_update_id >= min_id {
+                self.range = Some(DepthRange::of(&snapshot));
                 return self
                     .book
                     .read()

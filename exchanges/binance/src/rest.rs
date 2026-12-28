@@ -31,6 +31,22 @@ impl BinanceRestApi {
             server_config: server_config.clone(),
         }
     }
+
+    pub(crate) async fn board(&self, config: &MarketConfig, limit: usize) -> anyhow::Result<BoardTransfer> {
+        let path = "/api/v3/depth";
+        let params = format!("symbol={}&limit={limit}", config.trade_symbol);
+
+        let message = self
+            .get(path, &params)
+            .await
+            .with_context(|| "get_board_snapshot error".to_string())?;
+
+        let board: BinanceRestBoard = serde_json::from_value(message)?;
+        let mut board: BoardTransfer = board.into();
+        board.bids_complete = board.bids.len() < limit;
+        board.asks_complete = board.asks.len() < limit;
+        Ok(board)
+    }
 }
 
 impl RestApi for BinanceRestApi {
@@ -51,17 +67,7 @@ impl RestApi for BinanceRestApi {
     }
 
     async fn send_get_board_snapshot(&self, _: RestDispatch, config: &MarketConfig) -> anyhow::Result<BoardTransfer> {
-        let path = "/api/v3/depth";
-        let params = format!("symbol={}&limit=1000", config.trade_symbol);
-
-        let message = self
-            .get(path, &params)
-            .await
-            .with_context(|| "get_board_snapshot error".to_string())?;
-
-        let board: BinanceRestBoard = serde_json::from_value(message)?;
-
-        Ok(board.into())
+        self.board(config, crate::BINANCE_BOARD_DEPTH as usize).await
     }
 
     /// https://binance-docs.github.io/apidocs/spot/en/#recent-trades-list

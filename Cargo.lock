@@ -5665,10 +5665,13 @@ dependencies = [
  "log",
  "pyo3",
  "pyo3-polars",
+ "rbot_blockon",
  "rbot_lib",
  "rust_decimal",
  "rust_decimal_macros",
  "serde",
+ "serde_json",
+ "tempfile",
  "tokio",
  "tokio-stream",
 ]

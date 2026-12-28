@@ -42,6 +42,8 @@ impl From<HyperliquidBook> for BoardTransfer {
             // Each push replaces the book. The block time orders them.
             first_update_id: book.time,
             last_update_id: book.time,
+            bids_complete: book.levels.0.len() < crate::HYPERLIQUID_BOARD_DEPTH as usize,
+            asks_complete: book.levels.1.len() < crate::HYPERLIQUID_BOARD_DEPTH as usize,
             bids: book.levels.0.iter().map(level).collect(),
             asks: book.levels.1.iter().map(level).collect(),
             snapshot: true,

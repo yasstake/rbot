@@ -390,3 +390,31 @@ mod quiet_pair_test {
         assert!(timeout(Duration::from_millis(500), ws.connect()).await.is_err());
     }
 }
+
+/// The same feed as the market's, for captures. Bitbank has no deeper one.
+pub struct BitbankBoardFeed(BitbankPublicWsClient);
+
+impl rbot_market::BoardFeed for BitbankBoardFeed {
+    const POLICY: rbot_lib::common::DepthPolicy = rbot_lib::common::DepthPolicy::BufferedSnapshot;
+    const NAME: &'static str = "depth_whole (about 200 levels a side) and depth_diff";
+
+    async fn connect(server: &ExchangeConfig, config: &MarketConfig) -> anyhow::Result<Self> {
+        let mut ws = BitbankPublicWsClient::new(server, config).await;
+        ws.connect().await?;
+        Ok(Self(ws))
+    }
+
+    async fn events<'a>(&'a mut self) -> impl Stream<Item = Result<MultiMarketMessage, String>> + 'a {
+        self.0.open_stream().await
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn the_whole_book_tells_which_side_is_complete() {
+    let text = r#"["message",{"room_name":"depth_whole_mona_jpy","message":{"data":{"bids":[["99","1"]],"asks":[["105","1"]],"asks_over":"1002596.8537","bids_under":"0.0000","asks_under":"0","bids_over":"0","ask_market":"0","bid_market":"0","timestamp":1570080270100,"sequenceId":"124"}}}]"#;
+    let Ok(MultiMarketMessage::Orderbook(book)) = parse_public_event(&["depth_whole_mona_jpy".to_string()], text) else {
+        panic!("expected a book")
+    };
+    assert!(book.bids_complete && !book.asks_complete);
+}

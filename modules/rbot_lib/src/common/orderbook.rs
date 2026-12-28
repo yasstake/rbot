@@ -157,6 +157,30 @@ pub struct BoardTransfer {
     pub bids: Vec<BoardItem>,
     pub asks: Vec<BoardItem>,
     pub snapshot: bool,
+    /// The snapshot holds every order of the side, not only the best levels.
+    /// Known only where the book is received, so it is not sent to other processes.
+    #[serde(skip)]
+    pub bids_complete: bool,
+    #[serde(skip)]
+    pub asks_complete: bool,
+}
+
+/// How far a full book from the exchange reaches: the farthest price of each side.
+/// None: the whole side is known. Levels beyond the price can be missing, even
+/// when later changes add some of them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DepthRange {
+    pub bid: Option<Decimal>,
+    pub ask: Option<Decimal>,
+}
+
+impl DepthRange {
+    pub fn of(book: &BoardTransfer) -> Self {
+        Self {
+            bid: if book.bids_complete { None } else { book.bids.iter().map(|l| l.price).min() },
+            ask: if book.asks_complete { None } else { book.asks.iter().map(|l| l.price).max() },
+        }
+    }
 }
 
 impl Default for BoardTransfer {
@@ -174,6 +198,8 @@ impl BoardTransfer {
             bids: vec![],
             asks: vec![],
             snapshot: false,
+            bids_complete: false,
+            asks_complete: false,
         }
     }
 
@@ -184,7 +210,8 @@ impl BoardTransfer {
             last_update_id: order_book.last_update_id,
             bids: order_book.bids.get(),
             asks: order_book.asks.get(),
-            snapshot: true
+            snapshot: true,
+            ..Self::new()
         }
     }
 
@@ -473,6 +500,19 @@ impl OrderBook {
         }
     }
 
+    /// A book of all levels that only its owner sees. `new` puts the book in the
+    /// list that `session.board` reads, in place of the one a bot may be using.
+    pub fn unregistered(config: &MarketConfig, production: bool) -> Self {
+        let mut raw = OrderBookRaw::new(0);
+        raw.production = Some(production);
+        OrderBook {
+            exchage: config.exchange_name.clone(),
+            category: config.trade_category.clone(),
+            symbol: config.trade_symbol.clone(),
+            board: Arc::new(Mutex::new(raw)),
+        }
+    }
+
     /// Main net or test net, if known.
     pub fn production(&self) -> Option<bool> {
         self.board.lock().unwrap().production
@@ -739,7 +779,8 @@ mod board_test {
                     size: dec![0.01],
                 },
             ],
-            snapshot: true
+            snapshot: true,
+            ..Default::default()
         };
 
         b.update(&board_transfer);

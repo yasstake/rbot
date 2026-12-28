@@ -112,6 +112,24 @@ impl WebSocketClient for HyperliquidPublicWsClient {
     }
 }
 
+/// The same feed as the market's, for captures. Hyperliquid has no deeper one.
+pub struct HyperliquidBoardFeed(HyperliquidPublicWsClient);
+
+impl rbot_market::BoardFeed for HyperliquidBoardFeed {
+    const POLICY: rbot_lib::common::DepthPolicy = rbot_lib::common::DepthPolicy::StreamSnapshot;
+    const NAME: &'static str = "l2Book, up to 20 levels a side";
+
+    async fn connect(server: &ExchangeConfig, config: &MarketConfig) -> anyhow::Result<Self> {
+        let mut ws = HyperliquidPublicWsClient::new(server, config).await;
+        ws.connect().await?;
+        Ok(Self(ws))
+    }
+
+    async fn events<'a>(&'a mut self) -> impl Stream<Item = Result<MultiMarketMessage, String>> + 'a {
+        self.0.open_stream().await
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

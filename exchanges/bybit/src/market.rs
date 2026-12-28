@@ -91,6 +91,11 @@ rbot_market::python_exchange! { Bybit,
         Ok(BybitMarket::new(&self.server_config, &config))
     }
 
+    /// Record the public order book into `folder`. Not public: for the `rbot-ai` commands.
+    fn _capture_board(&self, py: Python, symbol: &str, folder: std::path::PathBuf, seconds: u64) -> anyhow::Result<String> {
+        rbot_market::run_capture::<crate::BybitBoardFeed>(py, &self.api, symbol, &folder, seconds)
+    }
+
     pub fn __str__(&self) -> String {
         format!(
             "{{production: {}, enable_order: {}, server_config: {:?} }}",
