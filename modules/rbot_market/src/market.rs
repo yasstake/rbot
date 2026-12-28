@@ -53,6 +53,8 @@ use rbot_lib::{
 
 macro_rules! check_if_enable_order {
     ($s: expr) => {
+        // First, because the message below tells how to allow orders.
+        rbot_lib::common::refuse_if_public_only("order")?;
         if !$s.get_enable_order_feature() {
             log::error!("Order feature is disabled.");
             return Err(anyhow!("Order feature is disabled, you can enable exchange property 'enable_order_with_my_own_risk' to True"));

@@ -977,8 +977,11 @@ class RunsTest(unittest.TestCase):
             self.assertIn(b"Hokkaido-1", saved)
             self.assertNotIn(b"AKfile", saved)
             self.assertEqual(runs.list_runs()[0]["note"], "with *** and ***")
-            with patch.dict(os.environ, RBOT_PUBLIC_ONLY="1"):  # promises never to read the keys
-                self.assertEqual(rbot.mask_secrets(fake), fake)
+            # Promises never to read the keys. This holds for the whole process, so ask another one.
+            code = "import rbot, sys; print(rbot.mask_secrets(sys.argv[1]))"
+            shown = subprocess.run([sys.executable, "-I", "-c", code, fake], env=dict(os.environ, RBOT_PUBLIC_ONLY="1"),
+                                   capture_output=True, text=True, check=True).stdout
+            self.assertEqual(shown.strip(), fake)
 
     def test_a_killed_run_keeps_its_place_until_it_is_cleared(self):
         s = self.new_study()

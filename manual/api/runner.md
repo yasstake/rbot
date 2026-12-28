@@ -97,7 +97,7 @@ real_run(*, exchange, market, agent, log_memory=False, execute_time=0, verbose=F
 
 > **実際の注文を出し、実際のお金が動きます。** 先に `back_test` と `dry_run` で確かめ、[実取引を始める前に](../07-real-run.md)を読んでください。実際の取引所での注文の成立と取消は、まだ検証していません。
 
-引数は `dry_run` と同じです。API キーが必要で、`exchange.enable_order_with_my_own_risk = True` にするまで注文は拒否されます。
+引数は `dry_run` と同じです。API キーが必要で、`exchange.enable_order_with_my_own_risk = True` にするまで注文は拒否されます。環境変数 [`RBOT_PUBLIC_ONLY`](../configuration.md#実注文を禁止する) を設定したプロセスでは、始める前に `RuntimeError` になります。
 
 ## start_proxy
 
