@@ -515,6 +515,103 @@ class Local(unittest.TestCase):
             with self.assertRaises(ValueError):
                 get_volume_bars(**query, volume=invalid)
 
+    def test_data_tools_tell_what_a_study_holds_back(self):
+        import warnings
+        from rbot import runs, study
+        from rbot.ai import scan_trades
+        from rbot.ai.arbitrage import analyze_spread
+        from rbot.ai.flow import get_ticks, get_tick_bars, get_volume_bars, get_trade_context, analyze_tick_flow
+        from rbot.ai.history import get_ohlc, get_ohlcvv
+        from rbot.ai.query import query_trades
+        first, stop = interval(DATES["start"], DATES["end"])
+        held = first+DAY
+        def tools(begin, until, trade):
+            window = dict(self.query, from_us=begin, to_us=until)
+            return {
+                "get_ohlc": lambda: get_ohlc(**window, interval_us=3600_000000),
+                "get_ohlcvv": lambda: get_ohlcvv(**window, interval_us=3600_000000),
+                "query_trades": lambda: query_trades(**window),
+                "get_ticks": lambda: get_ticks(**window), "get_tick_bars": lambda: get_tick_bars(**window),
+                "get_volume_bars": lambda: get_volume_bars(**window, volume="2"),
+                "analyze_tick_flow": lambda: analyze_tick_flow(**window, bucket_us=3600_000000),
+                "get_trade_context": lambda: get_trade_context(**self.query, trade_id=trade, before=1, after=1)}
+        before, inside = tools(first, held, "10"), tools(held, stop, "60")
+        whole = {"get_data_coverage": lambda: get_data_coverage(**DATES), "get_ohlcv": lambda: get_ohlcv(**self.query),
+                 "analyze_market": lambda: analyze_market(**self.query)}
+        every = {**inside, **whole}
+        plain = {name: call() for name, call in every.items()}
+        self.assertFalse(runs.path().exists())  # looking does not create the history
+        with runs._open(write=True) as db:
+            db.execute("INSERT INTO studies VALUES('s','',?,'locked',NULL)", (json.dumps(dict(
+                markets=["BINANCE:spot:"+DATES["symbol"]], holdout_from=held, end=stop)),))
+        for name, call in every.items():
+            result = call()
+            notes = result.pop("held_back_by_study")
+            self.assertEqual(result, plain[name], name)  # still answered, and the dataset_id is the same
+            self.assertEqual([(n["study"], n["start"], n["end"]) for n in notes], [("s", "2025-01-04", "2025-01-04")])
+            self.assertIn("Tell the user", notes[0]["message"])
+        for name, call in before.items():
+            self.assertNotIn("held_back_by_study", call(), name)
+        self.assertNotIn("held_back_by_study", get_data_coverage(**dict(DATES, end=DATES["start"])))
+        with self.assertWarnsRegex(UserWarning, "'s' holds back"):
+            scan_trades(**DATES)
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            scan_trades(**dict(DATES, end=DATES["start"]))
+
+        # Another market of the same study, in the second leg.
+        folder, name = archive("BTC/USDT:USDT", "bybit")
+        folder.mkdir(parents=True)
+        for day in range(2):
+            pq.write_table(pa.table(dict(timestamp=[first+day*DAY], order_side=["Buy"], price=[100.], size=[1.],
+                                         id=["b%d" % day])), folder/f"{name}-2025010{3+day}.parquet")
+        dates = dict(start=DATES["start"], end=DATES["end"])
+        other = index_history(symbol="BTC/USDT:USDT", exchange="bybit", **dates)["dataset_id"]
+        legs = [dict(exchange="binance", symbol=DATES["symbol"], dataset_id=self.query["dataset_id"]),
+                dict(exchange="bybit", symbol="BTC/USDT:USDT", dataset_id=other)]
+        with runs._open(write=True) as db:
+            db.execute("UPDATE studies SET plan=json_set(plan,'$.markets',json('[\"BYBIT:linear:BTC/USDT:USDT\"]'))")
+        self.assertIn("held_back_by_study", analyze_spread(legs, **dates, from_us=held, to_us=stop, bucket_us=DAY))
+        self.assertNotIn("held_back_by_study", analyze_spread(legs, **dates, from_us=first, to_us=held, bucket_us=DAY))
+        self.assertNotIn("held_back_by_study", get_data_coverage(**DATES))
+        # A price from before the window counts, but only if it was used and in the market it is from.
+        for market, noted in (("BINANCE:spot:"+DATES["symbol"], True), ("BYBIT:linear:BTC/USDT:USDT", False)):
+            with runs._open(write=True) as db:
+                db.execute("UPDATE studies SET plan=?", (json.dumps(dict(markets=[market], holdout_from=first, end=held)),))
+            for age, used in ((2*3600_000000, noted), (1, False)):
+                result = analyze_spread(legs, **dates, from_us=held, to_us=held+1, max_price_age_us=age)
+                self.assertEqual("held_back_by_study" in result, used, (market, age))
+                self.assertEqual(result["items"][0]["samples"] > 0, age > 1)
+                self.assertFalse([key for key in result if key.startswith("_")])
+
+        # A plan that cannot be read may be of any market: tools go on, back tests stop.
+        with runs._open(write=True) as db:
+            good = db.execute("SELECT plan FROM studies").fetchone()[0]
+        for broken in ("{", "[]", "{}", json.dumps(dict(markets="x", holdout_from=1, end=2)),
+                       json.dumps(dict(markets=[], holdout_from="1", end=2)), None):
+            with runs._open(write=True) as db:
+                db.execute("UPDATE studies SET plan=?", (broken,))
+            result = get_ohlcv(**self.query)
+            self.assertEqual(result["items"], plain["get_ohlcv"]["items"])
+            self.assertIn("Cannot tell", result["held_back_by_study"][0]["message"])
+            with self.assertRaisesRegex(RuntimeError, "cannot tell whether a study"):
+                runs.held_back(["BINANCE:spot:"+DATES["symbol"]], first, stop)
+        with runs._open(write=True) as db:
+            db.execute("UPDATE studies SET plan=?", (good,))
+
+        study.release("s")
+        self.assertNotIn("held_back_by_study", get_data_coverage(**dates, symbol="BTC/USDT:USDT", exchange="bybit"))
+        runs.path().write_bytes(b"not a database" * 100)
+        result = get_ohlcv(**self.query)
+        self.assertEqual(result["items"], plain["get_ohlcv"]["items"])
+        self.assertIn("Cannot tell", result["held_back_by_study"][0]["message"])
+        self.assertNotIn(self.tmp.name, json.dumps(result))
+
+    def test_a_dataset_id_fits_one_period(self):
+        from rbot.ai import _public_tool
+        with self.assertRaisesRegex(ValueError, "STALE_DATASET: .*exact start and end"):
+            _public_tool(get_ohlcv)(**dict(self.query, end=DATES["start"]))
+
     def test_ticks(self):
         from rbot.ai.flow import get_ticks, get_tick_bars, analyze_tick_flow
         first, _ = interval(DATES["start"], DATES["end"])
@@ -877,8 +974,15 @@ class Local(unittest.TestCase):
             self.assertIn("after fees", body["reference"])
             self.assertIn("list_runs", body["results"])
             compile(body["example"], topic, "exec")
+            self.assertIn("rbot.Bitbank", body["exchanges"]["classes"].values())
             self.assertNotIn(os.path.expanduser("~"), json.dumps(body))
         self.assertIn("suggested_commands", " ".join(pages["prepare_data"]["steps"]))
+        exchanges = pages["improve_strategy"]["exchanges"]
+        for name, entry in exchanges["classes"].items():
+            self.assertEqual(getattr(rbot, entry.split(".")[1]).__name__.lower(), name)
+        scope = dict(rbot=rbot)
+        exec(exchanges["open"].split(". The same")[0], scope)
+        self.assertEqual(scope["market"].config.unified_symbol, "BTC/JPY")
         with self.assertRaisesRegex(ValueError, "UNKNOWN_TOPIC"):
             get_capabilities("x")
         with mock.patch.dict(os.environ, RBOT_AI_EVALUATE="1"):

@@ -137,6 +137,6 @@ AI には `get_capabilities` の `improve_strategy` がこの手順を伝える�
 
 MCP では `get_study` で提案、試行、合否、次にすることを見られる。`list_runs` と `compare_runs` は `source="runner"` と実行 ID で自作戦略にも使える。
 
-**限界**: 鍵と承認は間違いを防ぐ仕組みで、意図的な回避は防げない。AI が利用者の代わりに `approve` を呼んだり、データツールで holdout の約定を見たりすることは技術的に可能。`report()["proposals"]` の `user_words` に、AI が記録した利用者の返事が残るので確かめられる。
+**限界**: 鍵と承認は間違いを防ぐ仕組みで、意図的な回避は防げない。AI が利用者の代わりに `approve` を呼んだり、データツールで holdout の約定を見たりすることは技術的に可能。MCP のデータツールは、封印中の日を含む結果に注意（`held_back_by_study`）を付けるが、止めはしない。`report()["proposals"]` の `user_words` に、AI が記録した利用者の返事が残るので確かめられる。
 
 holdout でも利益が出たら、次は `dry_run` か `dry_run_multi` で、まだ誰も見ていない相場で試す。

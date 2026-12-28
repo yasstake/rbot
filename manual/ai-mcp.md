@@ -136,7 +136,8 @@ rbot で足りない場合は、別の方法を使う前に、足りない点を
 ### 調査手順
 
 1. get_data_coverage に index_history と同じ引数を渡す。日ごとの件数・先頭と末尾の ID・検査状態を確認し、dataset_id を取得する。未取得や未索引の日があれば、suggested_commands に利用者がターミナルで実行する sync または index_history のコマンドを連続する日ごとにまとめて返す。MCP サーバーは取得を行わず、AI にもコマンドを実行させない。コマンドがあるときは、利用者に見せて待つよう AI に伝える next_step も付く。実行後に get_data_coverage を呼び直す。これらのコマンドで直らない日（Binance の unverified や cross_day_id_gap、Bybit・Bitbank の既存の異常ファイルなど）は needs_review に返す。Binance のみ日をまたぐ ID の連続性も検査する（id_continuity_checked）。Bitbank の ID には飛び番があり、Bybit 無期限は文字列 ID を使う。Bybit 現物は日次 CSV の行 ID を YYYYMMDD:ID として扱う。ローカルの検査で配信元の完全性までは保証できない。
-   確認を省いて分析ツールを呼んだ場合や、期間内に未検証の日がある場合は、get_data_coverage を呼ぶよう伝える STALE_DATASET か INCOMPLETE_DATA のエラーになる。
+   確認を省いて分析ツールを呼んだ場合や、期間内に未検証の日がある場合は、get_data_coverage を呼ぶよう伝える STALE_DATASET か INCOMPLETE_DATA のエラーになる。dataset_id は、取得したときの start と end の組だけに使える。期間を縮めるだけでも、get_data_coverage を呼び直す。
+   Study の封印期間（holdout）を含む期間を調べると、どのデータツールも結果に held_back_by_study を付け、Study の名前と封印中の日付を知らせる。結果はいつもどおり返す。相場を調べるだけなら全期間を使ってよいが、戦略の改良にはその日の結果を使わない。封印していないとき、窓（from_us と to_us）が封印期間に触れないときは付かない。
 2. 同じ exchange、symbol、start、end、dataset_id に from_us と to_us を加える。たとえば 2025-01-03 00:00 UTC の最初の1分は 1735862400000000 以上、1735862460000000 未満。ティック照会は一度に最大24時間。
 3. 次のツールで範囲を絞る。全件をモデルに渡さずに集計できる。生の約定、ティック足、出来高足は next_after_id を次の after_id に指定し、ほかの条件を固定して続きから読む。
 
@@ -188,7 +189,7 @@ large = trades.filter(pl.col("size") >= 1).group_by("order_side").agg(pl.len(), 
 print(large.collect())
 ```
 
-列は timestamp（UTC マイクロ秒）、order_side、price、size、id。呼び出し時に全ファイルのハッシュを索引と照合し、未取得や未検証の日があれば INCOMPLETE_DATA、変わっていれば STALE_DATASET になる。dataset_id を渡すと、前の分析と同じデータであることも確認する。実際の読み込みは collect のときなので、その間にファイルを変更しない。
+列は timestamp（UTC マイクロ秒）、order_side、price、size、id。呼び出し時に全ファイルのハッシュを索引と照合し、未取得や未検証の日があれば INCOMPLETE_DATA、変わっていれば STALE_DATASET になる。Study の封印期間を含むときは警告を出す。dataset_id を渡すと、前の分析と同じデータであることも確認する。実際の読み込みは collect のときなので、その間にファイルを変更しない。
 
 ### 保存場所と容量を調べる
 
