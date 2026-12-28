@@ -1,9 +1,11 @@
 """Short recordings of order books. Commands for the person at the terminal, not MCP tools.
 They live in CAPTURES/board of the data root and never touch the trade history."""
+from contextlib import contextmanager, suppress
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 import json
+import os
 import re
 import shutil
 import signal
@@ -34,6 +36,76 @@ def _root():
     return Path(get_data_root()) / "CAPTURES" / "board"
 
 
+def _lock(path):
+    """The open file, locked for this process, or None if another one has the lock. The
+    system frees it when the process ends in any way, but not while the computer sleeps."""
+    file = open(path, "ab")
+    try:
+        if os.name == "nt":
+            import msvcrt
+            file.seek(0)
+            msvcrt.locking(file.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except (BlockingIOError, PermissionError):
+        file.close()
+        return None
+    except BaseException:
+        file.close()
+        raise
+    return file
+
+
+@contextmanager
+def _one_at_a_time():
+    """Keeping and deleting wait for each other. Otherwise a capture could vanish although
+    its owner was just told that it is kept."""
+    if not _root().is_dir():
+        yield  # No captures yet.
+        return
+    while True:
+        file = _lock(_root() / ".lock")
+        if file:
+            break
+        time.sleep(0.05)
+    with file:
+        yield
+
+
+@contextmanager
+def _recording(capture_id):
+    """Held by the recorder from before its folder exists until it is complete."""
+    path = _root() / (capture_id + ".lock")
+    file = _lock(path)
+    if file is None:
+        raise ValueError("CAPTURE_IS_RECORDING")
+    try:
+        with file:
+            yield
+    finally:
+        with suppress(OSError):  # Windows: somebody is just looking at it.
+            path.unlink()
+
+
+def _has_recorder(capture_id):
+    """meta.json tells when the recorder last wrote, not whether it is gone."""
+    path = _root() / (capture_id + ".lock")
+    if not path.exists():
+        return False
+    file = _lock(path)
+    if file is None:
+        return True
+    file.close()
+    return False
+
+
+def _remove(row):
+    shutil.rmtree(row["path"])
+    with suppress(OSError):  # Left by a killed recorder.
+        (_root() / (row["capture_id"] + ".lock")).unlink()
+
+
 def _iso(seconds):
     return datetime.fromtimestamp(seconds, timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
 
@@ -53,13 +125,15 @@ def _describe(folder):
             "recording" if time.time() - written < SILENT_SECONDS else "interrupted")
         keep = (folder / KEEP).exists()
         expires = None if keep or status == "recording" else end + KEEP_DAYS * 86400
-        row.update({key: meta[key] for key in ("exchange", "category", "symbol", "trade_symbol", "production",
-                                               "feed", "note", "stopped_by", "board_rows", "trade_rows")},
-                   keep=keep, start=_iso(meta["started"] / 1e6), end=_iso(end),
+        found = dict({key: meta[key] for key in ("exchange", "category", "symbol", "trade_symbol", "production",
+                                                 "feed", "stopped_by", "board_rows", "trade_rows")},
+                   note=meta.get("note"), keep=keep, start=_iso(meta["started"] / 1e6), end=_iso(end),
                    seconds=round(end - meta["started"] / 1e6, 1),
                    gaps=len(gaps), gap_seconds=round(sum(gaps) / 1e6, 1),
                    expires=expires and _iso(expires), expired=expires is not None and expires < time.time(),
                    status=status)
+        json.dumps(found, allow_nan=False)  # One infinite number would spoil the whole list.
+        row.update(found)
     except (OSError, ValueError, KeyError, TypeError, OverflowError):
         pass  # Killed before its first write, or not ours.
     return row
@@ -88,13 +162,13 @@ def _find(capture_id):
 def _delete_expired():
     deleted = []
     for row in _captures():
-        if not row.get("expired"):
+        if not row.get("expired") or _has_recorder(row["capture_id"]):
             continue
         folder = Path(row["path"])
         if any(p.is_symlink() or not p.is_file() or not OWN_FILE.fullmatch(p.name) for p in folder.iterdir()):
             print("Expired, but not deleted, because it holds other files: %s" % folder, file=sys.stderr)
             continue
-        shutil.rmtree(folder)
+        _remove(row)
         deleted.append(row["capture_id"])
         print("Deleted the expired capture %s (%.1f MB)" % (row["capture_id"], row["bytes"] / 1e6), file=sys.stderr)
     return deleted
@@ -137,7 +211,8 @@ def capture_board(exchange: str, symbol: str, seconds: int = 600, note: Optional
         raise ValueError("SECONDS_MUST_BE_1_TO_%d" % MAX_SECONDS)
     if note is not None and (not isinstance(note, str) or len(note) > MAX_NOTE):
         raise ValueError("NOTE_MUST_BE_TEXT_UP_TO_%d_CHARACTERS" % MAX_NOTE)
-    expired = _delete_expired()
+    with _one_at_a_time():
+        expired = _delete_expired()
     root = _root()
     root.mkdir(parents=True, exist_ok=True)
     if shutil.disk_usage(root).free < MIN_FREE_BYTES:
@@ -147,7 +222,7 @@ def capture_board(exchange: str, symbol: str, seconds: int = 600, note: Optional
                      datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")))
     print("Recording %s %s for %d seconds. Ctrl-C ends it early and keeps the data." % (exchange, symbol, seconds),
           file=sys.stderr)
-    with _Interruptible():
+    with _recording(name), _Interruptible():
         try:
             getattr(rbot, EXCHANGES[exchange])(True)._capture_board(
                 symbol, str(root / name), seconds, None if note is None else mask_secrets(note))
@@ -168,14 +243,15 @@ def list_board_captures(offset: int = 0, limit: int = 50) -> Dict[str, Any]:
 
 def keep_board_capture(capture_id: str) -> Dict[str, Any]:
     """CLI only. Keep a capture until it is deleted by hand."""
-    row = _find(capture_id)
-    if row["status"] == "unreadable":
-        raise ValueError("CAPTURE_IS_UNREADABLE")
-    try:
-        (Path(row["path"]) / KEEP).touch()
-    except FileNotFoundError:  # The recorder finished and renamed the folder just now.
-        (Path(_find(capture_id)["path"]) / KEEP).touch()
-    return dict(_find(capture_id), schema_version=1)
+    with _one_at_a_time():
+        row = _find(capture_id)
+        if row["status"] == "unreadable":
+            raise ValueError("CAPTURE_IS_UNREADABLE")
+        try:
+            (Path(row["path"]) / KEEP).touch()
+        except FileNotFoundError:  # The recorder finished and renamed the folder just now.
+            (Path(_find(capture_id)["path"]) / KEEP).touch()
+        return dict(_find(capture_id), schema_version=1)
 
 
 def delete_board_captures(capture_ids: List[str], confirm: bool = False) -> Dict[str, Any]:
@@ -184,13 +260,13 @@ def delete_board_captures(capture_ids: List[str], confirm: bool = False) -> Dict
         raise ValueError("CAPTURE_IDS_MUST_BE_A_LIST")
     if type(confirm) is not bool:
         raise ValueError("CONFIRM_MUST_BE_TRUE_OR_FALSE")
-    # All are checked before the first one goes.
-    rows = [_find(capture_id) for capture_id in dict.fromkeys(capture_ids)]
-    if any(row["status"] == "recording" for row in rows):
-        raise ValueError("CAPTURE_IS_RECORDING")
-    if confirm:
-        for row in rows:
-            shutil.rmtree(row["path"])
-    else:
+    with _one_at_a_time():
+        # All are checked before the first one goes.
+        rows = [_find(capture_id) for capture_id in dict.fromkeys(capture_ids)]
+        if any(row["status"] == "recording" or _has_recorder(row["capture_id"]) for row in rows):
+            raise ValueError("CAPTURE_IS_RECORDING")
+        for row in rows if confirm else ():
+            _remove(row)
+    if not confirm:
         print('Nothing was deleted. Add "confirm": true to delete these for good.', file=sys.stderr)
     return dict(schema_version=1, deleted=confirm, total_bytes=sum(row["bytes"] for row in rows), items=rows)
