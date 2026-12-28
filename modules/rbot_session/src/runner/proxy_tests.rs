@@ -1,6 +1,6 @@
 use super::*;
 use pyo3::types::PyModule;
-use rbot_lib::common::{BoardTransfer, LogStatus, OrderBook, OrderSide};
+use rbot_lib::common::{BoardTransfer, FeedKey, LogStatus, OrderBook, OrderSide};
 use rbot_lib::net::BroadcastMessage;
 use rust_decimal_macros::dec;
 
@@ -12,6 +12,15 @@ fn config() -> MarketConfig {
         trade_category: "spot".into(),
         trade_symbol: "TEST".into(),
         ..Default::default()
+    }
+}
+
+fn feed_key(config: &MarketConfig) -> FeedKey {
+    FeedKey {
+        exchange: config.exchange_name.clone(),
+        category: config.trade_category.clone(),
+        symbol: config.trade_symbol.clone(),
+        production: false,
     }
 }
 
@@ -102,7 +111,7 @@ def on_tick(session, side, price, size): read_board(session, f'proxy {int(price)
     }
 }
 
-/// A quiet market is no failure while beats arrive. Without them the run ends with an error.
+/// A quiet market is no failure while its stream is alive. Otherwise the run ends with an error.
 fn a_run_ends_when_its_proxy_is_gone(py: Python) {
     let mock = PyModule::from_code(py, c"
 import time
@@ -120,13 +129,13 @@ def on_tick(session, side, price, size):
     runner.update_agent_info(&mock).unwrap();
     runner.execute_mode = ExecuteMode::Dry;
     runner.proxy_timeout = 2;
-    let run = |runner: &mut Runner, seconds: i64, trades: usize, beats: u64| {
+    let run = |runner: &mut Runner, seconds: i64, trades: usize, beats: u64, feed: FeedState| {
         runner.execute_time = seconds;
         let receiver = runner.open_relay(&mock).unwrap();
         let config = config.clone();
         let proxy = std::thread::spawn(move || {
-            // The bot starts before its proxy, and waits longer than the timeout.
-            std::thread::sleep(Duration::from_secs(4));
+            // The bot starts before its proxy, and may wait longer than the timeout.
+            std::thread::sleep(Duration::from_secs(if seconds == 0 { 0 } else { 4 }));
             let sender = UdpSender::open();
             for side in [OrderSide::Buy, OrderSide::Sell].into_iter().cycle().take(trades) {
                 sender.send_message(&BroadcastMessage {
@@ -140,6 +149,7 @@ def on_tick(session, side, price, size):
             }
             for _ in 0..beats {
                 sender.send_message(&BroadcastMessage::beat(1, true)).unwrap();
+                sender.send_message(&BroadcastMessage::feed_beat(1, feed_key(&config), feed)).unwrap();
                 std::thread::sleep(Duration::from_millis(500));
             }
         });
@@ -150,16 +160,21 @@ def on_tick(session, side, price, size):
         (result.map(|_| ()), elapsed)
     };
     // Longer than the timeout, and ended by execute_time although beats go on.
-    let (result, elapsed) = run(&mut runner, 4, 2, 14);
+    let (result, elapsed) = run(&mut runner, 4, 2, 14, FeedState::Reconnecting);
     result.unwrap();
     assert!(elapsed < Duration::from_secs(11), "{elapsed:?}");
-    let (result, elapsed) = run(&mut runner, 0, 2, 1);
+    let (result, elapsed) = run(&mut runner, 0, 2, 1, FeedState::Connected);
     assert!(result.unwrap_err().to_string().contains("start_proxy is gone"));
-    assert!(elapsed < Duration::from_secs(10), "{elapsed:?}");
+    assert!(elapsed < Duration::from_secs(6), "{elapsed:?}");
+    // The proxy runs on, but its stream has ended.
+    let (result, elapsed) = run(&mut runner, 0, 2, 12, FeedState::Ended);
+    let error = result.unwrap_err().to_string();
+    assert!(error.contains("no stream of PROXY TEST"), "{error}");
+    assert!(elapsed < Duration::from_secs(6), "{elapsed:?}");
 
     // An agent that is far behind must not go on with the old trades in the queue.
     mock.setattr("delay", 0.5).unwrap();
-    let (result, elapsed) = run(&mut runner, 0, 42, 1);
+    let (result, elapsed) = run(&mut runner, 0, 42, 1, FeedState::Connected);
     let ticks: i64 = mock.getattr("ticks").unwrap().extract().unwrap();
     assert!(ticks < 15, "{ticks} ticks in {elapsed:?}");
     assert!(result.unwrap_err().to_string().contains("start_proxy is gone"));
@@ -191,8 +206,13 @@ fn a_proxy_feeds_another_process_until_ctrl_c() {
         book.update(&snapshot);
         boards_follow_the_trade_that_the_agent_handles(py);
         a_run_ends_when_its_proxy_is_gone(py);
-        // Sees the beats of any proxy.
-        let (_channel, status) = UdpReceiver::open_channel("NONE", "", "", "", false).unwrap();
+        let (_channel, status) = UdpReceiver::open_channel(
+            &config.exchange_name, &config.trade_category, &config.trade_symbol, "", false).unwrap();
+        let offline = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let probe = offline.clone();
+        MARKET_HUB.add_feed(feed_key(&config), move || {
+            if probe.load(std::sync::atomic::Ordering::SeqCst) { FeedState::Reconnecting } else { FeedState::Connected }
+        });
         std::thread::spawn(move || for side in [OrderSide::Buy, OrderSide::Sell].into_iter().cycle() {
             let trade = Trade::new(NOW(), side, dec!(100), dec!(1), LogStatus::UnFix, "1");
             MARKET_HUB.publish(BroadcastMessage {
@@ -223,14 +243,23 @@ fn a_proxy_feeds_another_process_until_ctrl_c() {
                 let _ = child.kill(); // without trades it waits forever
                 child.wait_with_output().unwrap()
             });
-            assert!(watched.seen() && !watched.ended() && watched.silent() < 3, "{watched:?}");
+            // No assertion here: without Ctrl-C the proxy would go on forever.
+            let connected = watched.market.seen() && watched.market.silent() < 3 && !watched.ended()
+                && watched.feed() == FeedState::Connected;
+            offline.store(true, std::sync::atomic::Ordering::SeqCst);
+            let end = Instant::now() + Duration::from_secs(5);
+            while watched.feed() != FeedState::Reconnecting && Instant::now() < end {
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            let states = (connected, watched.feed());
             // Needs the GIL, which the proxy must let go. On Windows os.kill would end the process.
             Python::attach(|py| py.run(c"import signal; signal.raise_signal(signal.SIGINT)", None, None)).unwrap();
-            outputs
+            (outputs, states)
         });
         let error = Runner::new().start_proxy(py).unwrap_err();
         let interrupted = error.downcast_ref::<PyErr>().is_some_and(|e| e.is_instance_of::<pyo3::exceptions::PyKeyboardInterrupt>(py));
-        let outputs = py.detach(|| other.join().unwrap());
+        let (outputs, states) = py.detach(|| other.join().unwrap());
+        assert_eq!(states, (true, FeedState::Reconnecting));
         for output in &outputs {
             assert!(output.status.success(), "{}\n{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
         }

@@ -74,7 +74,7 @@ dry_run(*, exchange, market, agent, log_memory=False, execute_time=0, verbose=Fa
 |---|---|
 | `no_download` | `True` なら、開始時に過去の約定を取得しない。市場の配信には接続する |
 | `client` | `True` なら、取引所ではなく、同じ PC の [`start_proxy`](#start_proxy) から配信を受ける |
-| `proxy_timeout` ※ | `client=True` のとき、配信元が止まってから、エラーで終わるまでの秒数。`0` なら待ち続ける。それ以外は3以上。[詳しく](../streaming-mode.md#配信元が止まったとき) |
+| `proxy_timeout` ※ | `client=True` のとき、配信元、またはその市場の受信が止まってから、エラーで終わるまでの秒数。`0` なら待ち続ける。それ以外は3以上。[詳しく](../streaming-mode.md#配信元が止まったとき) |
 
 ## dry_run_multi
 

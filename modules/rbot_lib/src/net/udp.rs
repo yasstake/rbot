@@ -1,7 +1,7 @@
 use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4};
 use std::str::FromStr;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::SeqCst};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use futures::Stream;
@@ -17,7 +17,7 @@ use serde_derive::Serialize;
 
 use async_stream::stream;
 
-use crate::common::{env_rbot_multicast_addr, env_rbot_multicast_port, ControlMessage, MarketMessage};
+use crate::common::{env_rbot_multicast_addr, env_rbot_multicast_port, ControlMessage, FeedKey, FeedState, MarketMessage};
 
 #[pyclass(from_py_object)]
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -51,6 +51,29 @@ impl BroadcastMessage {
         }
     }
 
+    /// What `start_proxy` sends every second for each of its markets.
+    pub fn feed_beat(source: u64, key: FeedKey, state: FeedState) -> Self {
+        Self {
+            exchange: key.exchange,
+            category: key.category,
+            symbol: key.symbol,
+            production: Some(key.production),
+            source,
+            msg: MarketMessage::Control(ControlMessage {
+                status: state != FeedState::Ended,
+                operation: "start_proxy".into(),
+                message: serde_json::to_string(&state).unwrap(),
+            }),
+        }
+    }
+
+    fn feed_state(&self) -> Option<FeedState> {
+        match &self.msg {
+            MarketMessage::Control(control) => serde_json::from_str(&control.message).ok(),
+            _ => None,
+        }
+    }
+
     pub fn is_beat(&self) -> bool {
         self.exchange.is_empty() && matches!(self.msg, MarketMessage::Control(_))
     }
@@ -68,16 +91,14 @@ impl From<BroadcastMessage> for MarketMessage {
     }
 }
 
-/// Whether `start_proxy` is there, as the receiving thread sees it. The reader of the queue can be
-/// far behind, so a message in the queue is no sign of life.
+/// When something was last heard of.
 #[derive(Debug, Default)]
-pub struct ProxyStatus {
+pub struct Signs {
     silent: AtomicU64,
     seen: AtomicBool,
-    ended: AtomicBool,
 }
 
-impl ProxyStatus {
+impl Signs {
     /// Seconds since the last sign.
     pub fn silent(&self) -> u64 {
         self.silent.load(SeqCst)
@@ -87,20 +108,52 @@ impl ProxyStatus {
         self.seen.load(SeqCst)
     }
 
+    fn sign(&self) {
+        // Before `seen`: the wait for the first sign can have been long.
+        self.silent.store(0, SeqCst);
+        self.seen.store(true, SeqCst);
+    }
+}
+
+/// Whether `start_proxy` is there and gets data of the market, as the receiving thread sees it. The
+/// reader of the queue can be far behind, so a message in the queue is no sign of life.
+#[derive(Debug, Default)]
+pub struct ProxyStatus {
+    pub proxy: Signs,
+    /// Of a stream that is connected or reconnects.
+    pub market: Signs,
+    ended: AtomicBool,
+    feed: Mutex<FeedState>,
+}
+
+impl ProxyStatus {
     /// The proxy said that it ends, and no other one came.
     pub fn ended(&self) -> bool {
         self.ended.load(SeqCst)
     }
 
-    pub fn sign(&self, running: bool) {
-        // Before `seen`: the wait for the first sign can have been long.
-        self.silent.store(0, SeqCst);
+    /// What the proxy said last about the stream of the market.
+    pub fn feed(&self) -> FeedState {
+        *self.feed.lock().unwrap()
+    }
+
+    pub fn sign_proxy(&self, running: bool) {
         self.ended.store(!running, SeqCst);
-        self.seen.store(true, SeqCst);
+        self.proxy.sign();
+    }
+
+    pub fn sign_market(&self, state: FeedState) {
+        *self.feed.lock().unwrap() = state;
+        // An ended stream is no sign of life. But a run that begins with one must not wait forever.
+        if state != FeedState::Ended || !self.market.seen() {
+            self.market.sign();
+        }
     }
 
     pub fn add_silent_second(&self) {
-        self.silent.fetch_add(1, SeqCst);
+        for signs in [&self.proxy, &self.market] {
+            signs.silent.fetch_add(1, SeqCst);
+        }
     }
 }
 
@@ -355,7 +408,7 @@ impl UdpReceiver {
 
     /// Messages of one market in one environment. A message of the other environment ends the
     /// channel with an `ErrorMessage`, because it would go on as if it were the same market.
-    /// The status follows the proxy, whatever market it relays. Its beats do not go to the queue.
+    /// The status follows the proxy and its stream of the market. Beats do not go to the queue.
     /// The thread ends when the status is dropped.
     /// The queue keeps the `source` of every message, because the reader can be far behind.
     pub fn open_channel(
@@ -412,13 +465,18 @@ impl UdpReceiver {
                     continue;
                 }
                 if msg.is_beat() {
-                    status.sign(matches!(&msg.msg, MarketMessage::Control(control) if control.status));
+                    status.sign_proxy(matches!(&msg.msg, MarketMessage::Control(control) if control.status));
                     continue;
                 }
                 if !msg.filter(&exchange, &category, &symbol) {
                     continue;
                 }
+                let feed = msg.feed_state();
                 if msg.production != Some(production) {
+                    // The proxy may have had the market of the other environment before.
+                    if feed == Some(FeedState::Ended) {
+                        continue;
+                    }
                     let error = MarketMessage::ErrorMessage(format!(
                         "start_proxy relays {} of {exchange} {symbol}, but this run needs {}",
                         environment(msg.production), environment(Some(production))));
@@ -426,7 +484,15 @@ impl UdpReceiver {
                     refused = true;
                     continue;
                 }
-                status.sign(true);
+                status.sign_proxy(true);
+                if let Some(state) = feed {
+                    status.sign_market(state);
+                    continue;
+                }
+                // The trade can be older than the last state.
+                if status.feed() != FeedState::Ended {
+                    status.market.sign();
+                }
                 if matches!(&msg.msg, MarketMessage::Order(order) if !order.is_my_order(&agent_id)) {
                     continue;
                 }
@@ -512,7 +578,7 @@ mod test_udp {
                 let message = channel.recv_timeout(wait).unwrap();
                 assert_eq!((message.source, message.msg), (proxy, MarketMessage::make_message("ok")));
             }
-            assert!(status.seen(), "a trade is a sign too");
+            assert!(status.proxy.seen() && status.market.seen(), "a trade is a sign too");
             send(wrong, 3, "wrong");
             send(Some(true), 2, "late");
             let MarketMessage::ErrorMessage(error) = channel.recv_timeout(wait).unwrap().msg else { panic!() };
@@ -528,7 +594,7 @@ mod test_udp {
     #[test]
     fn the_status_counts_the_seconds_without_a_proxy() {
         use super::BroadcastMessage;
-        use crate::common::MarketMessage;
+        use crate::common::{FeedState, MarketMessage};
         use std::time::{Duration, Instant};
 
         let until = |done: &dyn Fn() -> bool| {
@@ -538,22 +604,40 @@ mod test_udp {
             }
             assert!(done());
         };
-        let (_channel, status) = super::UdpReceiver::open_channel("STATUS", "spot", "A", "", true).unwrap();
+        let (channel, status) = super::UdpReceiver::open_channel("STATUS", "spot", "A", "", true).unwrap();
         let sender = super::UdpSender::open();
-        assert!(!status.seen());
+        assert!(!status.proxy.seen());
         sender.send_message(&BroadcastMessage::beat(1, true)).unwrap();
-        until(&|| status.seen() && !status.ended());
+        until(&|| status.proxy.seen() && !status.ended());
+        assert!(!status.market.seen());
+        let key = |symbol: &str, production| crate::common::FeedKey {
+            exchange: "STATUS".into(), category: "spot".into(), symbol: symbol.into(), production };
+        // Another market, and the other environment that has ended.
+        for (key, state) in [(key("B", true), FeedState::Reconnecting), (key("A", false), FeedState::Ended),
+            (key("A", true), FeedState::Connected)] {
+            sender.send_message(&BroadcastMessage::feed_beat(1, key, state)).unwrap();
+        }
+        until(&|| status.market.seen());
+        assert_eq!(status.feed(), FeedState::Connected);
 
         let start = Instant::now();
         while start.elapsed() < Duration::from_millis(3300) {
             sender.send_market_message("OTHER", "spot", "A", &MarketMessage::make_message("x")).unwrap();
             std::thread::sleep(Duration::from_millis(100));
         }
-        assert!((3..=4).contains(&status.silent()), "{status:?}");
+        assert!((3..=4).contains(&status.proxy.silent()) && (3..=4).contains(&status.market.silent()), "{status:?}");
         sender.send_message(&BroadcastMessage::beat(1, false)).unwrap();
-        until(&|| status.ended() && status.silent() == 0);
+        until(&|| status.ended() && status.proxy.silent() == 0);
         sender.send_message(&BroadcastMessage::beat(2, true)).unwrap();
         until(&|| !status.ended());
+        // An ended stream is no sign of life.
+        sender.send_message(&BroadcastMessage::feed_beat(2, key("A", true), FeedState::Ended)).unwrap();
+        until(&|| status.feed() == FeedState::Ended);
+        assert!(3 <= status.market.silent());
+        // A quiet market of the other environment is refused before its first trade.
+        sender.send_message(&BroadcastMessage::feed_beat(2, key("A", false), FeedState::Connected)).unwrap();
+        let error = channel.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert!(matches!(error.msg, MarketMessage::ErrorMessage(_)));
     }
 
     #[tokio::test]

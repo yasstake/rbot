@@ -501,7 +501,13 @@ macro_rules! market_adapter {
                         .require(rbot_lib::net::Capability::BoardSnapshot)?;
                 }
                 let market = config.clone();
-                self.public_handler = Some($crate::ManagedStream::start(
+                let key = rbot_lib::common::FeedKey {
+                    exchange: config.exchange_name.clone(),
+                    category: config.trade_category.clone(),
+                    symbol: config.trade_symbol.clone(),
+                    production: server_config.is_production(),
+                };
+                let feed = $crate::ManagedStream::start(
                     move || {
                         let server = server_config.clone();
                         let config = market.clone();
@@ -522,7 +528,9 @@ macro_rules! market_adapter {
                             $crate::publish_market_stream(config, db, depth, ws.open_stream().await).await;
                         }
                     },
-                ).await?);
+                ).await?;
+                rbot_lib::common::MARKET_HUB.add_feed(key, feed.probe());
+                self.public_handler = Some(feed);
 
                 Ok(())
             }
