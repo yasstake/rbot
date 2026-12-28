@@ -101,6 +101,7 @@ pytest -v test/
 - Database location can be overridden with `RBOT_DB_ROOT` environment variable
 - API key is stored in `{EXCHANGE_NAME}_API_KEY`
 - API secret is stored in `{EXCHANGE_NAME}_API_SECRET`
+- `RBOT_PUBLIC_ONLY` (any value): the process reads no keys and refuses real orders, cancels and `real_run`. `public_only()` (`modules/rbot_lib/src/common/env.rs`) keeps it once seen, and `import rbot` calls it, so ask `public_only()` and never the variable. A new path to a real order must call `refuse_if_public_only` first. Tests that set the variable need a process of their own
 
 ## Architecture Notes
 

@@ -90,7 +90,7 @@ rbot-ai mcp_config claude-code | sh    # Claude Code に登録（macOS・Linux�
 
 クライアント名は claude-code、claude-desktop、chatgpt、codex。Claude Code に登録済みの場合は、先に `claude mcp remove --scope user rbot` を実行する。
 
-手で書く場合の stdio 設定例。command は rbot-ai の実際の絶対パスに置き換える。API キーは不要。rbot-ai は RBOT_PUBLIC_ONLY を設定し、取引所の鍵を読み込まない。履歴取得、任意コード、実注文のツールは公開しない。
+手で書く場合の stdio 設定例。command は rbot-ai の実際の絶対パスに置き換える。API キーは不要。rbot-ai は RBOT_PUBLIC_ONLY を設定し、取引所の鍵を読み込まない。AI が書いた Python は rbot-ai の外で動くので、[実注文を禁止する設定](configuration.md#実注文を禁止する)は別に要る。履歴取得、任意コード、実注文のツールは公開しない。
 
 ```json
 {

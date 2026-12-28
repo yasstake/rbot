@@ -22,6 +22,9 @@ fn rbot(m: &Bound<'_, PyModule>) -> PyResult<()> {
     // console_subscriber::init();  // for tokio thread debug
     //tracing_subscriber::fmt::init();
 
+    // From here on, removing RBOT_PUBLIC_ONLY from the environment allows nothing.
+    rbot_lib::common::public_only();
+
     // Match maturin's PEP 440 spelling for our Cargo prerelease tags.
     let version = env!("CARGO_PKG_VERSION")
         .replace("-alpha.", "a")

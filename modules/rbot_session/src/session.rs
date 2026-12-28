@@ -168,6 +168,7 @@ impl Session {
         };
 
         let live_market = if execute_mode == ExecuteMode::Real {
+            rbot_lib::common::refuse_if_public_only("Real session")?;
             Self::require_streams(exchange, market)?;
             Some(market.clone().unbind())
         } else {
@@ -939,6 +940,7 @@ impl Session {
     }
 
     fn check_real_order_permission(&self, py: Python<'_>) -> PyResult<()> {
+        rbot_lib::common::refuse_if_public_only("order")?;
         if self.execute_mode != ExecuteMode::Real
             || !self.exchange.getattr(py, "enable_order_with_my_own_risk")?.extract::<bool>(py)?
         {

@@ -4,6 +4,7 @@
 use directories::UserDirs;
 use env_file_reader::{self, read_file};
 use std::env::{self, VarError};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use pyo3::{
     ffi::c_str, types::{PyAnyMethods, PyModule}, Python
@@ -17,6 +18,28 @@ const DEFAULT_MULTICAST_PORT: i64 = 3001;
 /// Get the root directory of the rbot database.
 pub fn env_rbot_db_root() -> Result<String, VarError> {
     std::env::var("RBOT_DB_ROOT")
+}
+
+/// Whether this process may use public data only: it reads no API keys and sends no real orders.
+///
+/// Once `RBOT_PUBLIC_ONLY` was seen, removing it changes nothing. `import rbot` calls this, so that a
+/// strategy cannot undo what the process was started with. It is no protection from hostile code, which
+/// can start another process.
+pub fn public_only() -> bool {
+    static SEEN: AtomicBool = AtomicBool::new(false);
+    if env::var_os("RBOT_PUBLIC_ONLY").is_some() {
+        SEEN.store(true, Ordering::Relaxed);
+    }
+    SEEN.load(Ordering::Relaxed)
+}
+
+/// Every path to a real order or cancel calls this before it does anything else.
+pub fn refuse_if_public_only(what: &str) -> anyhow::Result<()> {
+    anyhow::ensure!(
+        !public_only(),
+        "{what} refused: RBOT_PUBLIC_ONLY was set for this process, so it may only use public data and simulate orders"
+    );
+    Ok(())
 }
 
 const RBOT_ENV_FILE: &str = ".rusty-bot/.env";
@@ -78,7 +101,7 @@ fn dot_env_reader(exchange_name: &str, production: bool, key: &str) -> String {
 /// Everything in the file that holds the API keys, to keep them out of logs. Empty without such a file,
 /// and in a process that must not read keys.
 pub fn env_file_values() -> Vec<(String, String)> {
-    if env::var_os("RBOT_PUBLIC_ONLY").is_some() {
+    if public_only() {
         return vec![];
     }
     let Some(file) = UserDirs::new().map(|dirs| dirs.home_dir().join(RBOT_ENV_FILE)).filter(|file| file.exists()) else {
@@ -94,7 +117,7 @@ pub fn env_file_values() -> Vec<(String, String)> {
 }
 
 pub fn env_api_key(exchange_name: &str, production: bool) -> SecretString {
-    if env::var_os("RBOT_PUBLIC_ONLY").is_some() {
+    if public_only() {
         return SecretString::new("");
     }
     let exchange_name = exchange_name.to_uppercase();
@@ -118,7 +141,7 @@ pub fn env_api_key(exchange_name: &str, production: bool) -> SecretString {
 }
 
 pub fn env_api_secret(exchange_name: &str, production: bool) -> SecretString {
-    if env::var_os("RBOT_PUBLIC_ONLY").is_some() {
+    if public_only() {
         return SecretString::new("");
     }
     let exchange_name = exchange_name.to_uppercase();

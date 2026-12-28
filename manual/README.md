@@ -48,5 +48,6 @@ rbot そのものを開発する人向けの文書は [doc/](../doc/) にあり�
 - `market.download()` の戻り値（0.5.1 では `None`）
 - 同じ `log_file` を使ったときに前のログを残す動作（0.5.1 では消えます）
 - [配信モード](streaming-mode.md)（`start_proxy` と `client=True`。0.5.1 では約定が届きません）
+- `RBOT_PUBLIC_ONLY` による[実注文の禁止](configuration.md#実注文を禁止する)（0.5.1 では API キーを読まないだけです）
 
 「はじめに」のコードは、これらを使わずに動くように書いています。入っている版は `python -c "import rbot; print(rbot.__version__)"` で分かりますが、開発中の版も同じ `0.5.1` と表示することがあります。`python -c "import rbot; print(hasattr(rbot, 'Study'))"` が `True` なら、上の機能を使えます。

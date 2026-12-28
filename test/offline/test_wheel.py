@@ -3,6 +3,7 @@
 import inspect
 from decimal import Decimal
 import os
+import subprocess
 from unittest.mock import patch
 import sys
 import tempfile
@@ -319,6 +320,45 @@ class OfflineSessionTest(unittest.TestCase):
                 ]:
                     with self.assertRaisesRegex(RuntimeError, "Order feature is disabled"):
                         method(self.config, *args)
+
+    def test_public_only_refuses_real_orders(self):
+        # The setting holds for the whole process, so this needs another one.
+        code = """
+import os
+os.environ.pop("RBOT_PUBLIC_ONLY", None)  # what a strategy may try
+from types import SimpleNamespace
+from rbot import Binance, Bitbank, Bybit, ExchangeConfig, ExecuteMode, Runner, Session
+
+def refused(function, *args, **kwargs):
+    try:
+        function(*args, **kwargs)
+    except RuntimeError as error:
+        assert "RBOT_PUBLIC_ONLY" in str(error), error
+    else:
+        raise AssertionError("not refused")
+
+for adapter, symbol in [(Binance, "BTC/USDT"), (Bitbank, "BTC/JPY"), (Bybit, "BTC/USDT:USDT")]:
+    config = ExchangeConfig.open_exchange_market(adapter.__name__.lower(), symbol)
+    for production in (False, True):
+        exchange = adapter(production)
+        for allowed in (False, True):
+            exchange.enable_order_with_my_own_risk = allowed
+            refused(exchange.limit_order, config, "Buy", 100, 1)
+            refused(exchange.market_order, config, "Sell", 1)
+            refused(exchange.cancel_order, config, "offline-id")
+fake = SimpleNamespace(production=False, enable_order_with_my_own_risk=True, user_stream_ready=True)
+market = SimpleNamespace(config=config, market_stream_ready=True)
+refused(Session, fake, market, ExecuteMode.Real)
+refused(Runner().real_run, exchange=fake, market=market, agent=SimpleNamespace(on_tick=print))
+order, = Session(fake, market, ExecuteMode.Dry).limit_order("Buy", 100, 2)  # simulated orders still work
+assert order.order_size == 2
+print("PASS")
+"""
+        # `import rbot` fixes the setting, so removing it before the import is the only way out.
+        fixed = "import rbot\n" + code
+        env = dict(os.environ, RBOT_PUBLIC_ONLY="1")
+        done = subprocess.run([sys.executable, "-I", "-c", fixed], env=env, capture_output=True, text=True, timeout=60)
+        self.assertEqual((done.returncode, done.stdout.split()[-1:]), (0, ["PASS"]), done.stderr)
 
     def test_open_order_sync_failure(self):
         def unavailable(config):

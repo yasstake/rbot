@@ -492,6 +492,7 @@ impl Runner {
     /// Run one agent on one live market with REAL orders. Needs API keys.
     ///
     /// Orders are refused until `exchange.enable_order_with_my_own_risk` is set to True.
+    /// Refused in a process that was started with the environment variable `RBOT_PUBLIC_ONLY`.
     /// Orders use real money, so check the agent with `back_test` and `dry_run` first.
     /// Arguments are the same as for `dry_run`. Returns the `Session`.
     #[pyo3(signature = (*,exchange,  market, agent, log_memory=false, execute_time=0, verbose=false, log_file=None, client=false, no_download=false, record=true, note=None, proxy_timeout=10))]
@@ -510,6 +511,7 @@ impl Runner {
         note: Option<String>,
         proxy_timeout: u64,
     ) -> anyhow::Result<Py<Session>> {
+        rbot_lib::common::refuse_if_public_only("real_run")?;
         self.set_proxy_timeout(proxy_timeout)?;
         self.record = record::Record::new(record, note);
         self.update_market_info(market)?;
