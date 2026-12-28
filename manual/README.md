@@ -46,6 +46,7 @@ rbot そのものを開発する人向けの文書は [doc/](../doc/) にあり�
 - `back_test_multi` と `dry_run_multi` の `log_file`
 - 引数 `market_order_price_slip`（0.5.1 ではカタログの値に固定）
 - `market.download()` の戻り値（0.5.1 では `None`）
+- 配信が切れていた間の約定の[取り直し](data.md#配信が切れていた間の約定)と `market.stream_gaps()`
 - 同じ `log_file` を使ったときに前のログを残す動作（0.5.1 では消えます）
 - [配信モード](streaming-mode.md)（`start_proxy` と `client=True`。0.5.1 では約定が届きません）
 

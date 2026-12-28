@@ -50,6 +50,7 @@ market = exchange.open_market("BTC/JPY")
 | `verify_data(start, end)` | 保存したファイルを検査する。Binance 現物だけ |
 | `repair_data(start, end, *, include_unverified=False)` | 欠けた日と壊れた日を取り直す。Binance 現物だけ。[使い方](../data.md#binance-現物の履歴を検査して直す) |
 | `archive_recorded(start=0, end=0, *, force=False, allow_partial=False)` | 記録した配信から日ごとのファイルを作る。[Hyperliquid](../hyperliquid.md#履歴とバックテスト) などで使う |
+| `stream_gaps(start=0, end=0)` | 配信が切れていた時間と、その埋め方の一覧。[見方](../data.md#配信が切れていた間の約定) |
 | `archive_dates(time_from, time_to)` | バックテストで使える日の一覧（マイクロ秒）。`0, 0` で全部 |
 
 ## Market: データを読む

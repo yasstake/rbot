@@ -75,6 +75,39 @@ impl TradeSender {
     }
 }
 
+/// `StreamGap::filled` of a gap that is not filled, or not yet.
+pub const MISSING: &str = "missing";
+
+/// A time in which a market stream received nothing, because it was reconnecting.
+/// In Python a dict.
+#[derive(Debug, Clone, PartialEq, pyo3::IntoPyObject)]
+pub struct StreamGap {
+    /// The last trade before the connection was lost.
+    pub start_time: MicroSec,
+    /// When the stream was back.
+    pub end_time: MicroSec,
+    /// "trades": complete with real trades. "candles": some of it is made from candles.
+    /// `MISSING`: not filled, or not yet.
+    pub filled: String,
+    /// Number of real trades that were added.
+    pub trades: i64,
+    /// The part that is made from candles, 0 if none is.
+    pub candles_from: MicroSec,
+    pub candles_to: MicroSec,
+}
+
+impl StreamGap {
+    pub fn new(start_time: MicroSec, end_time: MicroSec) -> Self {
+        Self { start_time, end_time, filled: MISSING.into(), trades: 0, candles_from: 0, candles_to: 0 }
+    }
+}
+
+impl std::fmt::Display for StreamGap {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{} to {} ({}, {} trades)", time_string(self.start_time), time_string(self.end_time), self.filled, self.trades)
+    }
+}
+
 pub struct TradeDb {
     config: MarketConfig,
     production: bool,
@@ -420,7 +453,48 @@ impl TradeDb {
             (),
         )?;
 
+        self.connection.execute(
+            "CREATE TABLE IF NOT EXISTS stream_gaps (
+            start_time   INTEGER primary key,
+            end_time     INTEGER,
+            filled       TEXT,
+            trades       INTEGER,
+            candles_from INTEGER,
+            candles_to   INTEGER
+        )",
+            (),
+        )?;
+
         Ok(())
+    }
+
+    /// A gap with the same start replaces the one before.
+    pub fn save_stream_gap(&self, gap: &StreamGap) -> anyhow::Result<()> {
+        self.connection.execute(
+            "insert or replace into stream_gaps (start_time, end_time, filled, trades, candles_from, candles_to)
+             values (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![gap.start_time, gap.end_time, gap.filled, gap.trades, gap.candles_from, gap.candles_to],
+        )?;
+        Ok(())
+    }
+
+    /// Gaps that overlap `[start, end)`, in time order. An `end` of 0 means no end.
+    pub fn stream_gaps(&self, start: MicroSec, end: MicroSec) -> anyhow::Result<Vec<StreamGap>> {
+        let mut statement = self.connection.prepare(
+            "select start_time, end_time, filled, trades, candles_from, candles_to from stream_gaps
+             where ?1 < end_time and (?2 = 0 or start_time < ?2) order by start_time",
+        )?;
+        let gaps = statement.query_map(params![start, end], |row| {
+            Ok(StreamGap {
+                start_time: row.get(0)?,
+                end_time: row.get(1)?,
+                filled: row.get(2)?,
+                trades: row.get(3)?,
+                candles_from: row.get(4)?,
+                candles_to: row.get(5)?,
+            })
+        })?;
+        Ok(gaps.collect::<Result<_, _>>()?)
     }
 
     pub fn vacuum(&self) -> anyhow::Result<()> {
