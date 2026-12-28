@@ -158,12 +158,16 @@ def _locked(markets):
         with _open() as db:
             studies = db.execute("SELECT name, plan FROM studies WHERE holdout='locked'").fetchall() \
                 if _has(db, "studies") else []
-    except sqlite3.Error as error:
+        plans = [(row["name"], json.loads(row["plan"])) for row in studies]
+        for name, plan in plans:
+            if not (isinstance(plan, dict) and isinstance(plan.get("markets"), list)
+                    and isinstance(plan.get("holdout_from"), int) and isinstance(plan.get("end"), int)):
+                raise ValueError("the plan of study '%s' is damaged" % name)
+    except (sqlite3.Error, ValueError, TypeError) as error:
         raise RuntimeError(
             "cannot tell whether a study holds back this data, because %s cannot be read (%s). Try again if another "
             "process is using it. If it is damaged, restore it, or move it away to start a new history without the "
             "studies in it" % (path(), error)) from error
-    plans = [(row["name"], json.loads(row["plan"])) for row in studies]
     return [(name, plan) for name, plan in plans if set(plan["markets"]) & set(markets)]
 
 

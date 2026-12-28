@@ -574,6 +574,30 @@ class Local(unittest.TestCase):
         self.assertIn("held_back_by_study", analyze_spread(legs, **dates, from_us=held, to_us=stop, bucket_us=DAY))
         self.assertNotIn("held_back_by_study", analyze_spread(legs, **dates, from_us=first, to_us=held, bucket_us=DAY))
         self.assertNotIn("held_back_by_study", get_data_coverage(**DATES))
+        # A price from before the window counts, but only if it was used and in the market it is from.
+        for market, noted in (("BINANCE:spot:"+DATES["symbol"], True), ("BYBIT:linear:BTC/USDT:USDT", False)):
+            with runs._open(write=True) as db:
+                db.execute("UPDATE studies SET plan=?", (json.dumps(dict(markets=[market], holdout_from=first, end=held)),))
+            for age, used in ((2*3600_000000, noted), (1, False)):
+                result = analyze_spread(legs, **dates, from_us=held, to_us=held+1, max_price_age_us=age)
+                self.assertEqual("held_back_by_study" in result, used, (market, age))
+                self.assertEqual(result["items"][0]["samples"] > 0, age > 1)
+                self.assertFalse([key for key in result if key.startswith("_")])
+
+        # A plan that cannot be read may be of any market: tools go on, back tests stop.
+        with runs._open(write=True) as db:
+            good = db.execute("SELECT plan FROM studies").fetchone()[0]
+        for broken in ("{", "[]", "{}", json.dumps(dict(markets="x", holdout_from=1, end=2)),
+                       json.dumps(dict(markets=[], holdout_from="1", end=2)), None):
+            with runs._open(write=True) as db:
+                db.execute("UPDATE studies SET plan=?", (broken,))
+            result = get_ohlcv(**self.query)
+            self.assertEqual(result["items"], plain["get_ohlcv"]["items"])
+            self.assertIn("Cannot tell", result["held_back_by_study"][0]["message"])
+            with self.assertRaisesRegex(RuntimeError, "cannot tell whether a study"):
+                runs.held_back(["BINANCE:spot:"+DATES["symbol"]], first, stop)
+        with runs._open(write=True) as db:
+            db.execute("UPDATE studies SET plan=?", (good,))
 
         study.release("s")
         self.assertNotIn("held_back_by_study", get_data_coverage(**dates, symbol="BTC/USDT:USDT", exchange="bybit"))

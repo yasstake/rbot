@@ -131,7 +131,13 @@ def notes_holdout(fn):
         if asked.get("to_us") is not None:
             until = asked["to_us"]
         legs = asked.get("legs") or [asked]
-        notes = runs.holdout_notes([market_id(leg["exchange"], leg["symbol"]) for leg in legs], begin, until)
+        # One start per market, for a tool that also used prices from before the window.
+        begins = result.pop("_used_from", None) or [begin] * len(legs)
+        notes = []
+        for leg, start in zip(legs, begins):
+            for note in runs.holdout_notes([market_id(leg["exchange"], leg["symbol"])], start, until):
+                if note not in notes:  # a study can hold back both markets
+                    notes.append(note)
         return dict(result, held_back_by_study=notes) if notes else result
     return tool
 
