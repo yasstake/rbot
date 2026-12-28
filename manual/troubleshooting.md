@@ -72,6 +72,7 @@ print(len(days), time_string(min(days)), time_string(max(days)))
 | 症状 | 原因と対処 |
 |---|---|
 | `stream ended and will not reconnect` | 配信が終わり、再接続できない。ネットワークを確かめて、始め直す |
+| `... missed trades from ... to ...` という警告 | 配信が切れていた間の約定を取り直せなかった。その間の足は欠けている。[詳しく](data.md#配信が切れていた間の約定) |
 | `start_proxy relays ...` | 配信元と `production` が違う。`unknown environment` なら rbot の版が違う。[両方をそろえる](streaming-mode.md#2-ボットを動かす) |
 | `start_proxy is gone` | 配信元が止まり、`proxy_timeout` 秒たっても戻らない。配信元を起動してから始め直す。[詳しく](streaming-mode.md#配信元が止まったとき) |
 | `start_proxy runs, but has had no stream of ...` | 配信元は動いているが、その市場の受信が終わったか、起動し直した配信元が市場を開いていない。配信元の画面を確かめ、市場を開いて起動し直す |

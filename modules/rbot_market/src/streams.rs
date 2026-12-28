@@ -1,17 +1,19 @@
 use rbot_lib::{
-    common::{FeedState, MarketConfig, MarketMessage, MultiMarketMessage, MARKET_HUB},
+    common::{FeedState, MarketConfig, MarketMessage, MicroSec, MultiMarketMessage, MARKET_HUB},
     db::TradeSender,
     net::BroadcastMessage,
 };
 use std::sync::Arc;
 use tokio_stream::{Stream, StreamExt};
 
+/// Returns the time of the last trade when the stream ends.
 pub async fn publish_market_stream(
     config: MarketConfig,
     db: TradeSender,
     mut depth: crate::LiveDepth,
     stream: impl Stream<Item = Result<MultiMarketMessage, String>>,
-) {
+) -> Option<MicroSec> {
+    let mut last_trade = None;
     let production = depth.production();
     let trades = depth.take_trades();
     let backlog = (!trades.is_empty()).then_some(Ok(MultiMarketMessage::Trade(trades)));
@@ -20,6 +22,7 @@ pub async fn publish_market_stream(
     while let Some(message) = stream.next().await {
         match message {
             Ok(MultiMarketMessage::Trade(trades)) => {
+                last_trade = last_trade.max(trades.iter().map(|t| t.time).max());
                 if let Err(err) = db.send(trades.clone()) {
                     log::error!("DB channel: {err}");
                 }
@@ -53,6 +56,7 @@ pub async fn publish_market_stream(
             _ => {}
         }
     }
+    last_trade
 }
 
 pub async fn publish_user_stream(

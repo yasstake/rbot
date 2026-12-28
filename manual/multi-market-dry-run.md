@@ -55,7 +55,7 @@ print(sessions["bitbank"].total_profit, runner.feed_stats)
 
 切断された市場では `session.stream_ready` が False になり、新規注文は `ValueError` になる。取消は受け付ける。`on_clock` は動き続けるので、Agent は反対側の市場で対応できる。バックテストでは常に True、`dry_run` と `real_run` では None（`market.market_stream_ready` を使う）。
 
-途切れた間の約定は受け取れないため、模擬注文にも反映されない。再接続しない終わり方をした場合は、市場名を示すエラーで止まる。
+途切れた間の約定は Agent に届かず、模擬注文にも反映されない。足は、つなぎ直した後に[取り直した約定](data.md#配信が切れていた間の約定)で埋まる。再接続しない終わり方をした場合は、市場名を示すエラーで止まる。
 
 ## 終了と集計
 

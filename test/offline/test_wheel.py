@@ -187,6 +187,8 @@ class OfflineSessionTest(unittest.TestCase):
 
     def test_hyperliquid_history_backtest(self):
         import json
+        import sqlite3
+        from contextlib import closing
         from pathlib import Path
         from datetime import datetime, timezone
         day_us = 86400_000000
@@ -207,6 +209,14 @@ class OfflineSessionTest(unittest.TestCase):
             exchange = Hyperliquid()
             market = exchange.open_market("SOL/USDC:USDC")
             self.assertEqual(market.archive_recorded(), [])
+            self.assertEqual(market.stream_gaps(), [])
+            (file,) = [f for f in Path(directory).rglob("*.db") if "SOL" in str(f)]
+            with closing(sqlite3.connect(file)) as db, db:
+                db.execute("insert into stream_gaps values (?, ?, 'candles', 2, ?, ?)", (day_us, 3 * day_us, day_us + 1, 2 * day_us))
+            gap = dict(start_time=day_us, end_time=3 * day_us, filled="candles", trades=2,
+                       candles_from=day_us + 1, candles_to=2 * day_us)
+            self.assertEqual([market.stream_gaps(), market.stream_gaps(2 * day_us, 0)], [[gap], [gap]])
+            self.assertEqual([market.stream_gaps(3 * day_us, 0), market.stream_gaps(0, day_us)], [[], []])
             reports = market.import_node_fills(str(folder.parent))
             self.assertEqual([(r["status"], r["records"], r["hours"]) for r in reports],
                              [("archived", "288", "24")])

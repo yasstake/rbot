@@ -11,5 +11,7 @@ pub use streams::*;
 
 mod capture;
 mod depth;
+mod gaps;
 pub use capture::*;
 pub use depth::*;
+pub use gaps::*;
