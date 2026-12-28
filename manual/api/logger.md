@@ -17,7 +17,7 @@ print(log.orders)
 | `orders` | 注文と約定の DataFrame（下の表） |
 | `account` | 残高の変化の DataFrame。実取引で記録される |
 | `log["名前"]` | `session.log_indicator` で記録した指標。列は `timestamp` と、その名前 |
-| `run_info` | 実行の内容と結果の辞書（0.5.1 より後の版）。古いログでは `None` |
+| `run_info` | 実行の内容と結果の辞書（0.6.0 以降）。古いログでは `None` |
 | `restore(path)` | ファイルから読む |
 | `dump(path)` | メモリにある記録をファイルに書く。**同じ名前のファイルは上書きする** |
 

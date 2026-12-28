@@ -46,7 +46,7 @@ print(orders.select("update_time", "order_side", "execute_price", "execute_size"
 | `session.total_profit` | 引いた後 | 含まない |
 | `session.run_info["result"]["marked_profit"]` | 引いた後 | 最後の約定価格で評価して含む |
 
-`total_profit` は引いた後の値なので、手数料をもう一度引かないでください。最後に建玉が残っているときは、`total_profit` だけでは本当の成績が分かりません。`run_info` は 0.5.1 より後の版で使えます。
+`total_profit` は引いた後の値なので、手数料をもう一度引かないでください。最後に建玉が残っているときは、`total_profit` だけでは本当の成績が分かりません。`run_info` は 0.6.0 から使えます。
 
 ## 良い結果が出たときこそ注意
 

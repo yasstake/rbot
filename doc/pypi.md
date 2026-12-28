@@ -9,21 +9,21 @@ For the `rbot-ai` command and the MCP server, use [uv](https://docs.astral.sh/uv
 It creates the environment and provides Python 3.12 when needed:
 
 ```sh
-uv tool install --python 3.12 "rbot>=0.5.1"
+uv tool install --python 3.12 "rbot>=0.6.0"
 rbot-ai mcp_config   # print setup for Claude, ChatGPT and Codex
 ```
 
 To import rbot from Python, install it in a virtual environment. Python 3.12 is recommended:
 
 ```sh
-python -m pip install "rbot>=0.5.1"
+python -m pip install "rbot>=0.6.0"
 ```
 
 Upgrading from 0.3 needs a fresh download of stored trades and changes to agents. See the
 [release notes](https://github.com/yasstake/rbot#readme).
 rbot needs Python 3.9 or later. The MCP server needs Python 3.10 or later, and its libraries are installed with the package.
 Prebuilt wheels cover macOS (Apple Silicon), Linux x86_64 and Windows x64.
-When a compatible wheel is unavailable, a source build requires a Rust toolchain
+When a compatible wheel is unavailable, a source build requires a Rust 1.95+ toolchain
 and platform build tools.
 
 ## Inspect markets offline

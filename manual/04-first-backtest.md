@@ -55,7 +55,7 @@ python run_backtest.py
 
 わずかな利益が、手数料を引くと5千円あまりの損失になりました。理由は[次のステップ](05-read-results.md)で調べます。
 
-0.5.1 より後の版では、`rbot: run 3631d526, FirstBot: setting 1 of this strategy ...` という行も出ます。同じデータで何通りの設定を試したかの記録です。[実行記録と Study](run-records.md)
+0.6.0 からは、`rbot: run 3631d526, FirstBot: setting 1 of this strategy ...` という行も出ます。同じデータで何通りの設定を試したかの記録です。[実行記録と Study](run-records.md)
 
 ## 覚えておくこと
 

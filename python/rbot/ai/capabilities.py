@@ -10,7 +10,7 @@ from rbot import Runner
 
 # Runner methods that are not a way to run a strategy.
 INTERNAL = {"reset_count"}
-UPGRADE = ("Ask the user to upgrade rbot to 0.5.1 or later (see https://github.com/yasstake/rbot) "
+UPGRADE = ("Ask the user to upgrade rbot to 0.6.0 or later (see https://github.com/yasstake/rbot) "
            "and restart this server.")
 PYTHON_CHECK = ("python -c \"import rbot; print(rbot.__version__, "
                 "hasattr(rbot.Runner, 'back_test_multi'))\"")

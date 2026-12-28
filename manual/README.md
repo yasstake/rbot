@@ -40,7 +40,9 @@ rbot そのものを開発する人向けの文書は [doc/](../doc/) にあり�
 
 ## 対象の版
 
-このマニュアルは開発中の版に合わせています。次の機能は 0.5.1 にはまだありません。
+このマニュアルは 0.6.0 に合わせています。入っている版は `python -c "import rbot; print(rbot.__version__)"` で分かります。
+
+0.5.1 以前では、次の機能は使えないか、動作が違います。使う場合は[更新](01-install.md)してください。
 
 - 実行記録（`session.run_info`、`rbot.runs`）と `Study`
 - 引数 `evaluate_from`、`record`、`note`
@@ -53,4 +55,4 @@ rbot そのものを開発する人向けの文書は [doc/](../doc/) にあり�
 - `RBOT_PUBLIC_ONLY` による[実注文の禁止](configuration.md#実注文を禁止する)（0.5.1 では API キーを読まないだけです）
 - [板の採取](board-capture.md)と分析（`rbot-ai capture_board`、`analyze_board`）
 
-「はじめに」のコードは、これらを使わずに動くように書いています。入っている版は `python -c "import rbot; print(rbot.__version__)"` で分かりますが、開発中の版も同じ `0.5.1` と表示することがあります。`python -c "import rbot; print(hasattr(rbot, 'Study'))"` が `True` なら、上の機能を使えます。
+「はじめに」のコードは、これらを使わずに動くように書いています。更新するときの注意は[変更点](changes.md#更新する前に)にあります。
