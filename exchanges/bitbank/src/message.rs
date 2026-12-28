@@ -239,6 +239,9 @@ impl From<BitbankDepth> for BoardTransfer {
             last_update_time: bitbank_timestamp_to_microsec(val.timestamp),
             first_update_id: val.sequence_id,
             last_update_id: val.sequence_id,
+            // The size of the orders beyond the levels sent.
+            bids_complete: val.bids_under.is_zero(),
+            asks_complete: val.asks_over.is_zero(),
             bids: val.bids,
             asks: val.asks,
         }
@@ -504,6 +507,7 @@ impl From<BitbankPublicWsMessage> for MultiMarketMessage {
                 last_update_id: diff.sequence_id,
                 bids: diff.bids,
                 asks: diff.asks,
+                ..Default::default()
             }),
             BitbankPublicWsMessageData::Transactions(transactions) => {
                 let trades: Vec<Trade> = transactions.transactions.into_iter()
