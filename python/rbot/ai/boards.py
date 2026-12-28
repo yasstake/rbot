@@ -128,8 +128,11 @@ def capture_board(exchange: str, symbol: str, seconds: int = 600, note: Optional
     First deletes captures that ended more than 7 days ago, unless keep_board_capture was used."""
     if exchange not in EXCHANGES:
         raise ValueError("UNKNOWN_MARKET")
-    if not any(symbol in MarketCatalog.symbols(exchange, category, True) for category in ("spot", "swap")):
+    if not any(symbol in MarketCatalog.symbols(exchange, category, False) for category in ("spot", "swap")):
         raise ValueError("UNKNOWN_MARKET")
+    market = MarketCatalog.market(exchange, symbol)
+    if market.active is False:  # None: the catalog does not know, as for Hyperliquid.
+        raise ValueError("MARKET_IS_NOT_ACTIVE")
     if type(seconds) is not int or not 1 <= seconds <= MAX_SECONDS:
         raise ValueError("SECONDS_MUST_BE_1_TO_%d" % MAX_SECONDS)
     if note is not None and (not isinstance(note, str) or len(note) > MAX_NOTE):
@@ -139,7 +142,6 @@ def capture_board(exchange: str, symbol: str, seconds: int = 600, note: Optional
     root.mkdir(parents=True, exist_ok=True)
     if shutil.disk_usage(root).free < MIN_FREE_BYTES:
         raise ValueError("LESS_THAN_1_GB_OF_DISK_SPACE_LEFT")
-    market = MarketCatalog.market(exchange, symbol)
     # Bybit uses the same name for spot and swap.
     name = "-".join((exchange, market.trade_category, re.sub(r"[^A-Za-z0-9_]", "_", market.trade_symbol),
                      datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")))

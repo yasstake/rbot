@@ -87,6 +87,18 @@ class Boards(unittest.TestCase):
         self.assertEqual(list(self.rows()), [row["capture_id"]])
         self.assertEqual(sorted(p.name for p in Path(rbot.get_data_root()).iterdir()), ["CAPTURES"])
 
+    def test_every_exchange(self):
+        for exchange, name, symbol in (("binance", "Binance", "BTC/USDT"), ("bitbank", "Bitbank", "BTC/JPY"),
+                                       ("bybit", "Bybit", "BTC/USDT:USDT"),
+                                       # The catalog does not know whether these are active.
+                                       ("hyperliquid", "Hyperliquid", "BTC/USDC:USDC")):
+            with patch.object(rbot, name, Recorder):
+                self.assertTrue(capture_board(exchange, symbol)["capture_id"].startswith(exchange + "-"))
+        closed = next(s for s in rbot.MarketCatalog.symbols("binance", "spot", False)
+                      if rbot.MarketCatalog.market("binance", s).active is False)
+        with self.assertRaisesRegex(ValueError, "MARKET_IS_NOT_ACTIVE"):
+            capture_board("binance", closed)
+
     def test_bad_requests_record_nothing(self):
         for args, code in ((("kraken", "BTC/USDT"), "UNKNOWN_MARKET"), (("binance", "../x"), "UNKNOWN_MARKET"),
                            (("binance", "BTC/USDT", 0), "SECONDS"), (("binance", "BTC/USDT", 3601), "SECONDS"),
